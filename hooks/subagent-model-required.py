@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""PreToolUse gate: every subagent launch names its model.
+
+Agent: denied without `model`, unless subagent_type is "fork" (forks inherit by
+design) or the agent's definition file sets `model:` in its frontmatter.
+Workflow: every agent() call in the script must pass `model` inline. Saved
+workflows run by name are allowed.
+
+Fails open: any exception exits 0 with no decision.
+"""
+import json
+import os
+import re
+import sys
+
+GUIDE = (
+    "Pick the least capable model that fits: haiku for lookups and file:line answers, "
+    "sonnet for reading, summarizing and routine edits, opus or fable only for hard "
+    "reasoning or design. Look-up-and-report with no analysis is always haiku or sonnet."
+)
+
+
+def emit(reason):
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
+    }}))
+    sys.exit(0)
+
+
+def definition_has_model(agent_type, cwd):
+    name = agent_type.split(":")[-1]
+    for d in (os.path.join(cwd, ".claude", "agents"), os.path.expanduser("~/.claude/agents")):
+        p = os.path.join(d, name + ".md")
+        if os.path.isfile(p):
+            with open(p) as f:
+                head = f.read(4000)
+            m = re.match(r"---\n(.*?)\n---", head, re.S)
+            return bool(m and re.search(r"^model:\s*\S", m.group(1), re.M))
+    return False
+
+
+def agent_calls(src):
+    """Yield the argument text of each agent(...) call outside strings and comments."""
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith("//", i):
+            i = src.find("\n", i)
+            i = n if i < 0 else i
+            continue
+        if src.startswith("/*", i):
+            i = src.find("*/", i)
+            i = n if i < 0 else i + 2
+            continue
+        if c in "'\"`":
+            i = skip_string(src, i)
+            continue
+        m = re.compile(r"\bagent\s*\(").match(src, i)
+        if m and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] in "_$.")):
+            start = m.end()
+            depth, j = 1, start
+            while j < n and depth:
+                ch = src[j]
+                if ch in "'\"`":
+                    j = skip_string(src, j)
+                    continue
+                if ch in "([{":
+                    depth += 1
+                elif ch in ")]}":
+                    depth -= 1
+                j += 1
+            yield src[start:j - 1]
+            i = j
+            continue
+        i += 1
+
+
+def skip_string(src, i):
+    q, j = src[i], i + 1
+    while j < len(src):
+        if src[j] == "\\":
+            j += 2
+            continue
+        if src[j] == q:
+            return j + 1
+        j += 1
+    return j
+
+
+def strip_strings(s):
+    out, i = [], 0
+    while i < len(s):
+        if s[i] in "'\"`":
+            i = skip_string(s, i)
+            out.append('""')
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def main():
+    data = json.load(sys.stdin)
+    tool = data.get("tool_name", "")
+    tin = data.get("tool_input") or {}
+    cwd = data.get("cwd") or os.getcwd()
+    if tool == "Agent":
+        stype = tin.get("subagent_type") or ""
+        if tin.get("model") or stype == "fork" or (stype and definition_has_model(stype, cwd)):
+            return
+        emit("Every Agent call must pass `model`. " + GUIDE)
+    if tool == "Workflow":
+        src = tin.get("script")
+        if not src and tin.get("scriptPath"):
+            with open(os.path.expanduser(tin["scriptPath"])) as f:
+                src = f.read()
+        if not src:
+            return
+        missing = [a for a in agent_calls(src) if not re.search(r"\bmodel\s*:", strip_strings(a))]
+        if missing:
+            emit("%d agent() call(s) in this Workflow script do not pass `model` inline in their "
+                 "options object. Add model to every agent() call. %s" % (len(missing), GUIDE))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        sys.exit(0)
