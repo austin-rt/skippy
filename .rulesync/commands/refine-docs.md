@@ -11,12 +11,12 @@ Writing style for every doc you edit: the Writing style rules.
 
 Less is more. Every line of documentation is a maintenance liability. If the code can tell you, the doc should not. Document behavioural rules, external constraints, environment facts, known gaps and non-obvious gotchas. Do not document file paths, type shapes, component trees or API signatures. Agents read source on demand, and frontloaded copies drift.
 
-Code is the single source of truth. Docs change to match code, never the reverse.
+Code is the source of truth for what the code does, and docs change to match it. A business rule is the exception: where a doc states one and the code breaks it, the code may be the bug, so ask instead of rewriting the rule.
 
 ## Detect first
 
 - Where docs live: `docs/`, `README*`, `AGENTS.md`, `CLAUDE.md`, an index or navigation doc. `$ARGUMENTS` narrows the scope.
-- Limits the project states (a line cap, a target set of files). If none, use 125 lines per file.
+- Limits the project states (a line cap, a target set of files). If none, use 125 lines per file. The agent-layer block in `AGENTS.md` is generated from acme/.github and never edited here, so count only the lines outside it.
 - Read-only material: vendored or extracted reference docs, generated docs, historical records (ADRs, changelogs, completed plans). Never edit these. If a doc says it is read-only, believe it.
 - The project's docs-check script or linter, if any. Run it at the end.
 

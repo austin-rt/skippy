@@ -4,7 +4,7 @@ description: Analyse uncommitted changes and print a copy-paste list of minimal 
 
 # generate-commits
 
-Analyse all uncommitted changes with `git diff` and `git status` and print a structured list of commits. Each add and commit pair goes in its own code block in the chat for copy and paste. Do not run them. Use `commit` to execute instead.
+Analyse all uncommitted changes with `git diff`, `git diff --cached` and `git status` and print a structured list of commits. Each add and commit pair goes in its own code block in the chat for copy and paste. Do not run them. Use `commit` to execute instead.
 
 ## Detect first
 
@@ -30,11 +30,11 @@ Follow the project's commit message convention and any tracker key format, found
 
 ## Output format
 
-One block per commit:
+One block per commit. Naming the files after `--` commits only them, whatever else is staged.
 
 ```bash
 git add <file-path>
-git commit -m "<single line message>"
+git commit -m "<single line message>" -- <file-path>
 ```
 
 ## Messages
@@ -45,20 +45,20 @@ Default when the project has no convention: lowercase start, imperative mood ("a
 
 ```bash
 git add src/utils/constants.js
-git commit -m "add API_BASE_URL constant"
+git commit -m "add API_BASE_URL constant" -- src/utils/constants.js
 
 git add src/services/api.js
-git commit -m "use API_BASE_URL constant"
+git commit -m "use API_BASE_URL constant" -- src/services/api.js
 ```
 
 ```bash
 git add src/components/Form.js src/components/Form.test.js
-git commit -m "add Form component with validation"
+git commit -m "add Form component with validation" -- src/components/Form.js src/components/Form.test.js
 ```
 
 ## Workflow
 
-1. Analyse tracked changes with `git diff` and untracked files with `git status`.
+1. Analyse unstaged changes with `git diff`, staged ones with `git diff --cached`, and untracked files with `git status`.
 2. Triage untracked files.
 3. Group by file and find dependencies.
 4. Order commits so none breaks the build.

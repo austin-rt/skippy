@@ -30,7 +30,7 @@ Only document behavioural rules, external constraints, environment details, know
    - Security and access rules (middleware, same-origin checks, auth gates), against the code.
    - Styling or framework overrides the docs call out, against the real files.
    - External constraints and data gaps, against the sources they cite.
-3. Fix inaccuracies. Update docs to match code, never the reverse.
+3. Fix inaccuracies by updating the docs to match the code. Where a doc states a business rule and the code breaks it, the code may be the bug: ask instead of rewriting the rule.
 4. Remove implementation details that crept in.
 5. Remove or flag references to things that no longer exist.
 6. Run the project's docs-check script if there is one, and confirm no broken links or naming issues.

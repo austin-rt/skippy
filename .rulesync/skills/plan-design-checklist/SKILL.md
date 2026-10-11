@@ -26,8 +26,8 @@ Skip only if ALL are true: single file, immediately obvious outcome, no runtime 
 - Each checkpoint is one todo. Group by logical unit, not by file.
 - Order checkpoints by dependency: shared primitives first, then one adoption per checkpoint, then the remaining call sites.
 - Each checkpoint names what it builds, the one call site it wires, the code it deletes, how the agent will self-test it, and the tests it earns (owned logic only, listed as cases).
-- Every checkpoint block ends with the stop block from the rules file and names the next checkpoint explicitly.
-- The checkpoint response reports every snag met and the workaround taken, under **Snags**, before the stop block (rules file, "Snags and workarounds").
+- Every checkpoint block ends with the stop block from those rules and names the next checkpoint explicitly.
+- The checkpoint response reports every snag met and the workaround taken, under **Snags**, before the stop block (Snags and regressions, in those rules).
 
 ## Regression tracking
 

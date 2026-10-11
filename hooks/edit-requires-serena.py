@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""PreToolUse gate: edits to existing code files in Serena projects go through Serena.
+"""PreToolUse gate: edits to existing files in Serena projects go through Serena.
 
-Denies Edit, MultiEdit and Write on an existing .ts/.tsx/.js/.jsx/.mjs/.cjs file
-inside a project listed under `projects:` in ~/.serena/serena_config.yml, and Bash
-in-place edits (sed -i, perl -i) of such files. New files, non-code files,
-git-ignored files and files outside Serena projects are allowed.
+The first Edit, MultiEdit, Write or in-place sed/perl edit of an existing file in a repository that carries
+.serena/project.yml is refused with a pointer to Serena. When Serena does not support the file's language, the agent
+makes the same edit again right away and that one attempt goes through. Every later edit is refused and pointed at
+Serena again, so an agent that has lost track of the rule is reminded each time.
 
 Fails open: any exception exits 0 with no decision.
 """
+import hashlib
 import json
 import os
 import shlex
-import subprocess
 import sys
+import time
 
-SERENA_CONFIG = os.path.expanduser("~/.serena/serena_config.yml")
-CODE_EXT = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+TOLD = os.path.expanduser("~/.cache/agent-layer/serena-told")
+# How soon after the refusal the repeat must come to go through.
+REPEAT_SECONDS = 120
 
 RULE = (
-    "Editing an existing code file in a Serena project with Edit/Write/sed is blocked. "
-    "Use Serena: mcp__serena__replace_symbol_body, insert_after_symbol / insert_before_symbol, "
-    "rename_symbol, or replace_content (literal or regex mode) for small edits. "
-    "Find the target first with find_symbol (include_body=true) or get_symbols_overview. "
-    "New files and non-code files can still use Write/Edit. If the Serena tools are "
-    "unavailable, say so and wait; do not work around this with Bash or Python."
+    "Edit this file with Serena (it is in this repository's .mcp.json). If Serena supports the file's language, set it "
+    "up if it is not running and make the edit through it. If it does not, make the same edit again right away and "
+    "it goes through."
 )
 
 
@@ -36,35 +35,17 @@ def emit(reason):
     sys.exit(0)
 
 
-def serena_projects():
-    roots, inside = [], False
-    with open(SERENA_CONFIG) as f:
-        for line in f:
-            if line.startswith("projects:"):
-                inside = True
-                continue
-            if inside:
-                s = line.strip()
-                if s.startswith("- "):
-                    roots.append(os.path.realpath(os.path.expanduser(s[2:].strip().strip("'\""))))
-                elif s and not line[0].isspace():
-                    break
-    return roots
-
-
-def gated(path, roots):
+def in_project(path):
+    """True when an existing file sits in a repository that carries .serena/project.yml."""
     path = os.path.realpath(path)
-    if os.path.splitext(path)[1] not in CODE_EXT or not os.path.isfile(path):
-        return None
-    for root in roots:
-        if path.startswith(root + os.sep):
-            rel = os.path.relpath(path, root)
-            if "node_modules" in rel.split(os.sep):
-                return None
-            r = subprocess.run(["git", "-C", root, "check-ignore", "-q", rel],
-                               capture_output=True, timeout=3)
-            return None if r.returncode == 0 else path
-    return None
+    if not os.path.isfile(path):
+        return False
+    folder = os.path.dirname(path)
+    while folder != os.path.dirname(folder):
+        if os.path.isfile(os.path.join(folder, ".serena", "project.yml")):
+            return True
+        folder = os.path.dirname(folder)
+    return False
 
 
 def bash_targets(command, cwd):
@@ -86,22 +67,36 @@ def bash_targets(command, cwd):
     return out
 
 
+def repeated(paths, session):
+    """True when this call repeats one refused moments ago, which uses up the pass. Otherwise records the refusal.
+    One mark covers every file the call edits, so a repeated multi-file edit goes through in one try."""
+    mark = os.path.join(TOLD, hashlib.sha256("\n".join([session] + sorted(paths)).encode()).hexdigest())
+    try:
+        fresh = time.time() - os.path.getmtime(mark) < REPEAT_SECONDS
+        os.remove(mark)
+        if fresh:
+            return True
+    except OSError:
+        pass
+    os.makedirs(TOLD, exist_ok=True)
+    open(mark, "w").close()
+    return False
+
+
 def main():
     data = json.load(sys.stdin)
     tool = data.get("tool_name", "")
     tin = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
-    roots = serena_projects()
-    if not roots:
-        return
     if tool in ("Edit", "MultiEdit", "Write"):
-        hit = gated(tin.get("file_path", ""), roots)
+        targets = [tin.get("file_path", "")]
     elif tool == "Bash":
-        hit = next((p for p in bash_targets(tin.get("command", ""), cwd) if gated(p, roots)), None)
+        targets = bash_targets(tin.get("command", ""), cwd)
     else:
         return
-    if hit:
-        emit("%s (File: %s)" % (RULE, hit))
+    gated = [os.path.realpath(p) for p in targets if in_project(p)]
+    if gated and not repeated(gated, data.get("session_id") or ""):
+        emit("%s (File: %s)" % (RULE, ", ".join(gated)))
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ GUIDE = (
     "sonnet for reading, summarizing and routine edits, opus or fable only for hard "
     "reasoning or design. Look-up-and-report with no analysis is always haiku or sonnet."
 )
+MODEL_KEY = re.compile(r"model\s*:\s*")
 
 
 def emit(reason):
@@ -89,16 +90,21 @@ def skip_string(src, i):
     return j
 
 
-def strip_strings(s):
-    out, i = [], 0
-    while i < len(s):
-        if s[i] in "'\"`":
-            i = skip_string(s, i)
-            out.append('""')
-        else:
-            out.append(s[i])
-            i += 1
-    return "".join(out)
+def names_model(call):
+    """True when an agent() call's options set model to a value: not "", undefined or null."""
+    i = 0
+    while i < len(call):
+        if call[i] in "'\"`":
+            i = skip_string(call, i)
+            continue
+        m = MODEL_KEY.match(call, i)
+        if m and (i == 0 or not (call[i - 1].isalnum() or call[i - 1] in "_$")):
+            j = m.end()
+            if j < len(call) and call[j] in "'\"`":
+                return call[j + 1:skip_string(call, j) - 1].strip() != ""
+            return not re.match(r"(?:undefined|null)\b", call[j:])
+        i += 1
+    return False
 
 
 def main():
@@ -118,10 +124,10 @@ def main():
                 src = f.read()
         if not src:
             return
-        missing = [a for a in agent_calls(src) if not re.search(r"\bmodel\s*:", strip_strings(a))]
+        missing = [a for a in agent_calls(src) if not names_model(a)]
         if missing:
-            emit("%d agent() call(s) in this Workflow script do not pass `model` inline in their "
-                 "options object. Add model to every agent() call. %s" % (len(missing), GUIDE))
+            emit("%d agent() call(s) in this Workflow script do not pass a `model` inline in their "
+                 "options object. Add a model to every agent() call. %s" % (len(missing), GUIDE))
 
 
 if __name__ == "__main__":

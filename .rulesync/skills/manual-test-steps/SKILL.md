@@ -9,7 +9,7 @@ The user is going to sit down and click through these steps. Every minute they s
 
 Steps invented from the ticket alone miss what the code does. Read, in this order:
 
-- `git diff <base>` for the change, including the working tree, and `git log <base>..HEAD` for anything already committed. The base is the branch this one was cut from, usually `origin/main`.
+- `git diff <base>` for the change, including the working tree and the index, `git status` for new files it does not show (read each one), and `git log <base>..HEAD` for anything already committed. The base is the branch this one was cut from, usually `origin/main`.
 - The ticket or issue, through the tracker's MCP or CLI when one is connected, for what was promised and the acceptance criteria. A plan file for the task records decisions that override the ticket text.
 - The designs when the change is visual (a linked Figma frame through the Figma MCP, a screenshot in the ticket), so you can say what correct looks like, not only what to click.
 - This conversation, for decisions that overrode the ticket, behavior deliberately left alone, and anything already verified (tests, the agent self-test, a local invoke).

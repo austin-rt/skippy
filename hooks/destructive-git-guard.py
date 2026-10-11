@@ -12,15 +12,23 @@ import os
 import re
 import sys
 
+# git and its global options up to the subcommand: git -C dir, git -c key=value, git --no-pager, git --git-dir x.
+# The two branches never match the same word, so a long run of options cannot backtrack.
+VALUE_OPTIONS = r"(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env)"
+# A value is a run of plain characters, backslash escapes and quoted runs, so it may hold spaces. Each piece starts
+# with a different character, for the same reason.
+VALUE = r"""(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+"""
+GIT = (r"\bgit(?:\s+(?:" + VALUE_OPTIONS + r"\s+" + VALUE + r"|(?!" + VALUE_OPTIONS + r"(?:\s|$))--?[\w.-]+(?:=" + VALUE
+       + r")?))*\s+")
 PATTERNS = [
-    (r"\bgit\s+(?:-C\s+\S+\s+)?checkout\s+(?:\S+\s+)?--\s", "git checkout -- discards uncommitted changes"),
-    (r"\bgit\s+(?:-C\s+\S+\s+)?checkout\s+\.(?:\s|$)", "git checkout . discards uncommitted changes"),
-    (r"\bgit\s+(?:-C\s+\S+\s+)?restore\s+(?!.*--staged\b)(?!.*\s-S\b)", "git restore discards uncommitted changes"),
-    (r"\bgit\s+(?:-C\s+\S+\s+)?reset\s+.*--hard\b", "git reset --hard discards commits and changes"),
-    (r"\bgit\s+(?:-C\s+\S+\s+)?stash\s+(?:drop|clear)\b", "git stash drop/clear deletes stashed work"),
-    (r"\bgit\s+(?:-C\s+\S+\s+)?clean\s+.*-[a-zA-Z]*f", "git clean -f deletes untracked files"),
-    (r"\bgit\s+(?:-C\s+\S+\s+)?push\b.*(?:--force(?!-with-lease)(?:\s|=|$)|\s-[a-zA-Z]*f\b|\s\+\S)", "force push rewrites remote history"),
-    (r"\bgit\s+(?:-C\s+\S+\s+)?branch\s+.*-D\b", "git branch -D deletes an unmerged branch"),
+    (GIT + r"checkout\s+(?:[^\s;&|]+\s+)*?--\s+[^\s;&|]", "git checkout -- discards uncommitted changes"),
+    (GIT + r"checkout\s+(?:-[^\s;&|]*\s+)*\.(?:\s|$|[;&|])", "git checkout . discards uncommitted changes"),
+    (GIT + r"restore\s+(?!.*--staged\b)(?!.*\s-S\b)", "git restore discards uncommitted changes"),
+    (GIT + r"reset\s+.*--hard\b", "git reset --hard discards commits and changes"),
+    (GIT + r"stash\s+(?:drop|clear)\b", "git stash drop/clear deletes stashed work"),
+    (GIT + r"clean\s+.*-[a-zA-Z]*f", "git clean -f deletes untracked files"),
+    (GIT + r"push\b.*(?:--force(?!-with-lease)(?:\s|=|$)|\s-[a-zA-Z]*f\b|\s\+\S)", "force push rewrites remote history"),
+    (GIT + r"branch\s+.*-D\b", "git branch -D deletes an unmerged branch"),
 ]
 
 

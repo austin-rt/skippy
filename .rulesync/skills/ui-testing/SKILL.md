@@ -102,7 +102,7 @@ screenshot diff stable. For anything location-driven:
 
 `idb ui tap` fails with "Connection refused" if no companion owns the UDID:
 
-    pkill -f idb_companion; rm -rf /tmp/idb
+    pkill -f "idb_companion --udid $SIM"; rm -f /tmp/idb/${SIM}_companion.sock; mkdir -p /tmp/idb
     nohup idb_companion --udid "$SIM" \
       --grpc-domain-sock /tmp/idb/${SIM}_companion.sock > /tmp/idb-companion.log 2>&1 &
     sleep 5
@@ -159,8 +159,9 @@ React Native exposes NOTHING to uiautomator unless the element carries
 `accessibilityLabel` (and ideally `accessibilityRole`). Icon-only Pressables
 without labels are invisible to it — the dump comes back with no matching
 nodes and it looks like the tool is broken. On an app with no accessibility
-props the dump finds no tabs at all. If the dump is empty,
-that is an accessibility bug in the app, not a tooling problem; fall back to
+props the dump finds no tabs at all. If the dump is empty while the command
+printed "UI hierchary dumped to" (Android's spelling) and a screencap shows the
+expected screen, that is an accessibility bug in the app, not a tooling problem; fall back to
 pixel coordinates from a screencap, and file the missing labels.
 
 On Apple Silicon this needs an arm64 emulator image. Emulator location:

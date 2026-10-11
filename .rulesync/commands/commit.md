@@ -5,7 +5,7 @@ argument-hint: "[push]"
 
 # commit
 
-Analyse all uncommitted changes with `git status` and `git diff`, then run the commits yourself, one `git add` and `git commit` at a time. Do not print a plan for the user to paste. Use the same commit-structure rules as `generate-commits`. The only difference is that this command executes them.
+Analyse all uncommitted changes with `git status`, `git diff` and `git diff --cached`, then run the commits yourself, one `git add` and `git commit` at a time. Do not print a plan for the user to paste. Use the same commit-structure rules as `generate-commits`. The only difference is that this command executes them.
 
 ## Detect first
 
@@ -37,7 +37,7 @@ Default when the project has no convention: `<action> <what>`, lowercase start, 
 
 ## Execution
 
-- Never use `--no-verify` or skip any hook unless the user explicitly allows it.
+- Never use `--no-verify` or skip any hook, even when asked to. Fix what the hook reports.
 - If on the default branch (`main` or `master`), create a feature branch before committing.
 - If a commit fails, stop, report the failure, fix it, then retry. Do not continue past a failure.
 - If `$ARGUMENTS` asks for a push, run `git push` after the commits, fix failures, and retry.
@@ -46,8 +46,8 @@ Default when the project has no convention: `<action> <what>`, lowercase start, 
 
 ## Steps
 
-1. Analyse: `git status`, `git diff`.
+1. Analyse: `git status`, `git diff`, `git diff --cached`.
 2. Triage untracked files.
 3. Group and order so every commit builds.
-4. Execute each `git add <files> && git commit -m "<message>"`.
+4. Execute each `git add <files> && git commit -m "<message>" -- <files>`. Naming the files commits only them, whatever else is staged.
 5. Verify with `git status` and summarise messages and count.

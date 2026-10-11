@@ -24,7 +24,16 @@ HOOK_TIMEOUT = 25
 
 
 def claude_call(data):
-    """The Claude form of another agent's pre-tool payload: the tool's Claude name and its input."""
+    """The Claude form of another agent's pre-tool payload: the tool's Claude name, its input and the session."""
+    call = tool_call(data)
+    # Kiro and Copilot's PreToolUse form send session_id, Copilot's preToolUse form sessionId, Cursor conversation_id.
+    session = data.get("session_id") or data.get("sessionId") or data.get("conversation_id")
+    if session:
+        call["session_id"] = str(session)
+    return call
+
+
+def tool_call(data):
     cwd = data.get("cwd") or os.getcwd()
     if "tool_name" not in data and "toolName" not in data and isinstance(data.get("command"), str):
         return {"tool_name": "Bash", "tool_input": {"command": data["command"]}, "cwd": cwd}
@@ -43,7 +52,8 @@ def claude_call(data):
     if "shell" in low or "bash" in low or (isinstance(tin.get("command"), str) and path is None):
         return {"tool_name": "Bash", "tool_input": {"command": tin.get("command", "")}, "cwd": cwd}
     if path is not None and "read" in low:
-        return {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": cwd}
+        span = {k: tin[k] for k in ("offset", "limit") if k in tin}
+        return {"tool_name": "Read", "tool_input": {"file_path": path, **span}, "cwd": cwd}
     if path is not None and any(w in low for w in ("write", "edit", "replace", "create", "patch")):
         return {"tool_name": "Edit", "tool_input": {"file_path": path}, "cwd": cwd}
     return {"tool_name": name, "tool_input": tin, "cwd": cwd}
