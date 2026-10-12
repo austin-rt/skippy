@@ -9,7 +9,7 @@ Skip this section only if ALL are true: single file, immediately obvious outcome
 1. Implement primitives first (shared logic, no call site wiring).
 2. Adopt in ONE call site only.
 3. Delete all code the new implementation replaced before the checkpoint. Zero dead code at each checkpoint.
-4. Test the checkpoint yourself before asking the developer to verify (Agent self-test below).
+4. Test the checkpoint yourself first (Agent self-test below).
 5. End every checkpoint response with the block below, then **stop and wait for explicit developer confirmation.** Do not start the next checkpoint until the developer replies.
 
 > **Snags:** [one bullet per snag met in this checkpoint and the workaround taken, or leave the line out when there were none]
