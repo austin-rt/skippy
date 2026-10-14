@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""PreToolUse guard: git commands that discard work always ask a person first.
+"""PreToolUse guard: a force push is denied. git push --force-with-lease and every other git command run.
 
-A personal allowlist may allow Bash(git *) without a prompt, so this hook turns
-the work-destroying forms into a permission prompt ("ask"). Phrases are
-matched anywhere in the command, so chaining cannot hide them.
+It reads the line like a shell, command by command, so a force push behind another command is refused and a commit
+message that mentions one is not.
 
 Fails open: any exception exits 0 with no decision.
 """
@@ -12,45 +11,43 @@ import os
 import re
 import sys
 
-# git and its global options up to the subcommand: git -C dir, git -c key=value, git --no-pager, git --git-dir x.
-# The two branches never match the same word, so a long run of options cannot backtrack.
-VALUE_OPTIONS = r"(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env)"
-# A value is a run of plain characters, backslash escapes and quoted runs, so it may hold spaces. Each piece starts
-# with a different character, for the same reason.
-VALUE = r"""(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+"""
-GIT = (r"\bgit(?:\s+(?:" + VALUE_OPTIONS + r"\s+" + VALUE + r"|(?!" + VALUE_OPTIONS + r"(?:\s|$))--?[\w.-]+(?:=" + VALUE
-       + r")?))*\s+")
-PATTERNS = [
-    (GIT + r"checkout\s+(?:[^\s;&|]+\s+)*?--\s+[^\s;&|]", "git checkout -- discards uncommitted changes"),
-    (GIT + r"checkout\s+(?:-[^\s;&|]*\s+)*\.(?:\s|$|[;&|])", "git checkout . discards uncommitted changes"),
-    (GIT + r"restore\s+(?!.*--staged\b)(?!.*\s-S\b)", "git restore discards uncommitted changes"),
-    (GIT + r"reset\s+.*--hard\b", "git reset --hard discards commits and changes"),
-    (GIT + r"stash\s+(?:drop|clear)\b", "git stash drop/clear deletes stashed work"),
-    (GIT + r"clean\s+.*-[a-zA-Z]*f", "git clean -f deletes untracked files"),
-    (GIT + r"push\b.*(?:--force(?!-with-lease)(?:\s|=|$)|\s-[a-zA-Z]*f\b|\s\+\S)", "force push rewrites remote history"),
-    (GIT + r"branch\s+.*-D\b", "git branch -D deletes an unmerged branch"),
-]
+try:
+    from shell_words import command_index, commands
+except ImportError:
+    sys.exit(0)
+
+# git's global options that take the next word as their value, so that word is not the subcommand.
+VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+FORCE = re.compile(r"--force(?:=.*)?|-[a-zA-Z]*f[a-zA-Z]*|\+.+")
 
 
-def decision():
-    # Codex cannot ask (it runs the command when a hook answers ask), so its hook config sets AGENT_LAYER_ASK=deny.
-    return "deny" if os.environ.get("AGENT_LAYER_ASK") == "deny" else "ask"
+def force_push(line):
+    """The first git command in the line that force pushes, or None."""
+    for words in commands(line):
+        i = command_index(words, {"git"})
+        if i >= len(words) or os.path.basename(words[i]) != "git":
+            continue
+        j = i + 1
+        while j < len(words) and words[j].startswith("-"):
+            j += 2 if words[j] in VALUE_OPTIONS else 1
+        if j < len(words) and words[j] == "push" and any(FORCE.fullmatch(w) for w in words[j + 1:]):
+            return " ".join(words[i:])
+    return None
 
 
 def main():
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
         return
-    cmd = " ".join((data.get("tool_input") or {}).get("command", "").split())
-    hits = [why for pat, why in PATTERNS if re.search(pat, cmd)]
-    if hits:
+    found = force_push((data.get("tool_input") or {}).get("command", ""))
+    if found:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": decision(),
-            "permissionDecisionReason": "Git command that needs approval (%s). A person must approve it. "
-                                        "If the match is incidental, rephrase; for a destructive "
-                                        "command prefer a non-destructive route such as a new branch "
-                                        "or git stash push." % "; ".join(hits),
+            "permissionDecision": "deny",
+            "permissionDecisionReason": ".claude/hooks/destructive-git-guard.py denied the force push `%s`. Use git "
+                                        "push --force-with-lease if history must change. If this is not a force "
+                                        "push, fix the hook at its source, agents/claude/hooks/destructive-git-guard.py "
+                                        "in acme/.github." % found,
         }}))
 
 

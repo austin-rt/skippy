@@ -59,8 +59,9 @@ def stages(command):
 
 
 def shell_reads(command, cwd):
-    """The repository a shell command reads a file in, or None."""
+    """The repository a shell command reads a file in and the command that reads it, or (None, None)."""
     for words, piped in stages(command):
+        segment = " ".join(words)
         while words and "=" in words[0] and not words[0].startswith("-"):
             words = words[1:]
         if not words:
@@ -86,29 +87,35 @@ def shell_reads(command, cwd):
         for path in paths:
             found = repository(path)
             if found:
-                return found
-    return None
+                return found, segment
+    return None, None
 
 
 def main():
     data = json.load(sys.stdin)
     tool, tin = data.get("tool_name"), data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
-    found = None
+    found, what = None, None
     if tool == "Bash":
         command = str(tin.get("command") or "")
-        found = None if OPT_OUT in command else shell_reads(command, cwd)
+        if OPT_OUT not in command:
+            found, what = shell_reads(command, cwd)
     elif tool == "Read":
         path = os.path.join(cwd, os.path.expanduser(str(tin.get("file_path") or "")))
         opted_out = tin.get("offset") is not None or tin.get("limit") is not None
         found = None if opted_out or os.path.splitext(path)[1].lower() in MEDIA else repository(path)
+        what = "Read " + path
     elif tool == "Grep":
-        found = repository(os.path.join(cwd, os.path.expanduser(str(tin.get("path") or "."))))
+        path = os.path.join(cwd, os.path.expanduser(str(tin.get("path") or ".")))
+        found, what = repository(path), "Grep in " + path
     if found:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": RULE % (found, OPT_OUT),
+            "permissionDecisionReason": ".claude/hooks/codebase-memory-first.py denied `%s`, which reads files in the "
+                                        "git repository %s. " % (what, found) + RULE % (found, OPT_OUT)
+                                        + " Its source is agents/claude/hooks/codebase-memory-first.py in "
+                                          "acme/.github.",
         }}))
 
 

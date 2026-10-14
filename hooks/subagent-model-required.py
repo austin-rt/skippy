@@ -116,7 +116,8 @@ def main():
         stype = tin.get("subagent_type") or ""
         if tin.get("model") or stype == "fork" or (stype and definition_has_model(stype, cwd)):
             return
-        emit("Every Agent call must pass `model`. " + GUIDE)
+        emit(".claude/hooks/subagent-model-required.py denied the Agent call `%s` (subagent_type %s): it passes no "
+             "`model`. %s" % (tin.get("description") or "", stype or "none", GUIDE))
     if tool == "Workflow":
         src = tin.get("script")
         if not src and tin.get("scriptPath"):
@@ -126,8 +127,10 @@ def main():
             return
         missing = [a for a in agent_calls(src) if not names_model(a)]
         if missing:
-            emit("%d agent() call(s) in this Workflow script do not pass a `model` inline in their "
-                 "options object. Add a model to every agent() call. %s" % (len(missing), GUIDE))
+            calls = " | ".join(" ".join(a.split())[:80] for a in missing)
+            emit(".claude/hooks/subagent-model-required.py denied this Workflow: %d agent() call(s) pass no `model` "
+                 "inline in their options object: `%s`. Add a model to every agent() call. %s"
+                 % (len(missing), calls, GUIDE))
 
 
 if __name__ == "__main__":

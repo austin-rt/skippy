@@ -96,7 +96,9 @@ def main():
         return
     gated = [os.path.realpath(p) for p in targets if in_project(p)]
     if gated and not repeated(gated, data.get("session_id") or ""):
-        emit("%s (File: %s)" % (RULE, ", ".join(gated)))
+        edit = "in-place sed or perl edit" if tool == "Bash" else tool
+        emit(".claude/hooks/edit-requires-serena.py denied the %s of %s, a file in a Serena project. %s Its source is "
+             "agents/claude/hooks/edit-requires-serena.py in acme/.github." % (edit, ", ".join(gated), RULE))
 
 
 if __name__ == "__main__":

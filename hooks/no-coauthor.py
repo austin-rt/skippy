@@ -20,9 +20,10 @@ GH_PR = re.compile(r"\bgh\s+pr\s+(create|edit)\b")
 FILE_ARGS = re.compile(r"(?:^|\s)(?:-F|--file|--body-file)[= ]\s*(\S+)")
 
 REASON = (
-    "Commits and pull requests in acme repositories carry no AI attribution. Remove every "
-    "'Co-Authored-By' trailer and 'Generated with Claude Code' line and run the "
-    "command again with the plain message."
+    ".claude/hooks/no-coauthor.py denied this %s call: its message carries AI attribution in the line `%s`. Commits "
+    "and pull requests in acme repositories carry none. Remove every 'Co-Authored-By' trailer and 'Generated "
+    "with Claude Code' line and run it again with the plain message. Its source is agents/claude/hooks/no-coauthor.py "
+    "in acme/.github."
 )
 
 
@@ -47,6 +48,26 @@ def file_text(path, cwd):
         return ""
 
 
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from strings(v)
+
+
+def attribution_line(texts):
+    """The first line that carries AI attribution, or None."""
+    for text in texts:
+        for line in text.splitlines():
+            if ATTRIBUTION.search(line):
+                return line.strip()
+    return None
+
+
 def main():
     data = json.load(sys.stdin)
     tool = data.get("tool_name", "")
@@ -57,12 +78,14 @@ def main():
         cmd = tin.get("command", "")
         if not (GIT_COMMIT.search(cmd) or GH_PR.search(cmd)):
             return
-        text = cmd + "".join(file_text(m, cwd) for m in FILE_ARGS.findall(cmd))
-        if ATTRIBUTION.search(text):
-            emit(REASON)
+        texts = [cmd] + [file_text(m, cwd) for m in FILE_ARGS.findall(cmd)]
     elif tool.startswith("mcp__github__"):
-        if ATTRIBUTION.search(json.dumps(tin)):
-            emit(REASON)
+        texts = list(strings(tin))
+    else:
+        return
+    line = attribution_line(texts)
+    if line:
+        emit(REASON % (tool, line))
 
 
 if __name__ == "__main__":

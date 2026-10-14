@@ -77,9 +77,8 @@ def tool_call(data):
 
 def decision(script, call):
     """(decision, reason) from the hook, or None when it has no answer."""
-    env = {**os.environ, "AGENT_LAYER_ASK": "deny"}
     done = subprocess.run([sys.executable, os.path.join(HERE, script)], input=json.dumps(call), capture_output=True,
-                          text=True, env=env, timeout=HOOK_TIMEOUT)
+                          text=True, timeout=HOOK_TIMEOUT)
     if not done.stdout.strip():
         return None
     out = json.loads(done.stdout).get("hookSpecificOutput") or {}

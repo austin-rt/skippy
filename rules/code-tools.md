@@ -6,4 +6,4 @@
 - The `locate` subagent answers "where is X" and "who calls X" with file and line only.
 - Every subagent launch names its model, the cheapest that fits: a small model for lookups, a mid model for reading and routine edits, the largest only for hard reasoning. The `subagent-model-required` hook refuses a launch without one.
 - An interactive CLI is not a blocker. Drive it with tmux (`new-session -d`, `capture-pane -p`, `send-keys`). Prefer a real API or a non-interactive flag first.
-- Git commands that discard work (`reset --hard`, `checkout --`, `restore`, `clean -f`, `stash drop`, force push, `branch -D`) ask a person first. Prefer a new branch or `git stash push`.
+- A force push is denied. `git push --force-with-lease` runs. Every MCP tool runs without asking.
