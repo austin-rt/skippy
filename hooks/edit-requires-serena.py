@@ -69,8 +69,10 @@ def bash_targets(command, cwd):
 
 def repeated(paths, session):
     """True when this call repeats one refused moments ago, which uses up the pass. Otherwise records the refusal.
-    One mark covers every file the call edits, so a repeated multi-file edit goes through in one try."""
-    mark = os.path.join(TOLD, hashlib.sha256("\n".join([session] + sorted(paths)).encode()).hexdigest())
+    One mark covers every file the call edits, so a repeated multi-file edit goes through in one try. The mark is this
+    copy's own, since the user-level and repo-level copies both run on one call."""
+    key = [os.path.realpath(__file__), session] + sorted(paths)
+    mark = os.path.join(TOLD, hashlib.sha256("\n".join(key).encode()).hexdigest())
     try:
         fresh = time.time() - os.path.getmtime(mark) < REPEAT_SECONDS
         os.remove(mark)
