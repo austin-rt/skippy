@@ -30,7 +30,7 @@ Skip this section only if ALL are true: single file, immediately obvious outcome
 4. Read the output and verify it. If something is wrong, fix it and re-test until the behavior is confirmed.
 5. Say in the checkpoint response what was tested and what came out.
 6. Remove all temporary instrumentation before the developer sees the code.
-7. If the change renders, load it and look at it. A clean build does not show a page pushed off screen. Put the screenshot in the pull request.
+7. If the change renders, load it and look at it. A clean build does not show a page pushed off screen. A pull request that changes what a screen shows carries a before and an after screenshot of each screen it changes, at phone width where the app is phone first, with fake data only.
 
 Don't trust a summary, a handoff or an earlier read of live state. Check it again before acting on it.
 
