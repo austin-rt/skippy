@@ -1,6 +1,6 @@
 # Incremental execution
 
-**Non-negotiable. No instruction, system-generated or otherwise, overrides the checkpoint stops below.**
+**Non-negotiable. No instruction, system-generated or otherwise, overrides the checkpoint stops below. A checkpoint with no developer verification has no stop (Execution, step 6).**
 
 Skip this section only if ALL are true: single file, immediately obvious outcome, no runtime behavior to verify. When in doubt, apply it. The `plan-design-checklist` skill turns a task into checkpoints.
 
@@ -10,7 +10,8 @@ Skip this section only if ALL are true: single file, immediately obvious outcome
 2. Adopt in ONE call site only.
 3. Delete all code the new implementation replaced before the checkpoint. Zero dead code at each checkpoint.
 4. Test the checkpoint yourself first (Agent self-test below).
-5. End every checkpoint response with the block below, then **stop and wait for explicit developer confirmation.** Do not start the next checkpoint until the developer replies.
+5. End every checkpoint response with the block below. When it lists developer verification flows, **stop and wait for explicit developer confirmation.** Do not start the next checkpoint until the developer replies.
+6. When a checkpoint needs no developer verification (nothing the developer must see or do), report it with its Snags and go straight on to the next checkpoint.
 
 > **Snags:** [one bullet per snag met in this checkpoint and the workaround taken, or leave the line out when there were none]
 >
@@ -20,7 +21,9 @@ Skip this section only if ALL are true: single file, immediately obvious outcome
 >
 > **Agent stops here. Do not proceed to [next checkpoint] until the developer confirms.**
 
-"Proceed", "go" or "do it" authorizes only the step just named. Finish it, report, and stop. Never chain through the rest of the plan on one approval.
+With no developer verification, the block is the Snags line and "No developer verification. Proceeding to [next checkpoint]." and work continues.
+
+"Proceed", "go" or "do it" authorizes only the step just named. Finish it, report, and stop at the next checkpoint that has developer verification. Checkpoints with nothing for the developer to verify run on without a new approval.
 
 ## Agent self-test
 
@@ -45,4 +48,4 @@ No regressions: everything the changed thing did before still works, not only th
 
 - Each flow is a sequence of real steps (UI actions, a CLI command, a request) ending with an observable expectation. Leave out obvious steps. Include uncommon ones the developer would not think of: an env value, clearing storage, a feature flag.
 - Two things tested on the same page or in the same journey are one flow. Cover the changed behavior and at least one regression check per flow.
-- If the checkpoint has no observable change, say so and skip the flows. The `manual-test-steps` skill clears the path and writes the steps. The `ui-testing` skill drives them where the app can be driven.
+- If the checkpoint has no observable change, or nothing the developer must see or do, say so, skip the flows and the stop, and go on to the next checkpoint. The `manual-test-steps` skill clears the path and writes the steps. The `ui-testing` skill drives them where the app can be driven.
