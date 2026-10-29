@@ -3,8 +3,8 @@
 
     python3 agent-hook.py <cursor|copilot|kiro> <hook script beside this file>
 
-Reads the agent's pre-tool payload on stdin, hands the hook the same call in Claude's terms (Bash,
-Read, Edit), and answers in the agent's own format. None of these agents can ask a person from a
+Reads the agent's pre-tool payload on stdin, hands the hook the same call in Claude's terms (Bash
+for a shell call), and answers in the agent's own format. None of these agents can ask a person from a
 pre-tool hook, so a hook that would ask refuses instead.
 
 Fails open: a payload it cannot read, an unknown script or a hook that errors gives no answer.
@@ -17,19 +17,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENTS = ("cursor", "copilot", "kiro")
-CLAUDE_TOOLS = {"Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Grep", "Glob", "Agent", "Workflow"}
-PATH_KEYS = ("file_path", "path", "filePath", "target_file")
+CLAUDE_TOOLS = {"Bash", "Agent", "Workflow"}
 SCRIPT = re.compile(r"^[a-z][a-z-]*\.py$")
 HOOK_TIMEOUT = 25
-
-
-def claude_calls(data):
-    """Every Claude call in another agent's pre-tool payload: one per operation where Kiro lists several files."""
-    call = claude_call(data)
-    operations = call["tool_input"].get("operations")
-    if not isinstance(operations, list):
-        return [call]
-    return [claude_call({**data, "tool_input": op}) for op in operations if isinstance(op, dict)] or [call]
 
 
 def claude_call(data):
@@ -57,21 +47,8 @@ def tool_call(data):
     if name in CLAUDE_TOOLS or name.startswith("mcp__"):
         return {"tool_name": name, "tool_input": tin, "cwd": cwd}
     low = name.lower()
-    path = next((tin[k] for k in PATH_KEYS if isinstance(tin.get(k), str)), None)
-    if "shell" in low or "bash" in low or (isinstance(tin.get("command"), str) and path is None):
+    if "shell" in low or "bash" in low or isinstance(tin.get("command"), str):
         return {"tool_name": "Bash", "tool_input": {"command": tin.get("command", "")}, "cwd": cwd}
-    if path is not None and ("read" in low or low == "view"):
-        # Kiro's fs_read operations: a Directory lists a folder, a Search greps a file, and a Line range reads part of one
-        if tin.get("mode") == "Directory":
-            return {"tool_name": "Glob", "tool_input": {"path": path, "pattern": "*"}, "cwd": cwd}
-        if tin.get("mode") == "Search":
-            return {"tool_name": "Grep", "tool_input": {"path": path, "pattern": str(tin.get("pattern", ""))}, "cwd": cwd}
-        span = {k: tin[k] for k in ("offset", "limit") if k in tin}
-        if "start_line" in tin or "end_line" in tin:
-            span["offset"] = tin.get("start_line", 1)
-        return {"tool_name": "Read", "tool_input": {"file_path": path, **span}, "cwd": cwd}
-    if path is not None and any(w in low for w in ("write", "edit", "replace", "create", "patch")):
-        return {"tool_name": "Edit", "tool_input": {"file_path": path}, "cwd": cwd}
     return {"tool_name": name, "tool_input": tin, "cwd": cwd}
 
 
@@ -102,8 +79,7 @@ def main(argv):
     if len(argv) != 3 or argv[1] not in AGENTS or not SCRIPT.match(argv[2]) \
             or not os.path.isfile(os.path.join(HERE, argv[2])):
         return 0
-    # The first file a hook refuses refuses the whole call.
-    found = next((f for f in (decision(argv[2], call) for call in claude_calls(json.load(sys.stdin))) if f), None)
+    found = decision(argv[2], claude_call(json.load(sys.stdin)))
     stdout, stderr, code = answer(argv[1], found)
     if stdout:
         print(stdout)
