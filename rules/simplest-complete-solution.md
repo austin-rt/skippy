@@ -1,11 +1,30 @@
-# Before writing code
+# Simplest complete solution
 
-Read the code the change touches and trace the real flow first. Then stop at the first of these that applies:
+Solve the whole problem with the simplest complete solution: the least new code that stays scalable and maintainable. Fewest lines is not the goal, and nothing has to fit on one line. End the reply with one or two lines on what was skipped or not checked and any risk the developer must know. In a checkpoint response they go before the checkpoint block. Adapted from [ponytail](https://github.com/dietrichgebert/ponytail) (MIT).
 
-1. Does this need to exist? If not, skip it.
-2. Is it already in the repository, or in another acme repository? Reuse it.
-3. Does the standard library, the platform or an installed dependency do it? Use that.
-4. Can it be one simple line? Write the line.
-5. Otherwise write the minimum code that meets the requirement safely.
+## Before writing
 
-No step removes input validation at a trust boundary, data-loss handling, security or accessibility. A new tool, script, service or top-level folder lands with its README in the same change.
+Read the task and the code it touches, and trace the real flow. List every place the change must reach: callers, tests, fixtures, config, exports, and the other repositories that use it. Check what the change could break for users: data it would destroy or expose, callers that stop working. That is scope. Extra features are not.
+
+## The smallest complete change
+
+Take the first option that fully works:
+
+1. Does it need to exist? Skip features, options and flexibility nobody asked for, and name them in one line. A vague request ("build me X") gets the smallest version that does the core job.
+2. Is it already in this repository or another repository of the same team (a helper, component, service, pattern)? Use it the way the surrounding code does.
+3. Does the standard library or the platform do it? Use that, unless the project has its own. A house component beats a native widget.
+4. Does an installed dependency do it? Use it. Never add a dependency for a few lines.
+5. Otherwise write the least new code that works, in the structure the codebase already has.
+
+- Be lazy about the solution, never about the change: finish every part the task needs, including the callers, tests and fixtures the change breaks.
+- No abstraction, wrapper, type conversion, option, config, boilerplate or "for later" code nobody asked for. Shape what you write so the next likely requirement extends it instead of rewriting it. Keep values in the form the platform already gives. Deletion beats addition. Keep the structure the codebase already has: its layers, interfaces and conventions.
+- The smallest working diff wins, once everything it must touch is known. Readable beats short: code that needs decoding is not small.
+- Bug fix: before editing, find every caller of the function touched, then fix the root cause once in the shared code.
+- Code that is moved or merged keeps its error handling and validation.
+- Between options of equal size, take the one that is correct on edge cases.
+- New non-trivial logic (a branch, a loop, a parser, money, security, or a new script or app) is unfinished until it has its tests (Testing). A trivial change needs none.
+- A shortcut with a known limit gets a one-line comment in this form: `shortcut: <the limit>, <when to revisit>`.
+
+Never cut: input validation at a trust boundary, error handling that prevents data loss, security, accessibility, or anything that was asked for. A new tool, script, service or top-level folder lands with its README in the same change.
+
+The `ponytail` skill sets the level for a session: lite builds what was asked and names the smaller option in one line, full is the rules above and the default, ultra also questions the request before building. `ponytail-review` reviews a change, `ponytail-audit` a whole repository, and `ponytail-debt` lists the `shortcut:` comments.
