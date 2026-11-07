@@ -119,4 +119,4 @@ RULES THAT STILL APPLY
 
 ## Snags
 
-A handoff carries a Snags section when anything did not go as planned during the task: what broke, what was tried, the workaround taken, stated so the reader can reverse it.
+A handoff carries a Snags section for each solution put in place during the task that the developer did not prescribe and might see differently, stated so the reader can reverse it. Bumps that needed no decision stay out.

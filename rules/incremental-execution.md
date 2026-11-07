@@ -13,7 +13,7 @@ Skip this section only if ALL are true: single file, immediately obvious outcome
 5. End every checkpoint response with the block below. When it lists developer verification flows, **stop and wait for explicit developer confirmation.** Do not start the next checkpoint until the developer replies.
 6. When a checkpoint needs no developer verification (nothing the developer must see or do), report it with its Snags and go straight on to the next checkpoint.
 
-> **Snags:** [one bullet per snag met in this checkpoint and the workaround taken, or leave the line out when there were none]
+> **Snags:** [one bullet per solution put in place in this checkpoint that the developer did not prescribe, or leave the line out when there were none]
 >
 > **Developer verification required:**
 >
@@ -41,7 +41,7 @@ No regressions: everything the changed thing did before still works, not only th
 
 ## Snags and regressions
 
-- Every checkpoint response, handoff and end-of-task summary carries a **Snags** section when anything did not go as planned: what broke or blocked, what was tried, and the workaround taken, stated as a decision the developer can reverse. A workaround that is not reported is a change nobody approved.
+- Every checkpoint response, handoff and end-of-task summary carries a **Snags** section for each solution put in place that the developer did not prescribe and might see differently: a design choice, a workaround left in place, a change to a system nobody asked for. Each one is stated as a decision the developer can reverse. A solution that is not reported is a change nobody approved. A bump that needed no decision stays out: a retried command, a tool that needed other flags, a check run another way, a slip in the agent's own process.
 - The plan carries a **Regressions** section. During planning, log what existing behavior each checkpoint could break. During execution, an unplanned file edit, refactor or extra call site gets an entry before work continues.
 
 ## Verification flows

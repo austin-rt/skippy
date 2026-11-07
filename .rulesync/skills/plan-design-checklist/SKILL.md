@@ -30,7 +30,7 @@ Skip only if ALL are true: single file, immediately obvious outcome, no runtime 
 - Order checkpoints by dependency: shared primitives first, then one adoption per checkpoint, then the remaining call sites.
 - Each checkpoint names what it builds, the one call site it wires, the code it deletes, how the agent will self-test it, and the tests it earns (owned logic only, listed as cases).
 - Every checkpoint block ends with the stop block from those rules and names the next checkpoint explicitly. Mark each checkpoint as stopping (it has developer verification flows) or continuing (nothing for the developer to see or do, so its block is the Snags line and "No developer verification. Proceeding to [next checkpoint].").
-- The checkpoint response reports every snag met and the workaround taken, under **Snags**, before the stop block or the line that proceeds (Snags and regressions, in those rules).
+- The checkpoint response reports each solution put in place that the developer did not prescribe, under **Snags**, before the stop block or the line that proceeds (Snags and regressions, in those rules).
 
 ## Regression tracking
 
