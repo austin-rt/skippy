@@ -2,7 +2,7 @@
 
 - Code is TypeScript, never JavaScript: source, tests, scripts, Lambdas, Workers, actions and tool configs. This holds where the code around it is JavaScript, and in a new repository.
 - Node 22.18 and later runs a `.ts` file itself. Where a runtime loads only JavaScript (a Lambda handler, a GitHub action, a Worker, a CloudFront Function, a page's script, a script pasted into another system), the JavaScript is built from the TypeScript, with esbuild or the bundler the project already has.
-- A repository with no TypeScript setup gets one before its first `.ts` file, and a new repository starts with one. Copy [api's `tsconfig.json`](https://github.com/acme/api/blob/develop/tsconfig.json) and [`eslint.config.js`](https://github.com/acme/api/blob/develop/eslint.config.js) for Node code, or [example.com's `eslint.config.js`](https://github.com/acme/example.com/blob/develop/eslint.config.js) for a front end, with `typescript` and `typescript-eslint` as pinned dev dependencies.
+- A repository with no TypeScript setup gets one before its first `.ts` file, and a new repository starts with one. Copy [api's](https://github.com/acme/api/tree/develop) `tsconfig.json` and ESLint config for Node code, or [example.com's](https://github.com/acme/example.com/tree/develop) ESLint config for a front end, as `eslint.config.ts`, with `typescript`, `typescript-eslint` and `jiti` (which ESLint loads a TypeScript config through) as dev dependencies.
 - The rules those files enforce hold in tests as much as in code:
   - No `as` and no angle-bracket assertions. A value is declared with a named type after a colon.
   - No non-null `!`.
