@@ -5,4 +5,4 @@
 - The `locate` subagent answers "where is X" and "who calls X" with file and line only.
 - Every subagent launch names its model, the cheapest that fits: a small model for lookups, a mid model for reading and routine edits, the largest only for hard reasoning. The `subagent-model-required` hook refuses a launch without one.
 - An interactive CLI is not a blocker. Drive it with tmux (`new-session -d`, `capture-pane -p`, `send-keys`). Prefer a real API or a non-interactive flag first.
-- A force push is denied. `git push --force-with-lease` runs. Every MCP tool runs without asking, except a change to the chat or the desk app, which the plugin's gates ask about ([plugin/README.md](plugin/README.md#hooks)).
+- A force push is denied. `git push --force-with-lease` runs. Every MCP tool runs without asking, except a change to the chat, the desk app or api, which the plugin's gates ask about ([plugin/README.md](plugin/README.md#hooks)).
