@@ -54,7 +54,7 @@ Each mutation fails exactly one test in the layer that owns the mutated code. A 
 
 ## Where tests run
 
-Every test runs in a check that must pass before the code ships live: the release pull request's checks or, for a slow gate, the build that ships the image. The README's Tests section names each suite, its command and the check that runs it. A test file no check runs is wired in or deleted. A test needs no network, account or live system. A comparison that must read another repository, such as a pin against its owner, is a named check step in the pipeline, not a test. A doc that says something is checked names the test or check step that does it.
+Every test runs in a check that must pass before the code ships live: the checks on a pull request and on the release or, for a slow gate, the build that ships the image. The README's Tests section names each suite, its command and the check that runs it. A test file no check runs is wired in or deleted. A test needs no network, account or live system. A comparison that must read another repository, such as a pin against its owner, is a named check step in the pipeline, not a test. A doc that says something is checked names the test or check step that does it.
 
 ## Selectors
 
