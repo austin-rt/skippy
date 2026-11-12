@@ -28,6 +28,7 @@ Every call from one service to another, every webhook, every shared table and ev
 ## Writing a test
 
 - Each test asserts one narrow fact, and it is the only test that fails when that fact breaks.
+- Each `describe` and `it` states the behavior in a plain sentence, so the suite reads as the description of what the code does.
 - An expected result is written out by hand, as a literal or a checked fixture: the outgoing payload, the row read back, the mapped object. An expectation computed by the code under test, or by a helper it calls, passes whatever that code does.
 - A named value in an assertion or a test description uses the source's exported constant, never its literal. Export a constant from the source when it is an inline literal.
 - A script or config is tested by running it on controlled input and checking what it did, never by matching its text.
