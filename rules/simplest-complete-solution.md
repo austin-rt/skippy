@@ -3,7 +3,7 @@
 Three principles choose a solution, in this order:
 
 1. **Free.** What costs nothing beats what costs money. A paid service, plan or tool only when nothing free does the job, with its cost named.
-2. **Industry standard best practice.** How the platform's maintainers and the industry solve the problem beats a way of our own.
+2. **Industry standard best practice.** How the platform's maintainers and the industry solve the problem beats inventing a way of our own. Reusing what the repositories already have is part of that practice.
 3. **Simplest complete solution**, the rest of this section.
 
 Run every option through all three before putting a choice to the developer. When one option meets all three, it is the answer: take it. When several do, the choice is the developer's: give each with how it fared.
