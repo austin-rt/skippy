@@ -9,13 +9,30 @@
 
 ## Root cause
 
-A bug, a failed run, a broken deploy or a wrong answer from an agent gets a root cause, not a patch on its symptom.
+A bug, a failed run, a broken deploy, a wrong answer from a model or a wrong change by an agent gets a root cause, not a patch on its symptom. Use the 5 Whys:
 
 1. State the failure exactly: the command, request or flow, the real error text, what was expected and what happened, and where (repository, branch, environment) and since when.
-2. Reproduce it and read the evidence before reasoning: the error, the log, the run, the data, and `git log` or `git blame` for when it started.
-3. Ask why, then ask why again of each answer. Each answer cites its evidence: a file and line, a log line, a commit, a record. A step with no evidence is labelled a guess and checked before the chain goes on.
-4. "An agent or a person made a mistake" is never the root cause. Ask why the code, the test, the check, the hook, the rule or the skill let the mistake through.
-5. Stop at a cause a change can remove: a code path, a missing test, a check that does not run, a rule, skill or doc that is missing or wrong, shared data nothing protects. Five is a guide, not a count.
-6. Follow each branch when an answer has more than one cause.
-7. Fix the deepest cause the change can reach, with a regression test that fails without the fix. A deeper cause in another repository or in the agent layer gets its own issue.
-8. The issue or pull request carries the chain and names each cause it leaves open.
+2. Reproduce it and read the evidence before reasoning.
+3. Ask why, then ask why again of each answer. Each answer cites its evidence: a file and line, a log line, a run, a commit, a record. A step with no evidence is labelled a guess and checked before the chain goes on.
+4. Stop at a cause a change can remove. Five is a guide, not a count.
+5. Follow each branch when an answer has more than one cause.
+6. Fix the deepest cause the change can reach, with a regression test that fails without the fix. A deeper cause in another repository or in the agent layer gets its own issue.
+7. The issue or pull request carries the chain and names each cause it leaves open.
+
+In software:
+
+- The evidence is the real error, the log, the failing run, the data and the history. `git log`, `git blame` and the pull request that added a line say when and why it started.
+- Compare where it works with where it fails: the environment, the config, the data, the version.
+- A chain that ends at "the code was wrong" goes one step further: why did no test, type, check or review catch it. That gap is usually the deepest cause the change can reach.
+
+In an AI feature, where a model runs inside the product:
+
+- The evidence is the exact input and output: the prompt, the context, the tools and schemas offered, the model and its settings. One output is a sample, so run the case several times.
+- "The model chose wrong" is never the root cause. Ask what let the wrong choice through: an instruction that allows it, missing context, a tool or field that accepts any value, an output nothing checks.
+- Fix it in code where the system can enforce it: a schema, an allowed list, a validation, a fallback. A prompt change alone is proven with an evaluation over several runs, never one.
+
+When an agent wrote or changed the code:
+
+- "The agent made a mistake" is never the root cause. Ask what it believed and why: a stale summary or memory, an assumption it never checked, a doc that is wrong, a rule or skill that did not cover the case, a test that passed without testing it.
+- An agent's account of what it did is a claim, not evidence. Check it against the diff, the run and the live system.
+- Fix it at the layer that stops it every time. A test or check beats a hook, a hook beats a rule or skill, and a rule beats a memory. A gap in the agent layer gets its issue in the repository that holds the layer.
