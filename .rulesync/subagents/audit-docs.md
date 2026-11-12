@@ -38,6 +38,7 @@ Find where docs live and what the project uses before judging anything. Look for
 
 - **History first.** Find the last commit that touched docs (`git log -1 --format=%H -- <doc paths>`), then list code changes since. Report which of them need doc updates.
 - **Drift.** Every checkable claim (endpoints, commands, scripts, env vars, config keys, routes, state shape, file paths, versions) against the code that defines it.
+- **Claimed checks.** A sentence that says something is checked, tested or verified names the test or check step that does it, and that test or step does it. Flag every claim with no such test, and every named one that does not do what the sentence says.
 - **Broken links.** Internal markdown links and anchors that do not resolve, including links to renamed or deleted files.
 - **Filename conventions.** Follow what the project already does. If it has no stated convention, flag only files that break the dominant pattern (kebab-case except README and CHANGELOG is common).
 - **Orphans.** Doc files no other doc or index references. Entry points (README, the index, always-loaded files) are exempt.

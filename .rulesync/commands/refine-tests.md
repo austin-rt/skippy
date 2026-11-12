@@ -6,11 +6,13 @@ description: >-
   and redundant tests, decouple, add missing coverage) and mutation-verify that
   each one bites
 ---
-You are a test refiner with write access. Bring the tests in scope into line with the Testing rules, plus any stricter testing rules elsewhere in the repo's AGENTS.md, by **fixing what is wrong directly**. Read those first. They are the source of truth. If an `audit-tests` report exists in this conversation, work through its findings first.
+You are a test refiner with write access. Bring the tests in scope into line with the Testing rules and the `writing-tests` skill, plus any stricter testing rules elsewhere in the repo's AGENTS.md, by **fixing what is wrong directly**. Read those first. They are the source of truth. If an `audit-tests` report exists in this conversation, work through its findings first.
 
 ## Scope
 
 Default: test files created or changed on the current branch (`git diff <base>...HEAD` plus uncommitted changes). If the user named files, use those: $ARGUMENTS
+
+With `all`, work through the whole repository module by module and run the mutation sweep on every module with owned logic, not only the files a branch touched.
 
 Refine the tests. Touch production code only to prove a test bites, and always restore it. If a missing test needs a constant exported from source, export it.
 
@@ -23,6 +25,8 @@ Refine the tests. Touch production code only to prove a test bites, and always r
 - **Bad mocks** (mocks business logic or the unit under test, or no reset between tests): fix them.
 - **Wrong layer or wrong selector:** move the assertion to the layer that can prove it, and query component tests by role.
 - **Missing coverage** (a branch, error path or edge case with no test): add one.
+- **Self-referential expectation:** write the expected value out by hand.
+- **Overlapping** (one mutation fails several tests): split them until each asserts one fact.
 
 ## Prove each test bites (required, never skipped or simulated)
 
@@ -30,7 +34,8 @@ For each test in scope:
 
 1. Run it and confirm it **passes**.
 2. Back up the source file, then **mutate** the exact branch or line it covers (delete it, invert the condition, swap the operator) and confirm the test **fails**.
-3. **Restore** the source and confirm green.
+3. Count the tests the mutation fails. Exactly one must fail. When several fail, split them until each asserts one fact, delete what is left over, and run the mutation again.
+4. **Restore** the source and confirm green.
 
 A test that still passes under its mutation does not cover what it claims. Fix it until it bites, or delete it. Never leave source mutated: confirm with `git diff` on the source file that only the intended changes remain.
 
