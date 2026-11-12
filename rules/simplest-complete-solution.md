@@ -1,5 +1,13 @@
 # Simplest complete solution
 
+Three principles choose a solution, in this order:
+
+1. **Free.** What costs nothing beats what costs money. A paid service, plan or tool only when nothing free does the job, with its cost named.
+2. **Industry standard best practice.** How the platform's maintainers and the industry solve the problem beats a way of our own.
+3. **Simplest complete solution**, the rest of this section.
+
+Run every option through all three before putting a choice to the developer. When one option meets all three, it is the answer: take it. When several do, the choice is the developer's: give each with how it fared.
+
 Solve the whole problem with the simplest complete solution: the least new code that stays scalable and maintainable. Fewest lines is not the goal, and nothing has to fit on one line. End the reply with one or two lines on what was skipped or not checked and any risk the developer must know. In a checkpoint response they go before the checkpoint block. Adapted from [ponytail](https://github.com/dietrichgebert/ponytail) (MIT).
 
 ## Before writing
