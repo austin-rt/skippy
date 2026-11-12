@@ -21,7 +21,7 @@ Every call from one service to another, every webhook, every shared table and ev
 
 - The contract is the owner's OpenAPI description. A shared table's contract is the owner's migrations. A shared note's shape is a JSON Schema in the owner's description.
 - The owner passes every answer it gives, success and refusal, through the response schema in its own description.
-- The caller pins the owner's description (the API descriptions rules) and builds its fakes from the pin, so a fake answer the pinned schema refuses fails the caller's test. A test fails when the pinned copy differs from the owner's file at the pinned commit.
+- The caller pins the owner's description (the API descriptions rules) and builds its fakes from the pin, so a fake answer the pinned schema refuses fails the caller's test. A named check step in the caller's pipeline, not a test, fails when the pinned copy differs from the owner's file at the pinned commit.
 - A caller's SQL runs against the owner's migrations in the pinned Postgres image.
 - A fake of an outside service, such as a payment provider's API and webhooks, has a contract test that runs the same cases against the fake and against answers recorded from the real service, kept as fixtures with personal data removed. The fake's own tests are not coverage of the contract.
 
@@ -53,7 +53,7 @@ Each mutation fails exactly one test in the layer that owns the mutated code. A 
 
 ## Where tests run
 
-Every test runs in a check that must pass before the code ships live: the release pull request's checks or, for a slow gate, the build that ships the image. The README's Tests section names each suite, its command and the check that runs it. A test file no check runs is wired in or deleted. A test needs no network, account or live system. A doc that says something is checked names the test or check step that does it.
+Every test runs in a check that must pass before the code ships live: the release pull request's checks or, for a slow gate, the build that ships the image. The README's Tests section names each suite, its command and the check that runs it. A test file no check runs is wired in or deleted. A test needs no network, account or live system. A comparison that must read another repository, such as a pin against its owner, is a named check step in the pipeline, not a test. A doc that says something is checked names the test or check step that does it.
 
 ## Selectors
 
