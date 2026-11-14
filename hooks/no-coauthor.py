@@ -12,22 +12,20 @@ Fails open: any exception exits 0 with no decision.
 import json
 import os
 import re
-import shlex
 import sys
 
 try:
+    from shell_words import command_index, commands
     from workspace import inside
 except ImportError:
     sys.exit(0)
 
 ATTRIBUTION = re.compile(r"co-authored-by\s*:|generated with \[?claude|noreply@anthropic\.com", re.I)
-PUNCTUATION = ";&|()"
-ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 FILE_OPTIONS = {"-F", "--file", "--body-file"}
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 # GitHub MCP tools that only read.
-GITHUB_READS = re.compile(r"^mcp__github__(?:get_|list_|search_|.*_read$|request_copilot_review$|run_secret_scanning$)")
+GITHUB_READS = re.compile(r"^mcp__github__(?:get_|list_|search_|issue_read$|pull_request_read$)")
 
 REASON = (
     "skippy/hooks/no-coauthor.py denied this %s call: its message carries AI attribution in the line `%s`. Commits "
@@ -97,37 +95,19 @@ def split_heredocs(command):
     return "\n".join(kept), bodies
 
 
-def stages(text):
-    """Each command as its words. A newline ends a command, except inside quotes."""
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION + "\n")
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    out, current = [], []
-    for token in lexer:
-        if token and set(token) <= set(PUNCTUATION + "\n"):
-            out.append(current)
-            current = []
-        else:
-            current.append(token)
-    out.append(current)
-    return [words for words in out if words]
-
-
 def message_command(words):
     """The arguments of a git commit, gh pr create or gh pr edit, or None for any other command."""
-    while words and ASSIGNMENT.match(words[0]):
-        words = words[1:]
-    if not words:
+    i = command_index(words, {"git", "gh"})
+    if i >= len(words):
         return None
-    name = os.path.basename(words[0])
+    name = os.path.basename(words[i])
     if name == "git":
-        j = 1
+        j = i + 1
         while j < len(words) and words[j].startswith("-"):
             j += 2 if words[j] in GIT_VALUE_OPTIONS else 1
         return words[j + 1:] if j < len(words) and words[j] == "commit" else None
-    if name == "gh" and words[1:3] in (["pr", "create"], ["pr", "edit"]):
-        return words[3:]
+    if name == "gh" and words[i + 1:i + 3] in (["pr", "create"], ["pr", "edit"]):
+        return words[i + 3:]
     return None
 
 
@@ -145,7 +125,7 @@ def bash_texts(command, cwd):
     """The message text of every commit or PR command in a shell line."""
     kept, bodies = split_heredocs(command)
     texts = []
-    for words in stages(kept):
+    for words in commands(kept):
         if words[0] == "cd" and len(words) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(words[1]))
             continue

@@ -43,3 +43,29 @@ def command_index(words, names, start=0):
     if i < len(words) and words[i] in RUNNERS:
         return next((j for j in range(i + 1, len(words)) if os.path.basename(words[j]) in names), len(words))
     return i
+
+
+SHELLS = {"bash", "sh", "zsh"}
+VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
+
+
+def expanded(line, depth=0):
+    """Each command of a line as its words, as the shell runs it: $NAME and ${NAME} hold what an earlier NAME=value in
+    the line gave them, and the commands in a bash, sh or zsh -c string count as commands of the line."""
+    values = {}
+    for words in commands(line):
+        words = [VARIABLE.sub(lambda m: values.get(m.group(1), m.group(0)), w) for w in words]
+        i = 0
+        while i < len(words) and ASSIGNMENT.match(words[i]):
+            name, value = words[i].split("=", 1)
+            values[name] = value
+            i += 1
+        if i == len(words):
+            continue
+        j = command_index(words, SHELLS)
+        if j < len(words) and os.path.basename(words[j]) in SHELLS and "-c" in words[j + 1:] and depth < 3:
+            k = words.index("-c", j + 1)
+            if k + 1 < len(words):
+                yield from expanded(words[k + 1], depth + 1)
+                continue
+        yield words
