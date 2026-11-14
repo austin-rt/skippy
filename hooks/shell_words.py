@@ -52,24 +52,76 @@ SHELL_CODE_OPTION = re.compile(r"-[a-zA-Z]*c")
 # $(...) with one level of parentheses inside, or `...`.
 SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 MAX_DEPTH = 3
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+HEREDOC_MARKER = re.compile(r"<<HEREDOC(\d+)")
 VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 # Commands that send an HTTP request themselves, and interpreters whose -c or -e code can send one.
 HTTP_CLIENTS = frozenset({"curl", "wget", "http", "https", "xh"})
 INTERPRETERS = frozenset({"python", "python3", "node", "ruby", "perl"})
 
 
+def split_heredocs(line):
+    """The line with each heredoc body replaced by a marker word <<HEREDOC<n>, and the bodies by n."""
+    kept, bodies, end = [], [], None
+    for text in line.split("\n"):
+        if end is not None:
+            if text.strip() == end:
+                end = None
+            else:
+                bodies[-1].append(text)
+            continue
+        found = HEREDOC.search(text)
+        if found:
+            end = found.group(2)
+            text = f"{text[:found.start()]} <<HEREDOC{len(bodies)} {text[found.end():]}"
+            bodies.append([])
+        kept.append(text)
+    return "\n".join(kept), ["\n".join(body) for body in bodies]
+
+
+def outside_single_quotes(line):
+    """The line with every single-quoted span blanked, since the shell runs no substitution inside one."""
+    out, quote, i = [], None, 0
+    while i < len(line):
+        c = line[i]
+        if quote != "'" and c == "\\":
+            out.append(line[i:i + 2])
+            i += 2
+            continue
+        if quote is None and c in "'\"":
+            quote = c
+        elif quote == c:
+            quote = None
+            if c == "'":
+                out.append(" ")
+                i += 1
+                continue
+        out.append(" " if quote == "'" else c)
+        i += 1
+    return "".join(out)
+
+
 def expanded(line, depth=0, values=None):
     """Each command of a line as its words, as the shell runs it: $NAME and ${NAME} hold what an earlier NAME=value in
-    the line gave them, on its own or after export, declare, local, readonly or typeset, and the commands in a $(...)
-    or backtick substitution, an eval, and a bash, sh or zsh -c string (-lc, -ec and the like too) count as commands
-    of the line."""
+    the line gave them, on its own or after export, declare, local, readonly or typeset. The commands in a $(...) or
+    backtick substitution outside single quotes, an eval, a bash, sh or zsh -c string (-lc, -ec and the like too) and a
+    heredoc fed to a shell count as commands of the line. A heredoc fed to anything else becomes the words << and its
+    body, and is never read as commands."""
     values = {} if values is None else values
-    for words in commands(line):
+    kept, bodies = split_heredocs(line)
+    if depth < MAX_DEPTH:
+        for found in SUBSTITUTION.finditer(outside_single_quotes(kept)):
+            yield from expanded(found.group(1) or found.group(2) or "", depth + 1, values)
+    for words in commands(kept):
         words = [VARIABLE.sub(lambda m: values.get(m.group(1), m.group(0)), w) for w in words]
-        if depth < MAX_DEPTH:
-            for word in words:
-                for found in SUBSTITUTION.finditer(word):
-                    yield from expanded(found.group(1) or found.group(2) or "", depth + 1, values)
+        fed = []
+        for word in words:
+            marker = HEREDOC_MARKER.fullmatch(word)
+            if marker:
+                fed += ["<<", bodies[int(marker.group(1))]]
+            else:
+                fed.append(HEREDOC_MARKER.sub(lambda m: "<< " + bodies[int(m.group(1))], word))
+        words = fed
         if words[0] in DECLARATIONS:
             for word in words[1:]:
                 if ASSIGNMENT.match(word):
@@ -89,7 +141,8 @@ def expanded(line, depth=0, values=None):
             yield from expanded(" ".join(words[j + 1:]), depth + 1, values)
             continue
         if depth < MAX_DEPTH and name in SHELLS:
-            k = next((k for k in range(j + 1, len(words) - 1) if SHELL_CODE_OPTION.fullmatch(words[k])), None)
+            k = next((k for k in range(j + 1, len(words) - 1)
+                      if SHELL_CODE_OPTION.fullmatch(words[k]) or words[k] == "<<"), None)
             if k is not None:
                 yield from expanded(words[k + 1], depth + 1, values)
                 continue
@@ -97,5 +150,5 @@ def expanded(line, depth=0, values=None):
 
 
 def inline_code(args):
-    """The code an interpreter runs from its -c or -e options."""
-    return " ".join(args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-c", "-e"))
+    """The code an interpreter runs from its -c or -e options or from a heredoc (the word after <<, from expanded)."""
+    return " ".join(args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-c", "-e", "<<"))

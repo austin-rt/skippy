@@ -23,7 +23,6 @@ except ImportError:
 ATTRIBUTION = re.compile(r"co-authored-by\s*:|generated with \[?claude|noreply@anthropic\.com", re.I)
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 FILE_OPTIONS = {"-F", "--file", "--body-file"}
-HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 # GitHub MCP tools that only read.
 GITHUB_READS = re.compile(r"^mcp__github__(?:get_|list_|search_|issue_read$|pull_request_read$)")
 
@@ -76,25 +75,6 @@ def attribution_line(texts):
     return None
 
 
-def split_heredocs(command):
-    """The command with each heredoc body replaced by a marker word <<HEREDOC<n>, and the bodies by n."""
-    kept, bodies, end = [], [], None
-    for line in command.split("\n"):
-        if end is not None:
-            if line.strip() == end:
-                end = None
-            else:
-                bodies[-1].append(line)
-            continue
-        found = HEREDOC.search(line)
-        if found:
-            end = found.group(2)
-            line = f"{line[:found.start()]} <<HEREDOC{len(bodies)} {line[found.end():]}"
-            bodies.append([])
-        kept.append(line)
-    return "\n".join(kept), bodies
-
-
 def message_command(words):
     """The arguments of a git commit, gh pr create or gh pr edit, or None for any other command."""
     i = command_index(words, {"git", "gh"})
@@ -122,18 +102,15 @@ def message_texts(args, cwd):
 
 
 def bash_texts(command, cwd):
-    """The message text of every commit or PR command in a shell line."""
-    kept, bodies = split_heredocs(command)
+    """The message text of every commit or PR command in a shell line, a heredoc that feeds one included."""
     texts = []
-    for words in expanded(kept):
+    for words in expanded(command):
         if words[0] == "cd" and len(words) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(words[1]))
             continue
         args = message_command(words)
         if args is not None:
             texts += message_texts(args, cwd)
-            for n in re.findall(r"<<HEREDOC(\d+)", " ".join(args)):
-                texts += bodies[int(n)]
     return texts
 
 
