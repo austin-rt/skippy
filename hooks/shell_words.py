@@ -55,6 +55,9 @@ MAX_DEPTH = 3
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 HEREDOC_MARKER = re.compile(r"<<HEREDOC(\d+)")
 OPERATOR = re.compile(r"(?<!<)<<(?!<)")
+# A # that starts a word, which the line it sits on has blanked when quoted.
+COMMENT = re.compile(r"(?:^|(?<=[\s;&|()]))#")
+RESTORED_END = "SKIPPY_HEREDOC_END"
 VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 # Commands that send an HTTP request themselves, and interpreters whose -c or -e code can send one.
 HTTP_CLIENTS = frozenset({"curl", "wget", "http", "https", "xh"})
@@ -62,8 +65,9 @@ INTERPRETERS = frozenset({"python", "python3", "node", "ruby", "perl"})
 
 
 def split_heredocs(line):
-    """The line with each heredoc body replaced by a marker word <<HEREDOC<n>, and the bodies by n. Only a << outside
-    quotes opens a heredoc, so a shift or a quoted << leaves the lines after it alone."""
+    """The line without its comments and with each heredoc body replaced by a marker word <<HEREDOC<n>, and the bodies
+    by n. Only a << outside quotes opens a heredoc, so a shift or a quoted << leaves the lines after it alone, and a #
+    that starts a word outside quotes ends its line, so an apostrophe in a comment opens no quote."""
     kept, bodies, end, stack = [], [], None, ()
     for text in line.split("\n"):
         if end is not None:
@@ -73,6 +77,9 @@ def split_heredocs(line):
                 bodies[-1].append(text)
             continue
         masked, _ = blank_quotes(text, blank_double=True, stack=stack)
+        comment = COMMENT.search(masked)
+        if comment:
+            text, masked = text[:comment.start()], masked[:comment.start()]
         found = next((f for f in (HEREDOC.match(text, m.start()) for m in OPERATOR.finditer(masked)) if f), None)
         if found:
             end = found.group(2)
@@ -81,6 +88,18 @@ def split_heredocs(line):
         stack = blank_quotes(text, blank_double=True, stack=stack)[1]
         kept.append(text)
     return "\n".join(kept), ["\n".join(body) for body in bodies]
+
+
+def restore_heredocs(text, bodies):
+    """The text with each <<HEREDOC<n> marker put back as a heredoc holding body n, so a command read again from it,
+    such as one inside a substitution, gets its body."""
+    lines = []
+    for line in text.split("\n"):
+        found = HEREDOC_MARKER.findall(line)
+        lines.append(HEREDOC_MARKER.sub(f"<<'{RESTORED_END}'", line))
+        for n in found:
+            lines += [bodies[int(n)], RESTORED_END]
+    return "\n".join(lines)
 
 
 def blank_quotes(text, blank_double=False, stack=()):
@@ -139,7 +158,7 @@ def expanded(line, depth=0, values=None):
     kept, bodies = split_heredocs(line)
     if depth < MAX_DEPTH:
         for found in SUBSTITUTION.finditer(outside_single_quotes(kept)):
-            yield from expanded(found.group(1) or found.group(2) or "", depth + 1, values)
+            yield from expanded(restore_heredocs(found.group(1) or found.group(2) or "", bodies), depth + 1, values)
     for words in commands(kept):
         words = [VARIABLE.sub(lambda m: values.get(m.group(1), m.group(0)), w) for w in words]
         fed = []
