@@ -47,37 +47,51 @@ def command_index(words, names, start=0):
 
 SHELLS = {"bash", "sh", "zsh"}
 DECLARATIONS = {"export", "declare", "local", "readonly", "typeset"}
+# A shell's -c, or a cluster of its short options that ends in c (-lc, -ec), takes the code to run as the next word.
+SHELL_CODE_OPTION = re.compile(r"-[a-zA-Z]*c")
+# $(...) with one level of parentheses inside, or `...`.
+SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
+MAX_DEPTH = 3
 VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 # Commands that send an HTTP request themselves, and interpreters whose -c or -e code can send one.
 HTTP_CLIENTS = frozenset({"curl", "wget", "http", "https", "xh"})
 INTERPRETERS = frozenset({"python", "python3", "node", "ruby", "perl"})
 
 
-def expanded(line, depth=0):
+def expanded(line, depth=0, values=None):
     """Each command of a line as its words, as the shell runs it: $NAME and ${NAME} hold what an earlier NAME=value in
-    the line gave them, on its own or after export, declare, local, readonly or typeset, and the commands in a bash, sh
-    or zsh -c string count as commands of the line."""
-    values = {}
+    the line gave them, on its own or after export, declare, local, readonly or typeset, and the commands in a $(...)
+    or backtick substitution, an eval, and a bash, sh or zsh -c string (-lc, -ec and the like too) count as commands
+    of the line."""
+    values = {} if values is None else values
     for words in commands(line):
         words = [VARIABLE.sub(lambda m: values.get(m.group(1), m.group(0)), w) for w in words]
-        i = 0
+        if depth < MAX_DEPTH:
+            for word in words:
+                for found in SUBSTITUTION.finditer(word):
+                    yield from expanded(found.group(1) or found.group(2) or "", depth + 1, values)
         if words[0] in DECLARATIONS:
             for word in words[1:]:
                 if ASSIGNMENT.match(word):
                     name, value = word.split("=", 1)
                     values[name] = value
             continue
+        i = 0
         while i < len(words) and ASSIGNMENT.match(words[i]):
             name, value = words[i].split("=", 1)
             values[name] = value
             i += 1
         if i == len(words):
             continue
-        j = command_index(words, SHELLS)
-        if j < len(words) and os.path.basename(words[j]) in SHELLS and "-c" in words[j + 1:] and depth < 3:
-            k = words.index("-c", j + 1)
-            if k + 1 < len(words):
-                yield from expanded(words[k + 1], depth + 1)
+        j = command_index(words, SHELLS | {"eval"})
+        name = os.path.basename(words[j]) if j < len(words) else ""
+        if depth < MAX_DEPTH and name == "eval":
+            yield from expanded(" ".join(words[j + 1:]), depth + 1, values)
+            continue
+        if depth < MAX_DEPTH and name in SHELLS:
+            k = next((k for k in range(j + 1, len(words) - 1) if SHELL_CODE_OPTION.fullmatch(words[k])), None)
+            if k is not None:
+                yield from expanded(words[k + 1], depth + 1, values)
                 continue
         yield words
 
