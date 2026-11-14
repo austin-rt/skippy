@@ -76,7 +76,8 @@ def split_heredocs(line):
             else:
                 bodies[-1].append(text)
             continue
-        masked, _ = blank_quotes(text, blank_double=True, stack=stack)
+        # Quotes blank to _, not a space, so a # right after a closing quote stays part of its word.
+        masked, _ = blank_quotes(text, blank_double=True, stack=stack, fill="_")
         comment = COMMENT.search(masked)
         if comment:
             text, masked = text[:comment.start()], masked[:comment.start()]
@@ -102,22 +103,22 @@ def restore_heredocs(text, bodies):
     return "\n".join(lines)
 
 
-def blank_quotes(text, blank_double=False, stack=()):
-    """The text with every single-quoted span blanked, and double-quoted ones too when blank_double is set, keeping its
-    length, and the stack of quotes and $( still open at its end. Inside $(...) the shell starts unquoted again, even
-    within double quotes, and a backslash outside single quotes escapes the next character."""
+def blank_quotes(text, blank_double=False, stack=(), fill=" "):
+    """The text with every single-quoted span blanked to fill, and double-quoted ones too when blank_double is set,
+    keeping its length, and the stack of quotes and $( still open at its end. Inside $(...) the shell starts unquoted
+    again, even within double quotes, and a backslash outside single quotes escapes the next character."""
     stack, out, i = list(stack), [], 0
     while i < len(text):
         c, top = text[i], stack[-1] if stack else None
         if top == "'":
             if c == "'":
                 stack.pop()
-            out.append(" ")
+            out.append(fill)
             i += 1
             continue
         if c == "\\":
             pair = text[i:i + 2]
-            out.append(" " * len(pair) if top == '"' and blank_double else pair)
+            out.append(fill * len(pair) if top == '"' and blank_double else pair)
             i += 2
             continue
         if text.startswith("$(", i):
@@ -128,13 +129,13 @@ def blank_quotes(text, blank_double=False, stack=()):
         if top == '"':
             if c == '"':
                 stack.pop()
-            out.append(" " if blank_double else c)
+            out.append(fill if blank_double else c)
         elif c == "'":
             stack.append("'")
-            out.append(" ")
+            out.append(fill)
         elif c == '"':
             stack.append('"')
-            out.append(" " if blank_double else c)
+            out.append(fill if blank_double else c)
         else:
             if c == ")" and top == "$(":
                 stack.pop()
@@ -158,7 +159,9 @@ def expanded(line, depth=0, values=None):
     kept, bodies = split_heredocs(line)
     if depth < MAX_DEPTH:
         for found in SUBSTITUTION.finditer(outside_single_quotes(kept)):
-            yield from expanded(restore_heredocs(found.group(1) or found.group(2) or "", bodies), depth + 1, values)
+            # Found on the blanked copy, which keeps the length, and read from kept so its quoted words stay.
+            start, stop = found.span(1) if found.group(1) is not None else found.span(2)
+            yield from expanded(restore_heredocs(kept[start:stop], bodies), depth + 1, values)
     for words in commands(kept):
         words = [VARIABLE.sub(lambda m: values.get(m.group(1), m.group(0)), w) for w in words]
         fed = []
