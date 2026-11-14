@@ -19,16 +19,18 @@ import json
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 try:
     from shell_words import commands
-    from workspace import MARKER
+    from workspace import read_state, root as workspace_root, state_path, write_state
 except ImportError:
     sys.exit(0)
 
 STATE_DIR_NAME = "skippy-repo-rules"
+# Claude Code passes longer context as a file path with a 2,000 character preview, so the instruction leads.
+OVERFLOW = ("If this context is cut off and a file path is shown in its place, read that file in full before going "
+            "on: it holds the rest of these rules.\n\n")
 RULE_FILES = ("AGENTS.md", "CLAUDE.md")
 # Fields whose value is a path, a glob or a project, in Claude Code's tools and the MCP servers the workspace uses.
 PATH_KEY = re.compile(r"path|^(?:file|project|directory|dir|root|cwd)$", re.I)
@@ -40,11 +42,6 @@ UNREADABLE = ("skippy/hooks/repo-rules.py denied this %s call: it could not read
               "skippy/hooks/repo-rules.py in acme/workspace.")
 DROP = ("Leave the rules of these repositories out of the summary: %s. They came from each repository's own rules "
         "file, and a hook gives them back the first time a tool call touches that repository after the compaction.")
-
-
-def workspace_root(folder):
-    path = Path(folder).resolve()
-    return next((p for p in (path, *path.parents) if (p / MARKER).is_file()), None)
 
 
 def repositories(root):
@@ -136,20 +133,6 @@ def rules_text(root, repo):
     return None
 
 
-def state_path(session_id, agent_id=""):
-    name = re.sub(r"[^A-Za-z0-9_-]", "", session_id) + ("-" + re.sub(r"[^A-Za-z0-9_-]", "", agent_id) if agent_id else "")
-    return Path(tempfile.gettempdir()) / STATE_DIR_NAME / (name + ".json")
-
-
-def read_state(path):
-    return json.loads(path.read_text()) if path.is_file() else {"given": [], "serena": None}
-
-
-def write_state(path, state):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state))
-
-
 def deny(reason, context):
     # Claude Code shows one reason when several hooks deny a call, and every hook's additionalContext.
     print(json.dumps({"hookSpecificOutput": {
@@ -162,24 +145,27 @@ def deny(reason, context):
 
 def give(data, root, path):
     repos = repositories(root)
-    state = read_state(path)
-    new = sorted(touched(data, state, root, repos) - set(state["given"]))
+    state = read_state(path, {"given": [], "serena": None})
     tool = data.get("tool_name") or ""
-    parts = []
-    for repo in new:
+    parts, given, unreadable = [], [], []
+    for repo in sorted(touched(data, state, root, repos) - set(state["given"])):
         try:
             found = rules_text(root, repo)
         except (OSError, UnicodeDecodeError) as error:
-            write_state(path, state)
-            deny(UNREADABLE % (tool, repo, error), UNREADABLE % (tool, repo, error))
-            return
+            unreadable.append(UNREADABLE % (tool, repo, error))
+            continue
         if found:
             parts.append("--- %s ---\n%s" % found)
+            given.append(repo)
         state["given"].append(repo)
     write_state(path, state)
-    if parts:
-        held = HELD % (tool, ", ".join(new))
-        deny(held, held + "\n\n" + "\n\n".join(parts))
+    if unreadable:
+        reason = " ".join(unreadable)
+    elif parts:
+        reason = HELD % (tool, ", ".join(given))
+    else:
+        return
+    deny(reason, OVERFLOW + "\n\n".join([reason] + parts))
 
 
 def main():
@@ -189,19 +175,19 @@ def main():
         return
     event = data.get("hook_event_name")
     session = data.get("session_id") or ""
-    path = state_path(session, data.get("agent_id") or "")
+    path = state_path(STATE_DIR_NAME, session, data.get("agent_id") or "")
     if event == "PreToolUse":
         give(data, root, path)
     elif event == "PreCompact":
-        given = read_state(path)["given"]
+        given = read_state(path, {"given": []})["given"]
         if given:
             print(DROP % ", ".join(given))
     elif event == "SessionStart" and data.get("source") == "compact":
-        state = read_state(path)
+        state = read_state(path, {"given": [], "serena": None})
         state["given"] = []
         write_state(path, state)
     elif event == "SessionEnd":
-        for stale in path.parent.glob(re.sub(r"[^A-Za-z0-9_-]", "", session) + "*.json"):
+        for stale in path.parent.glob(path.stem + "*.json"):
             stale.unlink()
 
 

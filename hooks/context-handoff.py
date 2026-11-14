@@ -15,13 +15,11 @@ gives no decision. Any other exception exits 0 with no decision.
 import glob
 import json
 import os
-import re
 import sys
-import tempfile
 import time
 
 try:
-    from workspace import inside
+    from workspace import inside, read_state, state_path, write_state
 except ImportError:
     sys.exit(0)
 
@@ -49,27 +47,9 @@ GIVE_BACK = (
 )
 
 
-def state_path(session_id):
-    name = re.sub(r"[^A-Za-z0-9_-]", "", session_id)
-    return os.path.join(tempfile.gettempdir(), STATE_DIR_NAME, name + ".json")
-
-
 def handoff_path(data, path):
     scratchpad = data.get("scratchpad_dir")
     return os.path.join(scratchpad, HANDOFF_FILE) if scratchpad else os.path.splitext(path)[0] + ".md"
-
-
-def read_state(path):
-    if not os.path.isfile(path):
-        return None
-    with open(path) as f:
-        return json.load(f)
-
-
-def write_state(path, state):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(state, f)
 
 
 def read_handoff(path):
@@ -192,7 +172,7 @@ def main():
     if data.get("agent_id") or not inside(data.get("cwd") or os.getcwd()):
         return
     event = data.get("hook_event_name")
-    path = state_path(data.get("session_id") or "")
+    path = state_path(STATE_DIR_NAME, data.get("session_id") or "")
     if event == "PreCompact":
         hold(data, path)
     elif event in ("PreToolUse", "Stop"):

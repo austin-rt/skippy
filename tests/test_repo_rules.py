@@ -127,6 +127,16 @@ class RepoRules(unittest.TestCase):
         self.assertIn("could not read the rules of api", reason)
         self.assertEqual(self.read(self.root / "api" / "a.ts")[0], "deny")
 
+    def test_rules_it_can_read_still_arrive_beside_a_repository_it_cannot_read(self):
+        (self.root / "postgres" / "AGENTS.md").write_bytes(b"\xff\xfe\xfa")
+        context = self.call("Bash", {"command": "ls postgres api"})[1]
+        self.assertIn("could not read the rules of postgres", context)
+        self.assertIn("api rule one", context)
+
+    def test_the_way_to_the_rest_of_long_rules_comes_before_them(self):
+        (self.root / "api" / "AGENTS.md").write_text("x" * 12000)
+        self.assertTrue(self.read(self.root / "api" / "a.ts")[1].startswith("If this context is cut off"))
+
     def test_before_a_compaction_it_asks_the_summary_to_drop_the_rules_it_gave(self):
         self.read(self.root / "api" / "a.ts")
         self.read(self.root / "web-app" / "a.ts")
