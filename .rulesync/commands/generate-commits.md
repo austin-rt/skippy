@@ -42,7 +42,7 @@ git commit -m "<single line message>" -- <file-path>
 
 ## Messages
 
-Default when the project has no convention: lowercase start, imperative mood ("add feature", not "Added feature"), specific, one line. Never add a Claude attribution trailer or line of any kind. A hook denies them. Writing style: the Writing style rules. No em dashes, no semicolons.
+Default when the project has no convention: lowercase start, imperative mood ("add feature", not "Added feature"), specific, one line. Writing style: the Writing style rules. No em dashes, no semicolons.
 
 ## Examples
 

@@ -2,7 +2,7 @@
 
 - Name a cause only after evidence supports it: logs, a request, the code, the config. An unverified guess is labelled as one.
 - Find the root cause of every failure with the 5 Whys, as Root cause below says.
-- Never offer a lower-quality path or skip tests because of time pressure.
+- Keep the quality and the tests under time pressure, and offer no lower-quality path because of it.
 - When a change needs a second change to repair what the first broke, go back to the last state that worked instead of adding a third.
 - Automation fails loudly: check each step's exit status and log a distinct failure line. A job that logs "finished" without checking its last step hides the failure.
 - Every deploy ends with a dead-weight sweep: remove what the change orphaned (a field nothing reads, a workflow nothing calls, a setting that points at something removed), or name it with the date it can go.
@@ -28,11 +28,11 @@ In software:
 In an AI feature, where a model runs inside the product:
 
 - The evidence is the exact input and output: the prompt, the context, the tools and schemas offered, the model and its settings. One output is a sample, so run the case several times.
-- "The model chose wrong" is never the root cause. Ask what let the wrong choice through: an instruction that allows it, missing context, a tool or field that accepts any value, an output nothing checks.
-- Fix it in code where the system can enforce it: a schema, an allowed list, a validation, a fallback. A prompt change alone is proven with an evaluation over several runs, never one.
+- "The model chose wrong" is not a root cause. Ask what let the wrong choice through: an instruction that allows it, missing context, a tool or field that accepts any value, an output nothing checks.
+- Fix it in code where the system can enforce it: a schema, an allowed list, a validation, a fallback. A prompt change alone is proven with an evaluation over several runs, not one.
 
 When an agent wrote or changed the code:
 
-- "The agent made a mistake" is never the root cause. Ask what it believed and why: a stale summary or memory, an assumption it never checked, a doc that is wrong, a rule or skill that did not cover the case, a test that passed without testing it.
+- "The agent made a mistake" is not a root cause. Ask what it believed and why: a stale summary or memory, an assumption it did not check, a doc that is wrong, a rule or skill that did not cover the case, a test that passed without testing it.
 - An agent's account of what it did is a claim, not evidence. Check it against the diff, the run and the live system.
 - Fix it at the layer that stops it every time. A test or check beats a hook, a hook beats a rule or skill, and a rule beats a memory. A gap in the agent layer gets its issue in the repository that holds the layer.

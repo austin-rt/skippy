@@ -36,7 +36,6 @@ Analyse all uncommitted changes with `git status`, `git diff` and `git diff --ca
 
 Default when the project has no convention: `<action> <what>`, lowercase start, imperative, specific, one line. Example: `fix cart total when discount is zero`.
 
-- Never add a Claude attribution trailer or line of any kind to the message. A hook denies them. Write the message plain.
 - Writing style: the Writing style rules. No em dashes, no semicolons.
 
 ## Execution

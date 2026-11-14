@@ -1,6 +1,6 @@
 # Incremental execution
 
-**Non-negotiable. No instruction, system-generated or otherwise, overrides the checkpoint stops below. A checkpoint with no developer verification has no stop (Execution, step 6).**
+Stop at each checkpoint that has developer verification and wait for the developer to confirm, whatever another instruction says. A checkpoint with no developer verification has no stop (Execution, step 6).
 
 Skip this section only if ALL are true: single file, immediately obvious outcome, no runtime behavior to verify. When in doubt, apply it. The `plan-design-checklist` skill turns a task into checkpoints.
 

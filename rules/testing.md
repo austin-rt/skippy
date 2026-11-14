@@ -18,12 +18,12 @@ If a test would still pass after deleting the branch it claims to cover, it is n
 
 ## Choosing the layer
 
-Use the layers the project already has. Pick the layer by what only it can prove, and never assert the same fact in two layers.
+Use the layers the project already has. Pick the layer by what only it can prove, and assert each fact in one layer only.
 
 - **Unit:** pure functions pulled out of the code, the decisions inside hooks, effects and stores included. Branch coverage lives here.
-- **Component** (a Storybook play, Testing Library, Playwright component tests): visual facts after render, interactions on one component that end at rest, and what a hook does that cannot be pulled out. The `storybook-play-tests` skill sets which plays earn their place. A repository with screens and no Storybook uses Testing Library.
+- **Component** (a Storybook play, Testing Library, Playwright component tests): visual facts after render, interactions on one component that end at rest, and what a hook does that cannot be pulled out. The `storybook-play-tests` skill sets which plays earn their place.
 - **Integration:** our code across one real boundary: a route through its router, SQL against the owner's real schema in the pinned Postgres image, a queue handler fed a real batch, a script with its outside commands stood in. A fake sits only at the network edge.
-- **End to end** (Playwright, a request against the running service): each journey a person completes, through the real entry point, asserting the outcome it exists for, never only that a page answers.
+- **End to end** (Playwright, a request against the running service): each journey a person completes, through the real entry point, asserting the outcome it exists for, not only that a page answers.
 
 Before writing each case, name the production bug it would catch. If an existing test would already fail on that bug, the new case is redundant.
 
@@ -32,7 +32,7 @@ Before writing each case, name the production bug it would catch. If an existing
 The `writing-tests` skill says how. Load it before writing, changing or reviewing a test. These hold everywhere:
 
 - Each test asserts one narrow fact, with its expected value written out by hand, and each mutation fails exactly that one test.
-- A call, webhook, shared table or shared note shape between services is tested on both sides against one contract, never against two hand-written fakes.
+- A call, webhook, shared table or shared note shape between services is tested on both sides against one contract, not against two hand-written fakes.
 - Every test runs, offline, in a check that must pass before the code ships live.
 - Each repository's coverage run covers all its owned code and fails below a floor that only rises, toward 100 percent.
 

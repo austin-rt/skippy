@@ -12,7 +12,7 @@ targets:
 
 # Ponytail
 
-The Simplest complete solution rule is always on at the full level. This skill changes the level for the rest of the session, until another level is set. No level lifts any other rule, and the never-cut list holds at every level. There is no off, since the section is a shared rule.
+The Simplest complete solution rule is always on at the full level. This skill changes the level for the rest of the session, until another level is set. No level lifts any other rule, and the section's list of what to keep holds at every level. There is no off, since the section is a shared rule.
 
 | Level | What changes |
 |---|---|
