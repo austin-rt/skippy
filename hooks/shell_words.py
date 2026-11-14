@@ -46,16 +46,27 @@ def command_index(words, names, start=0):
 
 
 SHELLS = {"bash", "sh", "zsh"}
+DECLARATIONS = {"export", "declare", "local", "readonly", "typeset"}
 VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
+# Commands that send an HTTP request themselves, and interpreters whose -c or -e code can send one.
+HTTP_CLIENTS = frozenset({"curl", "wget", "http", "https", "xh"})
+INTERPRETERS = frozenset({"python", "python3", "node", "ruby", "perl"})
 
 
 def expanded(line, depth=0):
     """Each command of a line as its words, as the shell runs it: $NAME and ${NAME} hold what an earlier NAME=value in
-    the line gave them, and the commands in a bash, sh or zsh -c string count as commands of the line."""
+    the line gave them, on its own or after export, declare, local, readonly or typeset, and the commands in a bash, sh
+    or zsh -c string count as commands of the line."""
     values = {}
     for words in commands(line):
         words = [VARIABLE.sub(lambda m: values.get(m.group(1), m.group(0)), w) for w in words]
         i = 0
+        if words[0] in DECLARATIONS:
+            for word in words[1:]:
+                if ASSIGNMENT.match(word):
+                    name, value = word.split("=", 1)
+                    values[name] = value
+            continue
         while i < len(words) and ASSIGNMENT.match(words[i]):
             name, value = words[i].split("=", 1)
             values[name] = value
@@ -69,3 +80,8 @@ def expanded(line, depth=0):
                 yield from expanded(words[k + 1], depth + 1)
                 continue
         yield words
+
+
+def inline_code(args):
+    """The code an interpreter runs from its -c or -e options."""
+    return " ".join(args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-c", "-e"))

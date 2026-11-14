@@ -15,7 +15,7 @@ import re
 import sys
 
 try:
-    from shell_words import command_index, commands
+    from shell_words import command_index, expanded
     from workspace import inside
 except ImportError:
     sys.exit(0)
@@ -125,7 +125,7 @@ def bash_texts(command, cwd):
     """The message text of every commit or PR command in a shell line."""
     kept, bodies = split_heredocs(command)
     texts = []
-    for words in commands(kept):
+    for words in expanded(kept):
         if words[0] == "cd" and len(words) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(words[1]))
             continue
