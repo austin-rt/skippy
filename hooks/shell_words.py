@@ -54,6 +54,7 @@ SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 MAX_DEPTH = 3
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 HEREDOC_MARKER = re.compile(r"<<HEREDOC(\d+)")
+OPERATOR = re.compile(r"(?<!<)<<(?!<)")
 VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
 # Commands that send an HTTP request themselves, and interpreters whose -c or -e code can send one.
 HTTP_CLIENTS = frozenset({"curl", "wget", "http", "https", "xh"})
@@ -61,8 +62,9 @@ INTERPRETERS = frozenset({"python", "python3", "node", "ruby", "perl"})
 
 
 def split_heredocs(line):
-    """The line with each heredoc body replaced by a marker word <<HEREDOC<n>, and the bodies by n."""
-    kept, bodies, end = [], [], None
+    """The line with each heredoc body replaced by a marker word <<HEREDOC<n>, and the bodies by n. Only a << outside
+    quotes opens a heredoc, so a shift or a quoted << leaves the lines after it alone."""
+    kept, bodies, end, stack = [], [], None, ()
     for text in line.split("\n"):
         if end is not None:
             if text.strip() == end:
@@ -70,35 +72,61 @@ def split_heredocs(line):
             else:
                 bodies[-1].append(text)
             continue
-        found = HEREDOC.search(text)
+        masked, _ = blank_quotes(text, blank_double=True, stack=stack)
+        found = next((f for f in (HEREDOC.match(text, m.start()) for m in OPERATOR.finditer(masked)) if f), None)
         if found:
             end = found.group(2)
             text = f"{text[:found.start()]} <<HEREDOC{len(bodies)} {text[found.end():]}"
             bodies.append([])
+        stack = blank_quotes(text, blank_double=True, stack=stack)[1]
         kept.append(text)
     return "\n".join(kept), ["\n".join(body) for body in bodies]
 
 
-def outside_single_quotes(line):
-    """The line with every single-quoted span blanked, since the shell runs no substitution inside one."""
-    out, quote, i = [], None, 0
-    while i < len(line):
-        c = line[i]
-        if quote != "'" and c == "\\":
-            out.append(line[i:i + 2])
+def blank_quotes(text, blank_double=False, stack=()):
+    """The text with every single-quoted span blanked, and double-quoted ones too when blank_double is set, keeping its
+    length, and the stack of quotes and $( still open at its end. Inside $(...) the shell starts unquoted again, even
+    within double quotes, and a backslash outside single quotes escapes the next character."""
+    stack, out, i = list(stack), [], 0
+    while i < len(text):
+        c, top = text[i], stack[-1] if stack else None
+        if top == "'":
+            if c == "'":
+                stack.pop()
+            out.append(" ")
+            i += 1
+            continue
+        if c == "\\":
+            pair = text[i:i + 2]
+            out.append(" " * len(pair) if top == '"' and blank_double else pair)
             i += 2
             continue
-        if quote is None and c in "'\"":
-            quote = c
-        elif quote == c:
-            quote = None
-            if c == "'":
-                out.append(" ")
-                i += 1
-                continue
-        out.append(" " if quote == "'" else c)
+        if text.startswith("$(", i):
+            stack.append("$(")
+            out.append("$(")
+            i += 2
+            continue
+        if top == '"':
+            if c == '"':
+                stack.pop()
+            out.append(" " if blank_double else c)
+        elif c == "'":
+            stack.append("'")
+            out.append(" ")
+        elif c == '"':
+            stack.append('"')
+            out.append(" " if blank_double else c)
+        else:
+            if c == ")" and top == "$(":
+                stack.pop()
+            out.append(c)
         i += 1
-    return "".join(out)
+    return "".join(out), tuple(stack)
+
+
+def outside_single_quotes(line):
+    """The line with every single-quoted span blanked, since the shell runs no substitution inside one."""
+    return blank_quotes(line)[0]
 
 
 def expanded(line, depth=0, values=None):
