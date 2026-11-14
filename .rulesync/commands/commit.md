@@ -36,6 +36,7 @@ Analyse all uncommitted changes with `git status`, `git diff` and `git diff --ca
 
 Default when the project has no convention: `<action> <what>`, lowercase start, imperative, specific, one line. Example: `fix cart total when discount is zero`.
 
+- No AI attribution trailer or line of any kind.
 - Writing style: the Writing style rules. No em dashes, no semicolons.
 
 ## Execution

@@ -47,6 +47,7 @@ Open the real file and confirm every component, prop, token, test and assertion 
 - Per component, only the sections that apply: Fixes, Enhancements, Tests.
 - Quote prop, story, test and token names exactly as they appear in code.
 - If something in the diff cannot be explained from code, list it under Needs author input instead of inventing a rationale.
+- No AI attribution line or trailer of any kind.
 - Citations are inline markdown links on the citation itself, per the Writing style rules, which also owns the rest of the writing style.
 
 ## Output
