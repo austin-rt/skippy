@@ -15,7 +15,7 @@ import re
 import sys
 
 try:
-    from shell_words import command_index, expanded, full_path
+    from shell_words import command_index, expanded
     from workspace import inside
 except ImportError:
     sys.exit(0)
@@ -125,6 +125,10 @@ def bash_texts(command, cwd):
             from_line = from_line or elsewhere or named_before
         lines.append((words, cwd))
     return texts + [w for words, _ in lines for w in words] if from_line else texts
+
+
+def full_path(path, cwd):
+    return os.path.normpath(os.path.join(cwd, os.path.expanduser(path)))
 
 
 def message_files(args):
