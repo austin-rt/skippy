@@ -109,7 +109,7 @@ def message_texts(args, cwd):
 def bash_texts(command, cwd):
     """The message text of every commit or PR command in a shell line, a heredoc that feeds one included. When the
     message comes from standard input, or from a file the line writes or names before the commit, the line's other
-    commands count too."""
+    commands count too. Paths are compared from the folder each command runs in, so ./m.txt names m.txt."""
     texts, lines, from_line = [], [], False
     for words in expanded(command):
         if words[0] == "cd" and len(words) > 1:
@@ -118,11 +118,17 @@ def bash_texts(command, cwd):
         args = message_command(words)
         if args is not None:
             found, elsewhere = message_texts(args, cwd)
-            named_before = any(word.lstrip(">") in message_files(args) for earlier in lines for word in earlier)
+            files = {full_path(f, cwd) for f in message_files(args)}
+            named_before = any(full_path(word.lstrip(">"), where) in files
+                               for earlier, where in lines for word in earlier)
             texts += found
             from_line = from_line or elsewhere or named_before
-        lines.append(words)
-    return texts + [w for words in lines for w in words] if from_line else texts
+        lines.append((words, cwd))
+    return texts + [w for words, _ in lines for w in words] if from_line else texts
+
+
+def full_path(path, cwd):
+    return os.path.normpath(os.path.join(cwd, os.path.expanduser(path)))
 
 
 def message_files(args):
