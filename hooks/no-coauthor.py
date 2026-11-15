@@ -44,7 +44,7 @@ def emit(reason):
 
 
 def file_text(path, cwd):
-    """A message file's text, or None when the message comes from standard input or a file that cannot be read yet."""
+    """A message file's text, empty when it cannot be read, or None when the message comes from standard input."""
     if path in ("-", "/dev/stdin"):
         return None
     p = os.path.expanduser(path)
@@ -53,7 +53,7 @@ def file_text(path, cwd):
         with open(p, errors="ignore") as f:
             return f.read(20000)
     except OSError:
-        return None
+        return ""
 
 
 def strings(value):
@@ -93,8 +93,7 @@ def message_command(words):
 
 
 def message_texts(args, cwd):
-    """The message's text, and whether part of it comes from elsewhere in the line: standard input, which a pipe or a
-    heredoc fills, or a file the line writes before the commit reads it."""
+    """The message's text, and whether part of it comes from standard input, which a pipe or a heredoc fills."""
     texts, from_line = list(args), False
     for i, word in enumerate(args):
         option, _, value = word.partition("=")
@@ -109,19 +108,32 @@ def message_texts(args, cwd):
 
 def bash_texts(command, cwd):
     """The message text of every commit or PR command in a shell line, a heredoc that feeds one included. When the
-    message comes from standard input or a file the line writes first, the line's other commands count too."""
+    message comes from standard input, or from a file the line writes or names before the commit, the line's other
+    commands count too."""
     texts, lines, from_line = [], [], False
     for words in expanded(command):
         if words[0] == "cd" and len(words) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(words[1]))
             continue
-        lines.append(words)
         args = message_command(words)
         if args is not None:
             found, elsewhere = message_texts(args, cwd)
+            named_before = any(word.lstrip(">") in message_files(args) for earlier in lines for word in earlier)
             texts += found
-            from_line = from_line or elsewhere
+            from_line = from_line or elsewhere or named_before
+        lines.append(words)
     return texts + [w for words in lines for w in words] if from_line else texts
+
+
+def message_files(args):
+    """The message files a commit or PR command reads."""
+    files = set()
+    for i, word in enumerate(args):
+        option, _, value = word.partition("=")
+        if option in FILE_OPTIONS:
+            files.add(value or (args[i + 1] if i + 1 < len(args) else ""))
+    files.discard("")
+    return files
 
 
 def main():
