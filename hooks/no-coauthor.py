@@ -44,15 +44,16 @@ def emit(reason):
 
 
 def file_text(path, cwd):
+    """A message file's text, or None when the message comes from standard input or a file that cannot be read yet."""
     if path in ("-", "/dev/stdin"):
-        return ""
+        return None
     p = os.path.expanduser(path)
     p = p if os.path.isabs(p) else os.path.join(cwd, p)
     try:
         with open(p, errors="ignore") as f:
             return f.read(20000)
     except OSError:
-        return ""
+        return None
 
 
 def strings(value):
@@ -92,26 +93,35 @@ def message_command(words):
 
 
 def message_texts(args, cwd):
-    texts = list(args)
+    """The message's text, and whether part of it comes from elsewhere in the line: standard input, which a pipe or a
+    heredoc fills, or a file the line writes before the commit reads it."""
+    texts, from_line = list(args), False
     for i, word in enumerate(args):
         option, _, value = word.partition("=")
         if option in FILE_OPTIONS:
-            path = value or (args[i + 1] if i + 1 < len(args) else "")
-            texts.append(file_text(path, cwd))
-    return texts
+            text = file_text(value or (args[i + 1] if i + 1 < len(args) else ""), cwd)
+            if text is None:
+                from_line = True
+            else:
+                texts.append(text)
+    return texts, from_line
 
 
 def bash_texts(command, cwd):
-    """The message text of every commit or PR command in a shell line, a heredoc that feeds one included."""
-    texts = []
+    """The message text of every commit or PR command in a shell line, a heredoc that feeds one included. When the
+    message comes from standard input or a file the line writes first, the line's other commands count too."""
+    texts, lines, from_line = [], [], False
     for words in expanded(command):
         if words[0] == "cd" and len(words) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(words[1]))
             continue
+        lines.append(words)
         args = message_command(words)
         if args is not None:
-            texts += message_texts(args, cwd)
-    return texts
+            found, elsewhere = message_texts(args, cwd)
+            texts += found
+            from_line = from_line or elsewhere
+    return texts + [w for words in lines for w in words] if from_line else texts
 
 
 def main():
