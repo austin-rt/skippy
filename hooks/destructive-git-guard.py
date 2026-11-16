@@ -25,6 +25,8 @@ FORCE = re.compile(r"--force(?:=.*)?|-[a-zA-Z]*f[a-zA-Z]*|\+.+")
 HOOKS_PATH = re.compile(r"core\.hookspath=.*", re.IGNORECASE)
 # git commit's short options that take a value, the rest of their word or the next one (git help commit).
 COMMIT_VALUE_LETTERS = "mFCct"
+# Short options whose value can only be attached, such as -uno and -S<keyid>.
+COMMIT_ATTACHED_LETTERS = "uS"
 COMMIT_VALUE_OPTIONS = {"--message", "--file", "--author", "--date", "--reuse-message", "--reedit-message", "--fixup",
                         "--squash", "--template", "--cleanup", "--trailer", "--pathspec-from-file"}
 FORCE_REASON = ("skippy/hooks/destructive-git-guard.py denied the force push `%s`. Use git push --force-with-lease if "
@@ -68,6 +70,8 @@ def commit_skips_hooks(args):
                     return True
                 if letter in COMMIT_VALUE_LETTERS:
                     i += 1 if k == len(word) - 2 else 0
+                    break
+                if letter in COMMIT_ATTACHED_LETTERS:
                     break
         i += 1
     return False
