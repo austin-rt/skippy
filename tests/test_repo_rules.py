@@ -170,6 +170,14 @@ class RepoRules(unittest.TestCase):
         outside.mkdir()
         self.assertIsNone(self.read(self.root / "api" / "a.ts", cwd=outside)[0])
 
+    def test_a_codex_patch_gives_the_rules_of_each_repository_it_changes(self):
+        patch = ("*** Begin Patch\n*** Update File: api/src/a.ts\n@@\n-a\n+b\n"
+                 "*** Add File: web-app/b.ts\n+c\n*** End Patch\n")
+        decision, reason, _ = self.call("apply_patch", {"command": patch})
+        self.assertEqual(decision, "deny")
+        self.assertIn("api rule one", reason)
+        self.assertIn("web-app rule", reason)
+
 
 if __name__ == "__main__":
     unittest.main()

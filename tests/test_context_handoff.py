@@ -119,6 +119,9 @@ class ContextHandoff(unittest.TestCase):
         outside.mkdir()
         self.assertEqual(self.compact(cwd=outside), 0)
 
+    def test_a_codex_compaction_is_not_held(self):
+        self.assertEqual(self.compact(turn_id="t1"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

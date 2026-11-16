@@ -4,7 +4,8 @@
 A session starts in the workspace, so Claude Code loads the workspace AGENTS.md and not the AGENTS.md of each
 repository under it. This hook does.
 
-PreToolUse: finds the repositories a call touches: a path in a path field, a word of a Bash command, the session's
+PreToolUse: finds the repositories a call touches: a path in a path field, a word of a Bash command, a file of a Codex
+patch, the session's
 folder, a codebase-memory project name, the project Serena works in, or a worktree whose .git file points into a
 repository. The first call into a repository is denied with that repository's AGENTS.md (or CLAUDE.md) in the reason,
 and the agent makes the call again. Rules it cannot read deny every call into that repository until they can be read.
@@ -35,6 +36,9 @@ RULE_FILES = ("AGENTS.md", "CLAUDE.md")
 # Fields whose value is a path, a glob or a project, in Claude Code's tools and the MCP servers the workspace uses.
 PATH_KEY = re.compile(r"path|^(?:file|project|directory|dir|root|cwd)$", re.I)
 SERENA = "mcp__serena__"
+# Codex edits files with apply_patch, whose command is the patch text (developers.openai.com/codex/hooks, PreToolUse).
+PATCH = "apply_patch"
+PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.M)
 HELD = ("skippy/hooks/repo-rules.py held this %s call to give you the rules of %s first, in the context it attached "
         "to this call. A repository's rules apply to work in that repository only. Make the call again.")
 UNREADABLE = ("skippy/hooks/repo-rules.py denied this %s call: it could not read the rules of %s (%s). Work in that "
@@ -115,6 +119,9 @@ def touched(data, state, root, repos):
             state["serena"] = repository_of(project, root, repos) if "/" in project else (
                 project if project in repos else None)
         found.add(state.get("serena"))
+    elif tool == PATCH:
+        for path in PATCH_FILE.findall(tin.get("command") or ""):
+            add(path.strip())
     else:
         for value in path_values(tin):
             add(value)

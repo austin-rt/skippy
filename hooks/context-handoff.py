@@ -19,7 +19,7 @@ import sys
 import time
 
 try:
-    from workspace import inside, read_state, state_path, write_state
+    from workspace import codex, inside, read_state, state_path, write_state
 except ImportError:
     sys.exit(0)
 
@@ -169,7 +169,8 @@ def end(path):
 
 def main():
     data = json.load(sys.stdin)
-    if data.get("agent_id") or not inside(data.get("cwd") or os.getcwd()):
+    # Codex keeps its transcript in a format this hook does not read, and compacts at its own threshold.
+    if data.get("agent_id") or codex(data) or not inside(data.get("cwd") or os.getcwd()):
         return
     event = data.get("hook_event_name")
     path = state_path(STATE_DIR_NAME, data.get("session_id") or "")
