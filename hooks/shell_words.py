@@ -199,6 +199,11 @@ def expanded(line, depth=0, values=None):
         yield words
 
 
+def full_path(path, cwd):
+    """A path a command names, as seen from the folder the command runs in, so ./m.txt and m.txt compare equal."""
+    return os.path.normpath(os.path.join(cwd, os.path.expanduser(path)))
+
+
 def inline_code(args):
     """The code an interpreter runs from its -c or -e options or from a heredoc (the word after <<, from expanded)."""
     return " ".join(args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-c", "-e", "<<"))
