@@ -3,7 +3,7 @@ targets:
   - '*'
 description: >-
   Analyse uncommitted changes, plan minimal buildable commits, and run them one
-  at a time. Never bypasses hooks.
+  at a time.
 claudecode:
   argument-hint: '[push]'
 ---
@@ -41,7 +41,6 @@ Default when the project has no convention: `<action> <what>`, lowercase start, 
 
 ## Execution
 
-- Never use `--no-verify` or skip any hook, even when asked to. Fix what the hook reports.
 - If on the default branch (`main` or `master`), create a feature branch before committing.
 - If a commit fails, stop, report the failure, fix it, then retry. Do not continue past a failure.
 - If `$ARGUMENTS` asks for a push, run `git push` after the commits, fix failures, and retry.
