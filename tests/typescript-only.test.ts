@@ -71,6 +71,38 @@ void describe('bashTargets', () => {
     assert.deepEqual(bashTargets('cp -r', '/w'), []);
   });
 
+  void it('reads a file after a cd from the folder the cd moved to', () => {
+    assert.deepEqual(bashTargets('cd /x && touch a.py; cd sub; echo > b.py', '/w'), ['/x/a.py', '/x/sub/b.py']);
+  });
+
+  void it('reads no cd that a subshell or a substitution holds, which moves nothing after it', () => {
+    assert.deepEqual([bashTargets('(cd /tmp; true); touch a.py', '/w'), bashTargets('x=$(cd /tmp && pwd); touch a.py', '/w'),
+      bashTargets('x=`cd /tmp`; touch a.py', '/w'), bashTargets('(true; cd /tmp); touch a.py', '/w')],
+    [['/w/a.py'], ['/w/a.py'], ['/w/a.py'], ['/w/a.py']]);
+  });
+
+  void it('reads no cd after a semicolon inside backticks', () => {
+    assert.deepEqual(bashTargets('x=`true; cd /tmp`; touch a.py', '/w'), ['/w/a.py']);
+  });
+
+  void it('follows no cd on a line with a cd that takes an option, such as cd - or cd -P', () => {
+    assert.deepEqual([bashTargets('cd /tmp && cd - && touch a.py', '/w'), bashTargets('cd -P /x && touch a.py', '/w')],
+      [['/w/a.py'], ['/w/a.py']]);
+  });
+
+  void it('follows a top-level cd after a closed substitution', () => {
+    assert.deepEqual(bashTargets('x=`date`; cd /tmp && touch t.py', '/w'), ['/tmp/t.py']);
+  });
+
+  void it('reads no cd that a shell string or a heredoc runs, which moves nothing after it', () => {
+    assert.deepEqual([bashTargets("bash -c 'cd /tmp'; touch a.py", '/w'), bashTargets('sh <<EOF\ncd /tmp\nEOF\ntouch a.py', '/w')],
+      [['/w/a.py'], ['/w/a.py']]);
+  });
+
+  void it('reads a cd with no folder as the home folder', () => {
+    assert.deepEqual(bashTargets('cd; touch a.py', '/w'), [path.join(os.homedir(), 'a.py')]);
+  });
+
   void it('reads no file from a runner that runs no writer', () => {
     assert.deepEqual(bashTargets('sudo ls', '/w'), []);
   });
@@ -197,6 +229,16 @@ void describe('decide', () => {
     const result = decide({ tool_name: 'Write', tool_input: { file_path: file }, cwd: folder });
     assert.equal(result?.hookSpecificOutput.permissionDecision, 'deny');
     assert.match(result.hookSpecificOutput.permissionDecisionReason, new RegExp(`creates ${file},`, 'u'));
+  });
+
+  void it('gives no decision for a file a cd took out of the repository', () => {
+    assert.equal(decide({ tool_name: 'Bash', tool_input: { command: `cd ${base} && touch t.py` }, cwd: repo }), null);
+  });
+
+  void it('denies a file a cd took deeper into the repository', () => {
+    const result = decide({ tool_name: 'Bash', tool_input: { command: 'cd sub && touch t.py' }, cwd: repo });
+    assert.equal(result?.hookSpecificOutput.permissionDecision, 'deny');
+    assert.match(result.hookSpecificOutput.permissionDecisionReason, new RegExp(`creates ${path.join(repo, 'sub', 't.py')},`, 'u'));
   });
 
   void it('gives no decision for a call that creates no refused file', () => {
