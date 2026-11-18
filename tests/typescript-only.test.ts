@@ -199,16 +199,6 @@ void describe('decide', () => {
     assert.match(result.hookSpecificOutput.permissionDecisionReason, new RegExp(`creates ${file},`, 'u'));
   });
 
-  void it('gives no decision for a file a cd took out of the repository', () => {
-    assert.equal(decide({ tool_name: 'Bash', tool_input: { command: `cd ${base} && touch t.py` }, cwd: repo }), null);
-  });
-
-  void it('denies a file a cd took deeper into the repository', () => {
-    const result = decide({ tool_name: 'Bash', tool_input: { command: 'cd sub && touch t.py' }, cwd: repo });
-    assert.equal(result?.hookSpecificOutput.permissionDecision, 'deny');
-    assert.match(result.hookSpecificOutput.permissionDecisionReason, new RegExp(`creates ${path.join(repo, 'sub', 't.py')},`, 'u'));
-  });
-
   void it('gives no decision for a call that creates no refused file', () => {
     assert.equal(decide({ tool_name: 'Write', tool_input: { file_path: path.join(repo, 'new.ts') }, cwd: folder }), null);
   });

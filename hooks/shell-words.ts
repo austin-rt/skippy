@@ -5,14 +5,12 @@ import path from 'node:path';
 
 const OPERATORS = new Set(';&|()\n');
 const WHITESPACE = new Set(' \t\r');
-export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 // Words that open a command position, so the command after one is the one a hook is after.
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
-const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(word);
 // Words that run the command after them, with options of their own.
 const RUNNERS = new Set<string | undefined>(['sudo', 'env', 'time', 'command', 'exec', 'nohup', 'timeout', 'xargs', 'nice']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
-export const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl']);
 const DECLARATIONS = new Set<string | undefined>(['export', 'declare', 'local', 'readonly', 'typeset']);
 // A shell's -c, or a cluster of its short options that ends in c (-lc, -ec), takes the code to run as the next word.
 const SHELL_CODE_OPTION = /^-[a-zA-Z]*c$/u;
@@ -27,22 +25,9 @@ const OPERATOR = /(?<!<)<<(?!<)/gu;
 const COMMENT = /(?:^|(?<=[\s;&|()]))#/u;
 const RESTORED_END = 'SKIPPY_HEREDOC_END';
 const VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/gu;
-// cd's own options, which name no folder.
-const CD_OPTION = /^(?:-[LPe@]+|--)$/u;
 
 export type Words = string[];
 type Quote = "'" | '"' | '$(';
-// A command's words, or the ( or ) of a subshell around commands.
-type Part = Words | '(' | ')';
-interface Scope {
-  cwd: string;
-  previous: string;
-}
-// What walk read: each command with its folder, and where the line's own scope ended.
-interface Walked {
-  commands: [Words, string][];
-  scope: Scope;
-}
 
 const OPERATOR_TOKEN = /^[;&|()\n]+$/u;
 
@@ -90,22 +75,20 @@ function tokens(line: string): string[] {
   return out;
 }
 
-/** Each command in a shell line as its words, with each ( and ) of an operator between them. An operator inside quotes
- * stays part of its word. */
-function parts(line: string): Part[] {
-  let found: string[];
+/** Each command in a shell line as its list of words. An operator inside quotes stays part of its word. */
+export function commands(line: string): Words[] {
+  let parts: string[];
   try {
-    found = tokens(line);
+    parts = tokens(line);
   } catch {
-    found = line.split(/([;&|()\n])|\s+/u).filter((t): t is string => Boolean(t));
+    parts = line.split(/([;&|()\n])|\s+/u).filter((t): t is string => Boolean(t));
   }
-  const out: Part[] = [];
+  const out: Words[] = [];
   let current: Words = [];
-  for (const token of found) {
+  for (const token of parts) {
     if (OPERATOR_TOKEN.test(token)) {
       if (current.length) out.push(current);
       current = [];
-      for (const c of token) if (c === '(' || c === ')') out.push(c);
     } else {
       current.push(token);
     }
@@ -114,13 +97,10 @@ function parts(line: string): Part[] {
   return out;
 }
 
-/** Each command in a shell line as its list of words. An operator inside quotes stays part of its word. */
-export const commands = (line: string): Words[] => parts(line).filter((part) => typeof part !== 'string');
-
 /** The index of the word a command runs: past variable assignments, a leading ! and shell keywords such as then and do,
  * and past a runner such as sudo or env and its own options to the next word whose name is in names. */
 export function commandIndex(words: Words, names: Set<string>, start = 0): number {
-  const skipped = (w: string): boolean => opensCommand(w) || ASSIGNMENT.test(w);
+  const skipped = (w: string): boolean => w === '!' || KEYWORDS.has(w) || ASSIGNMENT.test(w);
   const i = words.findIndex((w, k) => k >= start && !skipped(w));
   if (i < 0) return words.length;
   if (!RUNNERS.has(words[i])) return i;
@@ -230,25 +210,8 @@ export function restoreHeredocs(text: string, bodies: readonly string[]): string
  * line gave them, on its own or after a declaration. The commands in a $(...) or backtick substitution outside single
  * quotes, an eval, a bash, sh or zsh -c string and a heredoc fed to a shell count as commands of the line. A heredoc fed
  * to anything else becomes the words << and its body, and is never read as commands. */
-export const expanded = (line: string): Words[] => walk(line, 0, new Map(), { cwd: '', previous: '' }).commands.map(([words]) => words);
-
-/** Where a command's cd stands: the first word past the words that open a command, or -1 when it runs no cd. No runner
- * skip as in commandIndex, since in env touch cd a, the cd is an operand. */
-function cdIndex(words: Words): number {
-  const at = words.findIndex((word) => !opensCommand(word));
-  return words[at] === 'cd' ? at : -1;
-}
-
-/** The folder a cd's arguments move to, past its own options, with - for the folder before. */
-function cdTarget(args: Words, scope: Scope): string {
-  const folder = args.find((arg) => !CD_OPTION.test(arg));
-  return folder === '-' ? scope.previous : fullPath(folder ?? '~', scope.cwd);
-}
-
-/** expanded() with the folder each command runs in, from start. A cd moves the commands after it in its own ( ),
- * substitution or shell string, and none after it closes. */
-function walk(line: string, depth: number, values: Map<string, string>, start: Scope): Walked {
-  const out: [Words, string][] = [];
+export function expanded(line: string, depth = 0, values = new Map<string, string>()): Words[] {
+  const out: Words[] = [];
   const [kept, bodies] = splitHeredocs(line);
   if (depth < MAX_DEPTH) {
     const [blanked] = blankQuotes(kept);
@@ -256,34 +219,17 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       // Found on the blanked copy, which keeps the length, and read from kept so its quoted words stay.
       const [match, dollar] = found;
       const open = dollar === undefined ? 1 : 2;
-      const at = found.index + open;
-      // shortcut: a substitution runs from the folder its line starts in, not one a cd before it moved to; revisit if a
-      // hook needs a cd followed into a substitution.
-      out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, values, start).commands);
+      const start = found.index + open;
+      out.push(...expanded(restoreHeredocs(kept.slice(start, start + match.length - open - 1), bodies), depth + 1, values));
     }
   }
-  const parents: Scope[] = [];
-  let scope = start;
-  // A backtick substitution's commands also come back as words of this line, so a cd between backticks moves nothing.
-  let inBackticks = false;
-  for (const part of parts(kept)) {
-    // A cd replaces scope rather than changing it, so the subshell can start from the same one.
-    if (part === '(') {
-      parents.push(scope);
-      continue;
-    }
-    if (part === ')') {
-      scope = parents.pop() ?? scope;
-      continue;
-    }
+  for (const raw of commands(kept)) {
     const words: Words = [];
-    for (const word of part.map((w) => w.replaceAll(VARIABLE, (m, name: string) => values.get(name) ?? m))) {
+    for (const word of raw.map((w) => w.replaceAll(VARIABLE, (m, name: string) => values.get(name) ?? m))) {
       const marker = HEREDOC_WORD.exec(word);
       if (marker) words.push('<<', bodies[Number(marker[1])] ?? '');
       else words.push(word.replaceAll(HEREDOC_MARKER, (_m, n: string) => `<< ${bodies[Number(n)] ?? ''}`));
     }
-    const ticked = inBackticks;
-    if (part.join(' ').split('`').length % 2 === 0) inBackticks = !inBackticks;
     if (DECLARATIONS.has(words[0])) {
       for (const word of words.slice(1)) remember(word, values);
       continue;
@@ -292,25 +238,20 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
     const j = commandIndex(words, new Set([...SHELLS, 'eval']));
     const name = path.basename(words[j] ?? '');
     if (depth < MAX_DEPTH && name === 'eval') {
-      // eval runs in this shell, so a cd in it moves the commands after it too, unless it sits between backticks.
-      const evaluated = walk(words.slice(j + 1).join(' '), depth + 1, values, scope);
-      out.push(...evaluated.commands);
-      if (!ticked) scope = evaluated.scope;
+      out.push(...expanded(words.slice(j + 1).join(' '), depth + 1, values));
       continue;
     }
     if (depth < MAX_DEPTH && SHELLS.has(name)) {
       const k = words.findIndex((w, n) => n > j && (SHELL_CODE_OPTION.test(w) || w === '<<'));
       const code = k < 0 ? undefined : words[k + 1];
       if (code !== undefined) {
-        out.push(...walk(code, depth + 1, values, scope).commands);
+        out.push(...expanded(code, depth + 1, values));
         continue;
       }
     }
-    out.push([words, scope.cwd]);
-    const cd = cdIndex(words);
-    if (cd >= 0 && !ticked) scope = { cwd: cdTarget(words.slice(cd + 1), scope), previous: scope.cwd };
+    out.push(words);
   }
-  return { commands: out, scope };
+  return out;
 }
 
 /** Records NAME=value in values when the word is one, and says whether it was. */
@@ -321,17 +262,8 @@ function remember(word: string, values: Map<string, string>): boolean {
   return true;
 }
 
-/** The code an interpreter runs from its -c or -e options or from a heredoc (the word after <<, from expanded). */
-export const inlineCode = (args: Words): string =>
-  args.flatMap((arg, k) => (['-c', '-e', '<<'].includes(arg) && k + 1 < args.length ? [String(args[k + 1])] : [])).join(' ');
-
 /** A path a command names, as seen from the folder the command runs in, so ./m.txt and m.txt compare equal. */
 export function fullPath(name: string, cwd: string): string {
   const home = name === '~' || name.startsWith('~/') ? os.homedir() + name.slice(1) : name;
   return path.resolve(cwd, home);
 }
-
-/** Each command of a line but its cds, as expanded() reads them, with the folder it runs in from start. A cd moves the
- * commands after it in its own ( ), substitution, shell string or heredoc fed to a shell, and none after that closes. */
-export const inFolders = (line: string, start: string): [Words, string][] =>
-  walk(line, 0, new Map(), { cwd: start, previous: start }).commands.filter(([words]) => cdIndex(words) < 0);
