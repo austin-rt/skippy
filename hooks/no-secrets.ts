@@ -39,8 +39,9 @@ const REASON = (kind: string, where: string): string =>
   `skippy/hooks/no-secrets.ts refused this call: ${where} carries what looks like ${kind}. A secret never goes in a `
   + "repository, a pull request, an issue or a chat: keep it in the team's vault and, where a pipeline needs it, in the "
   + "repository's pipeline secrets. Take it out and make the call again.";
-const UNREAD = "skippy/hooks/no-secrets.ts refused this call: git could not print the commit's changes in full, so they "
-  + 'could not be checked for a secret. Commit them in smaller parts.';
+const UNREAD = 'skippy/hooks/no-secrets.ts refused this call: a change or an untracked file in the repository was too '
+  + 'large to read in full, so the commit could not be checked for a secret. Commit the change in smaller parts, and '
+  + 'ignore or move a large untracked file such as a dataset or a video.';
 
 export interface Source {
   where: string;

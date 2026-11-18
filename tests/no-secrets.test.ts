@@ -255,7 +255,7 @@ void describe('decide', () => {
 
   void it("denies a commit whose changes git could not print in full", () => {
     const result = decide({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: repo }, 10);
-    assert.match(result?.hookSpecificOutput.permissionDecisionReason ?? '', /could not print the commit's changes in full/u);
+    assert.match(result?.hookSpecificOutput.permissionDecisionReason ?? '', /a change or an untracked file in the repository was too large to read in full/u);
   });
 
   void it('gives no decision for a post with no credential', () => {
