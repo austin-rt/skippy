@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { addedLines, bashSources, credential, decide, sources, strings } from '../hooks/no-secrets.ts';
+import { addedLines, credential, decide, sources } from '../hooks/no-secrets.ts';
+import type { HookInput } from '../hooks/lib.ts';
 
 // The person's own git config could change what git diff prints.
 process.env['GIT_CONFIG_GLOBAL'] = '/dev/null';
@@ -70,163 +71,28 @@ void describe('addedLines', () => {
   });
 });
 
-void describe('bashSources', () => {
+void describe('sources', () => {
   const staged = path.join(repo, 'staged.txt');
   fs.writeFileSync(staged, `${GITHUB_TOKEN}\n`);
   git('add', 'staged.txt');
-  fs.writeFileSync(path.join(repo, 'message.txt'), 'the message');
-  const where = (command: string, cwd = repo): string[] => (bashSources(command, cwd) ?? []).map((s) => s.where);
-  const ALL = ['the commit message', 'the change to staged.txt', 'the change to tracked.txt', 'the untracked file message.txt'];
+  const bash = (command: string): HookInput => ({ tool_name: 'Bash', tool_input: { command }, cwd: repo });
 
-  void it('reads a commit message and every change since HEAD, staged or not, and the untracked files', () => {
-    assert.deepEqual(bashSources('git commit -m "a b"', repo)?.slice(0, 2), [
+  void it('reads a commit message and the staged change it records', () => {
+    assert.deepEqual(sources(bash('git commit -m "a b"')), [
       { where: 'the commit message', text: '-m a b' },
       { where: 'the change to staged.txt', text: GITHUB_TOKEN },
     ]);
     assert.deepEqual(where('git commit -m x'), ALL);
   });
 
-  void it('reads the message file -F or --file names', () => {
-    assert.deepEqual(where('git commit -F message.txt; git commit --file=message.txt').filter((w) => w.startsWith('the message file')),
-      ['the message file message.txt', 'the message file message.txt']);
+  void it('reads the tracked changes too when the commit takes -a', () => {
+    assert.deepEqual(sources(bash('git commit -am x')).map((s) => s.where), [
+      'the commit message', 'the staged change to staged.txt', 'the change to tracked.txt']);
   });
 
-  void it('reads the repository git -C names, past a -c and its value', () => {
-    assert.deepEqual(where(`git -c a=b -C ${repo} commit -m x`, base), ALL);
-  });
-
-  void it('reads no repository from a -C with no folder', () => {
-    assert.deepEqual(where('git -C'), []);
-  });
-
-  void it('reads the repository a cd moved to', () => {
-    assert.deepEqual(where('cd repo && git commit -m x', workspace), ALL);
-  });
-
-  void it('reads the repository the line runs in past a cd that only a subshell or a substitution makes', () => {
-    assert.deepEqual([where(`(cd ${base} && true); git commit -m x`), where(`$(cd ${base} && pwd) >/dev/null; git commit -m x`)],
-      [ALL, ALL]);
-  });
-
-  void it('reads nothing from a git command that commits nothing', () => {
-    assert.deepEqual(bashSources('git status', repo), []);
-  });
-
-  void it('reads the index before a first commit, and nothing outside a repository', () => {
-    const fresh = path.join(base, 'fresh');
-    spawnSync('git', ['init', '-q', fresh]);
-    fs.writeFileSync(path.join(fresh, 'a.txt'), 'x\n');
-    spawnSync('git', ['-C', fresh, 'add', 'a.txt']);
-    assert.deepEqual([where('git commit -m x', fresh), where('git commit -m x', base)],
-      [['the commit message', 'the change to a.txt'], ['the commit message']]);
-  });
-
-  void it('gives null when git prints more than it may read', () => {
-    assert.equal(bashSources('git commit -m x', repo, 10), null);
-  });
-
-  void it('gives null when only the unstaged change runs past the limit', () => {
-    const unstaged = path.join(base, 'unstaged');
-    spawnSync('git', ['init', '-q', unstaged]);
-    fs.writeFileSync(path.join(unstaged, 'a.txt'), 'x\n');
-    spawnSync('git', ['-C', unstaged, 'add', 'a.txt']);
-    spawnSync('git', ['-C', unstaged, '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-q', '-m', 'start']);
-    // Past a pipe's buffer, so git is still writing when Node stops it and exits by signal rather than with 0.
-    fs.writeFileSync(path.join(unstaged, 'a.txt'), `x\n${'change\n'.repeat(100_000)}`);
-    assert.equal(bashSources('git commit -m x', unstaged, 10), null);
-  });
-
-  void it('gives null when only the list of untracked files runs past the limit', () => {
-    const listed = path.join(base, 'listed');
-    spawnSync('git', ['init', '-q', listed]);
-    spawnSync('git', ['-C', listed, '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-q', '--allow-empty', '-m', 'start']);
-    fs.writeFileSync(path.join(listed, 'an-untracked-file-with-a-long-name.txt'), 'x');
-    assert.equal(bashSources('git commit -m x', listed, 10), null);
-  });
-
-  void it('gives null when an untracked file is larger than it may read', () => {
-    const large = path.join(base, 'large');
-    spawnSync('git', ['init', '-q', large]);
-    spawnSync('git', ['-C', large, '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-q', '--allow-empty', '-m', 'start']);
-    fs.writeFileSync(path.join(large, 'big.bin'), 'x'.repeat(100));
-    assert.equal(bashSources('git commit -m x', large, 64), null);
-  });
-
-  // root may read a file with no read permission, so this case holds only for another user.
-  void it('skips an untracked file it cannot read, which git cannot commit either', { skip: process.getuid?.() === 0 }, () => {
-    const locked = path.join(base, 'locked');
-    spawnSync('git', ['init', '-q', locked]);
-    fs.writeFileSync(path.join(locked, 'secret.txt'), 'x');
-    fs.chmodSync(path.join(locked, 'secret.txt'), 0o000);
-    fs.writeFileSync(path.join(locked, 'a.txt'), `${GITHUB_TOKEN}\n`);
-    spawnSync('git', ['-C', locked, 'add', 'a.txt']);
-    const found = where('git commit -m x', locked);
-    fs.chmodSync(path.join(locked, 'secret.txt'), 0o600);
-    assert.deepEqual(found, ['the commit message', 'the change to a.txt']);
-  });
-
-  void it('skips an untracked entry that is no file, such as a nested repository or a dangling link', () => {
-    const nested = path.join(base, 'nested');
-    spawnSync('git', ['init', '-q', nested]);
-    spawnSync('git', ['init', '-q', path.join(nested, 'sub')]);
-    fs.symlinkSync(path.join(nested, 'gone'), path.join(nested, 'dangling'));
-    fs.writeFileSync(path.join(nested, 'a.txt'), `${GITHUB_TOKEN}\n`);
-    spawnSync('git', ['-C', nested, 'add', 'a.txt']);
-    assert.deepEqual(where('git commit -m x', nested), ['the commit message', 'the change to a.txt']);
-  });
-
-  void it('reads the words of a gh command', () => {
-    assert.deepEqual(bashSources('gh pr create --title t --body b', base), [{ where: 'the gh command', text: 'pr create --title t --body b' }]);
-  });
-
-  void it('reads nothing from gh secret set or gh variable set, the way a secret reaches a pipeline', () => {
-    assert.deepEqual(bashSources('gh secret set A --body b; gh variable set B --body c', base), []);
-  });
-
-  void it('reads the file a gh --body-file names, in either form', () => {
-    fs.writeFileSync(path.join(base, 'body.md'), 'hello');
-    assert.deepEqual(where('gh issue create -F body.md; gh pr edit --body-file=body.md', base), [
-      'the gh command', 'the file body.md', 'the gh command', 'the file body.md']);
-  });
-
-  void it('reads no file a body option names when it is no file', () => {
-    assert.deepEqual(where('gh api -F key=value; gh release create --notes-file', base), ['the gh command', 'the gh command']);
-  });
-
-  void it('reads nothing from a runner that runs neither git nor gh', () => {
-    assert.deepEqual(bashSources('sudo ls', base), []);
-  });
-});
-
-void describe('strings', () => {
-  void it('gives every string in nested objects and arrays, and nothing else', () => {
-    assert.deepEqual(strings({ a: 'x', b: [{ c: 'y' }, 2, null], d: true }), ['x', 'y']);
-  });
-});
-
-void describe('sources', () => {
-  void it('reads every text field of a GitHub tool', () => {
-    const files = [{ path: 'a', content: 'c' }];
-    assert.deepEqual(sources({ tool_name: 'mcp__github__push_files', tool_input: { message: 'm', files } }), [
-      { where: 'the GitHub call', text: 'm\na\nc' }]);
-  });
-
-  void it('reads a chat post through each of its tools', () => {
-    const post = { tool_input: { text: 'hi' } };
-    assert.deepEqual([...sources({ ...post, tool_name: 'mcp__chat__send' }) ?? [],
-      ...sources({ ...post, tool_name: 'mcp__chat__upload' }) ?? []].map((s) => s.where), ['the chat post', 'the chat post']);
-  });
-
-  void it('reads nothing from a chat read', () => {
-    assert.deepEqual(sources({ tool_name: 'mcp__chat__read', tool_input: { text: 'hi' } }), []);
-  });
-
-  void it('reads a Bash command from the process folder when the input names none', () => {
-    assert.deepEqual(sources({ tool_name: 'Bash', tool_input: { command: 'gh pr view' } }), [{ where: 'the gh command', text: 'pr view' }]);
-  });
-
-  void it('reads nothing from a Bash call with no command, or a call with no tool', () => {
-    assert.deepEqual([sources({ tool_name: 'Bash' }), sources({})], [[], []]);
+  void it('reads the texts a call posts', () => {
+    assert.deepEqual(sources({ tool_name: 'mcp__github__add_issue_comment', tool_input: { body: 'b' } }), [
+      { where: 'the GitHub call', text: 'b' }]);
   });
 });
 

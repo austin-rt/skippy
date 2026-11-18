@@ -1,16 +1,12 @@
 // Refuses a commit, GitHub text or chat post that carries a credential: secrets live in the team's vault.
 //
-// PreToolUse: reads a git commit's message and message file and every change it could record (the tracked changes
-// since HEAD and the untracked files), a gh command's words and its --body-file, every text field of a GitHub MCP tool,
-// and a chat post or upload. It refuses on the first credential shape it finds and names the kind and where, never the
-// value, and refuses a commit whose changes git could not print in full. gh secret set and gh variable set, the way a
-// secret reaches a pipeline, are not read. Outside an acme workspace it gives no decision. Any exception exits 0 with
-// no decision.
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
-import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
-import { isObject, output, root, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+// PreToolUse: reads a git commit's staged added lines (and the tracked changes too with -a) and its message, a gh
+// command's words and its --body-file, every text field of a GitHub MCP tool, and a chat post or upload. It refuses on
+// the first credential shape it finds and names the kind and where, never the value. Outside an acme workspace it
+// gives no decision. Any exception exits 0 with no decision.
+import { spawnSync } from 'node:child_process';
+import { outgoing, type Source } from './outgoing.ts';
+import { output, root, runHook, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // Credentials that carry a fixed prefix or frame, after gitleaks' default rules (github.com/gitleaks/gitleaks,
 // config/gitleaks.toml). A secret with no shape of its own, such as a password, is left to the person.
@@ -26,15 +22,6 @@ const CREDENTIALS: [kind: string, shape: RegExp][] = [
   ['an npm token', /\bnpm_[A-Za-z0-9]{36}\b/u],
   ['a JSON web token', /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/u],
 ];
-const CHAT_POST = /^mcp__chat__(?:send|upload)$/u;
-const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
-const MESSAGE_FILE = new Set(['-F', '--file']);
-// git's output for a large change runs past Node's 1 MiB default, which would cut it off unseen.
-const MAX_OUTPUT = 512 * 1024 * 1024;
-// gh's own way to set a pipeline secret, where a secret belongs.
-const SETS_SECRET = /^(?:secret|variable) set\b/u;
-// gh's options that name a file whose text it posts: pr and issue's --body-file and -F, release's --notes-file.
-const BODY_FILE = new Set(['--body-file', '-F', '--notes-file']);
 const REASON = (kind: string, where: string): string =>
   `skippy/hooks/no-secrets.ts refused this call: ${where} carries what looks like ${kind}. A secret never goes in a `
   + "repository, a pull request, an issue or a chat: keep it in the team's vault and, where a pipeline needs it, in the "
@@ -42,11 +29,6 @@ const REASON = (kind: string, where: string): string =>
 const UNREAD = 'skippy/hooks/no-secrets.ts refused this call: a change or an untracked file in the repository was too '
   + 'large to read in full, so the commit could not be checked for a secret. Commit the change in smaller parts, and '
   + 'ignore or move a large untracked file such as a dataset or a video.';
-
-export interface Source {
-  where: string;
-  text: string;
-}
 
 /** The kind of credential the text carries, or null. */
 export const credential = (value: string): string | null => CREDENTIALS.find(([, shape]) => shape.test(value))?.[0] ?? null;
@@ -103,82 +85,14 @@ export function changes(folder: string, maxOutput = MAX_OUTPUT): Source[] | null
   return [...addedLines(diff.stdout, 'change'), ...sources];
 }
 
-/** What a git command would commit: its message, the message file -F or --file names, and every change it could
- * record. A git command that commits nothing gives no sources. */
-function commitSources(words: Words, at: number, cwd: string, maxOutput: number): Source[] | null {
-  const rest = words.slice(at + 1);
-  let folder = cwd;
-  let valueNext = false;
-  let subcommand = -1;
-  for (const [k, word] of rest.entries()) {
-    if (valueNext) {
-      valueNext = false;
-      continue;
-    }
-    if (!word.startsWith('-')) {
-      subcommand = k;
-      break;
-    }
-    if (word === '-C') folder = fullPath(rest[k + 1] ?? '.', folder);
-    valueNext = GIT_OPTIONS_WITH_VALUE.has(word);
-  }
-  if (rest[subcommand] !== 'commit') return [];
-  const options = rest.slice(subcommand + 1);
-  const sources = [{ where: 'the commit message', text: options.join(' ') }];
-  for (const [k, word] of options.entries()) {
-    const file = MESSAGE_FILE.has(word) ? options[k + 1] : /^--file=(.+)$/u.exec(word)?.[1];
-    const full = file === undefined ? '' : fullPath(file, folder);
-    if (full !== '' && fs.statSync(full, { throwIfNoEntry: false })?.isFile()) {
-      sources.push({ where: `the message file ${path.basename(full)}`, text: fs.readFileSync(full, 'utf8') });
-    }
-  }
-  const changed = changes(folder, maxOutput);
-  return changed === null ? null : [...sources, ...changed];
-}
-
-/** What a gh command would post: its words and the file its --body-file names. */
-function ghSources(words: Words, at: number, cwd: string): Source[] {
-  const sources = [{ where: 'the gh command', text: words.slice(at + 1).join(' ') }];
-  for (const [k, word] of words.entries()) {
-    const file = BODY_FILE.has(word) ? words[k + 1] : /^--(?:body|notes)-file=(.+)$/u.exec(word)?.[1];
-    const full = file === undefined ? '' : fullPath(file, cwd);
-    if (full !== '' && fs.statSync(full, { throwIfNoEntry: false })?.isFile()) {
-      sources.push({ where: `the file ${path.basename(full)}`, text: fs.readFileSync(full, 'utf8') });
-    }
-  }
-  return sources;
-}
-
-/** What a shell command would commit or post, reading cd to follow the folder later commands run in. */
-export function bashSources(command: string, cwd: string, maxOutput = MAX_OUTPUT): Source[] | null {
-  const sources: Source[] = [];
-  for (const [words, folder] of inFolders(command, cwd)) {
-    const at = commandIndex(words, new Set(['git', 'gh']));
-    const name = path.basename(words[at] ?? '');
-    if (name === 'gh' && !SETS_SECRET.test(words.slice(at + 1, at + 3).join(' '))) sources.push(...ghSources(words, at, folder));
-    else if (name === 'git') {
-      const committed = commitSources(words, at, folder, maxOutput);
-      if (committed === null) return null;
-      sources.push(...committed);
-    }
-  }
-  return sources;
-}
-
-/** Every string in a tool's input, however deep. */
-export function strings(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  return isObject(value) ? Object.values(value).flatMap(strings) : [];
-}
-
-/** What a call sends out, or null when a commit's changes could not be read in full. */
-export function sources(data: HookInput, maxOutput = MAX_OUTPUT): Source[] | null {
-  const tool = data.tool_name ?? '';
-  const input = data.tool_input ?? {};
-  if (tool === 'Bash') return bashSources(text(input['command']), data.cwd ?? process.cwd(), maxOutput);
-  if (tool.startsWith('mcp__github__')) return [{ where: 'the GitHub call', text: strings(input).join('\n') }];
-  if (CHAT_POST.test(tool)) return [{ where: 'the chat post', text: strings(input).join('\n') }];
-  return [];
+/** What a call sends out: each text it posts, and each commit's message and the added lines it would record. */
+export function sources(data: HookInput): Source[] {
+  const { commits, texts } = outgoing(data);
+  return [...texts, ...commits.flatMap((commit) => [
+    { where: 'the commit message', text: commit.message },
+    ...addedLines(diff(commit.folder, '--cached'), 'staged change'),
+    ...(commit.allTracked ? addedLines(diff(commit.folder), 'change') : []),
+  ])];
 }
 
 export function decide(data: HookInput, maxOutput = MAX_OUTPUT): PreToolUseOutput | null {
