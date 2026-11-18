@@ -81,6 +81,15 @@ void describe('bashTargets', () => {
     [['/w/a.py'], ['/w/a.py'], ['/w/a.py'], ['/w/a.py']]);
   });
 
+  void it('reads no cd after a semicolon inside backticks', () => {
+    assert.deepEqual(bashTargets('x=`true; cd /tmp`; touch a.py', '/w'), ['/w/a.py']);
+  });
+
+  void it('follows no cd on a line with a cd that takes an option, such as cd - or cd -P', () => {
+    assert.deepEqual([bashTargets('cd /tmp && cd - && touch a.py', '/w'), bashTargets('cd -P /x && touch a.py', '/w')],
+      [['/w/a.py'], ['/w/a.py']]);
+  });
+
   void it('follows a top-level cd after a closed substitution', () => {
     assert.deepEqual(bashTargets('x=`date`; cd /tmp && touch t.py', '/w'), ['/tmp/t.py']);
   });

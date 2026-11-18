@@ -23,7 +23,8 @@ const SERENA = 'mcp__serena__';
 // & and |, so >&1 and >| leave no file in the word.
 const REDIRECT = /^\d*>>?/u;
 const WRITERS = new Set(['tee', 'touch', 'cp', 'mv']);
-// A cd that starts a command. bashTargets keeps the ones outside ( ), $( ) and backticks.
+// A cd that starts a command. bashTargets keeps the ones outside ( ) and $( ). One in backticks follows a ` or, after a
+// ; inside them, reads twice in expanded(), so the counts differ either way.
 const TOP_LEVEL_CD = /(?:^|[;&|\n])\s*cd(?=\s|$|[;&|])/gu;
 const count = (text: string, part: string): number => text.split(part).length - 1;
 const REASON = (file: string): string =>
@@ -49,9 +50,11 @@ export function bashTargets(command: string, start: string): string[] {
   const asWritten = blankQuotes(splitHeredocs(command)[0], true)[0];
   const topLevel = [...asWritten.matchAll(TOP_LEVEL_CD)].filter(({ index }) => {
     const before = asWritten.slice(0, index);
-    return count(before, '(') === count(before, ')') && count(before, '`') % 2 === 0;
+    return count(before, '(') === count(before, ')');
   }).length;
-  const followsCd = topLevel === commands.filter((words) => words[0] === 'cd').length;
+  const cds = commands.filter((words) => words[0] === 'cd');
+  // cd - and cd -P name no folder this reading can follow.
+  const followsCd = topLevel === cds.length && cds.every((words) => !(words[1] ?? '').startsWith('-'));
   for (const words of commands) {
     if (words[0] === 'cd') {
       if (followsCd) cwd = fullPath(words[1] ?? '~', cwd);
