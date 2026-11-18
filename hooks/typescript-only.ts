@@ -35,10 +35,16 @@ interface SerenaState {
 }
 
 
-/** The files a Bash command writes: its redirect targets, the files tee and touch name, and where cp and mv put theirs. */
-export function bashTargets(command: string, cwd: string): string[] {
+/** The files a Bash command writes: its redirect targets, the files tee and touch name, and where cp and mv put theirs,
+ * each from the folder a cd earlier in the line moved to. */
+export function bashTargets(command: string, start: string): string[] {
   const out: string[] = [];
+  let cwd = start;
   for (const words of expanded(command)) {
+    if (words[0] === 'cd') {
+      cwd = fullPath(words[1] ?? '~', cwd);
+      continue;
+    }
     const operands: Words = [];
     let fileFollows = false;
     for (const [k, word] of words.entries()) {
