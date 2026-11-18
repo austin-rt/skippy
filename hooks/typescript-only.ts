@@ -23,8 +23,9 @@ const SERENA = 'mcp__serena__';
 // & and |, so >&1 and >| leave no file in the word.
 const REDIRECT = /^\d*>>?/u;
 const WRITERS = new Set(['tee', 'touch', 'cp', 'mv']);
-const SCOPED_CD = /[(`][^)`]*\bcd\b/u;
+// A cd that starts a command. bashTargets keeps the ones outside ( ), $( ) and backticks.
 const TOP_LEVEL_CD = /(?:^|[;&|\n])\s*cd(?=\s|$|[;&|])/gu;
+const count = (text: string, part: string): number => text.split(part).length - 1;
 const REASON = (file: string): string =>
   `skippy/hooks/typescript-only.ts refused this call: it creates ${file}, a new JavaScript or Python file. `
   + 'Code here is TypeScript: write it as .ts, and where a runtime loads only JavaScript, build the .js '
@@ -46,8 +47,11 @@ export function bashTargets(command: string, start: string): string[] {
   // longer tells apart, so a line follows its cds only when each stands at its top level as written.
   const commands = expanded(command);
   const asWritten = blankQuotes(splitHeredocs(command)[0], true)[0];
-  const topLevel = asWritten.match(TOP_LEVEL_CD)?.length ?? 0;
-  const followsCd = !SCOPED_CD.test(asWritten) && topLevel === commands.filter((words) => words[0] === 'cd').length;
+  const topLevel = [...asWritten.matchAll(TOP_LEVEL_CD)].filter(({ index }) => {
+    const before = asWritten.slice(0, index);
+    return count(before, '(') === count(before, ')') && count(before, '`') % 2 === 0;
+  }).length;
+  const followsCd = topLevel === commands.filter((words) => words[0] === 'cd').length;
   for (const words of commands) {
     if (words[0] === 'cd') {
       if (followsCd) cwd = fullPath(words[1] ?? '~', cwd);

@@ -77,7 +77,12 @@ void describe('bashTargets', () => {
 
   void it('reads no cd that a subshell or a substitution holds, which moves nothing after it', () => {
     assert.deepEqual([bashTargets('(cd /tmp; true); touch a.py', '/w'), bashTargets('x=$(cd /tmp && pwd); touch a.py', '/w'),
-      bashTargets('x=`cd /tmp`; touch a.py', '/w')], [['/w/a.py'], ['/w/a.py'], ['/w/a.py']]);
+      bashTargets('x=`cd /tmp`; touch a.py', '/w'), bashTargets('(true; cd /tmp); touch a.py', '/w')],
+    [['/w/a.py'], ['/w/a.py'], ['/w/a.py'], ['/w/a.py']]);
+  });
+
+  void it('follows a top-level cd after a closed substitution', () => {
+    assert.deepEqual(bashTargets('x=`date`; cd /tmp && touch t.py', '/w'), ['/tmp/t.py']);
   });
 
   void it('reads no cd that a shell string or a heredoc runs, which moves nothing after it', () => {
