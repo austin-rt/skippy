@@ -5,25 +5,22 @@ import path from 'node:path';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
 import { isObject, settings, text, type HookInput } from './workspace.ts';
 
-/** Whether a tool posts to a chat, by the names the settings give. */
-export const chatPost = (tool: string): boolean => settings.chatPosts?.test(tool) ?? false;
+const CHAT_POST = /^mcp__chat__(?:send|upload)$/u;
 const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
-export const MESSAGE_FILE = new Set(['-F', '--file']);
+const MESSAGE_FILE = new Set(['-F', '--file']);
 // gh's own way to set a pipeline secret, where a secret belongs.
 const SETS_SECRET = /^(?:secret|variable) set\b/u;
 // gh's options that name a file whose text it posts: pr and issue's --body-file and -F, release's --notes-file.
-export const BODY_FILE = new Set(['--body-file', '-F', '--notes-file']);
+const BODY_FILE = new Set(['--body-file', '-F', '--notes-file']);
 
 export interface Source {
   where: string;
   text: string;
 }
 
-/** A git commit a shell command runs: the repository it runs in, whether -a takes the tracked changes too, and the
- * words after commit, which hold its message. */
+/** A git commit a shell command runs: the repository it runs in, and the words after commit, which hold its message. */
 export interface Commit {
   folder: string;
-  allTracked: boolean;
   message: string;
 }
 
@@ -52,21 +49,27 @@ function commitOf(words: Words, at: number, cwd: string): Commit | null {
   }
   if (rest[subcommand] !== 'commit') return null;
   const options = rest.slice(subcommand + 1);
-  return { folder, allTracked: options.some((w) => ALL_TRACKED.test(w)), message: options.join(' ') };
+  return { folder, message: options.join(' ') };
 }
 
-/** What a gh command would post: its words and the file its --body-file names. */
-function ghSources(words: Words, at: number, cwd: string): Source[] {
-  const sources = [{ where: 'the gh command', text: words.slice(at + 1).join(' ') }];
+/** The text of each file an option of words names, as the options set says, or as --name=file. */
+function namedFiles(words: Words, options: Set<string>, joined: RegExp, cwd: string, kind: string): Source[] {
+  const sources: Source[] = [];
   for (const [k, word] of words.entries()) {
-    const file = BODY_FILE.has(word) ? words[k + 1] : /^--(?:body|notes)-file=(.+)$/u.exec(word)?.[1];
+    const file = options.has(word) ? words[k + 1] : joined.exec(word)?.[1];
     const full = file === undefined ? '' : fullPath(file, cwd);
     if (full !== '' && fs.statSync(full, { throwIfNoEntry: false })?.isFile()) {
-      sources.push({ where: `the file ${path.basename(full)}`, text: fs.readFileSync(full, 'utf8') });
+      sources.push({ where: `the ${kind} ${path.basename(full)}`, text: fs.readFileSync(full, 'utf8') });
     }
   }
   return sources;
 }
+
+/** What a gh command would post: its words and the file its --body-file names. */
+const ghSources = (words: Words, at: number, cwd: string): Source[] => [
+  { where: 'the gh command', text: words.slice(at + 1).join(' ') },
+  ...namedFiles(words, BODY_FILE, /^--(?:body|notes)-file=(.+)$/u, cwd, 'file'),
+];
 
 /** What a shell command would commit or post, reading cd to follow the folder later commands run in. */
 export function bashOutgoing(command: string, cwd: string): Outgoing {
@@ -77,7 +80,10 @@ export function bashOutgoing(command: string, cwd: string): Outgoing {
     if (name === 'gh' && !SETS_SECRET.test(words.slice(at + 1, at + 3).join(' '))) sent.texts.push(...ghSources(words, at, folder));
     else if (name === 'git') {
       const commit = commitOf(words, at, folder);
-      if (commit !== null) sent.commits.push(commit);
+      if (commit !== null) {
+        sent.commits.push(commit);
+        sent.texts.push(...namedFiles(words, MESSAGE_FILE, /^--file=(.+)$/u, commit.folder, 'message file'));
+      }
     }
   }
   return sent;

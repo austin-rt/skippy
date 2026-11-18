@@ -12,14 +12,17 @@ after(() => {
 
 void describe('bashOutgoing', () => {
   void it('reads a commit with its folder and its message words', () => {
-    assert.deepEqual(bashOutgoing('git commit -m "a b"', '/r'), {
-      commits: [{ folder: '/r', allTracked: false, message: '-m a b' }], texts: [] });
+    assert.deepEqual(bashOutgoing('git commit -m "a b"', '/r'), { commits: [{ folder: '/r', message: '-m a b' }], texts: [] });
   });
 
-  void it('reads -a, alone or in a cluster, and --all as taking the tracked changes', () => {
-    const all = (command: string): boolean[] => bashOutgoing(command, '/r').commits.map((c) => c.allTracked);
-    assert.deepEqual([...all('git commit -am x'), ...all('git commit --all -m x'), ...all('git commit --amend -m x')],
-      [true, true, false]);
+  void it("reads the message file a commit's -F or --file names, from the commit's repository", () => {
+    fs.writeFileSync(path.join(base, 'message.txt'), 'the message');
+    assert.deepEqual(bashOutgoing('git commit -F message.txt; git -C . commit --file=message.txt', base).texts, [
+      { where: 'the message file message.txt', text: 'the message' }, { where: 'the message file message.txt', text: 'the message' }]);
+  });
+
+  void it('reads nothing from gh secret set or gh variable set, the way a secret reaches a pipeline', () => {
+    assert.deepEqual(bashOutgoing('gh secret set A --body b; gh variable set B --body c', base), { commits: [], texts: [] });
   });
 
   void it('reads the repository git -C names, past a -c and its value', () => {
