@@ -49,7 +49,7 @@ export function addedLines(diff: string, change: string): Source[] {
   for (const line of diff.split('\n')) {
     if (line.startsWith('+++ ')) {
       const file = line.slice(4).replace(/^b\//u, '');
-      lines = files.get(file) ?? [];
+      lines = [];
       files.set(file, lines);
     } else if (line.startsWith('+')) {
       lines.push(line.slice(1));
@@ -116,7 +116,6 @@ export function bashSources(command: string, cwd: string): Source[] {
 /** Every string in a tool's input, however deep. */
 export function strings(value: unknown): string[] {
   if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.flatMap(strings);
   return isObject(value) ? Object.values(value).flatMap(strings) : [];
 }
 
