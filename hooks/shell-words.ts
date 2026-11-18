@@ -8,6 +8,7 @@ const WHITESPACE = new Set(' \t\r');
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 // Words that open a command position, so the command after one is the one a hook is after.
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
+const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(word);
 // Words that run the command after them, with options of their own.
 const RUNNERS = new Set<string | undefined>(['sudo', 'env', 'time', 'command', 'exec', 'nohup', 'timeout', 'xargs', 'nice']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
@@ -25,6 +26,10 @@ const OPERATOR = /(?<!<)<<(?!<)/gu;
 const COMMENT = /(?:^|(?<=[\s;&|()]))#/u;
 const RESTORED_END = 'SKIPPY_HEREDOC_END';
 const VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/gu;
+// A cd that starts a command, after an operator and the words opensCommand skips. inFolders keeps the ones outside ( )
+// and $( ). One in backticks follows a ` or, after a ; inside them, reads twice in expanded(), so the counts differ.
+const OPENERS = ['!', ...KEYWORDS].map((word) => word.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&')).join('|');
+const TOP_LEVEL_CD = new RegExp(String.raw`(?:^|[;&|\n])\s*(?:(?:${OPENERS})\s+)*cd(?=\s|$|[;&|])`, 'gu');
 
 export type Words = string[];
 type Quote = "'" | '"' | '$(';
@@ -100,7 +105,7 @@ export function commands(line: string): Words[] {
 /** The index of the word a command runs: past variable assignments, a leading ! and shell keywords such as then and do,
  * and past a runner such as sudo or env and its own options to the next word whose name is in names. */
 export function commandIndex(words: Words, names: Set<string>, start = 0): number {
-  const skipped = (w: string): boolean => w === '!' || KEYWORDS.has(w) || ASSIGNMENT.test(w);
+  const skipped = (w: string): boolean => opensCommand(w) || ASSIGNMENT.test(w);
   const i = words.findIndex((w, k) => k >= start && !skipped(w));
   if (i < 0) return words.length;
   if (!RUNNERS.has(words[i])) return i;
@@ -266,4 +271,33 @@ function remember(word: string, values: Map<string, string>): boolean {
 export function fullPath(name: string, cwd: string): string {
   const home = name === '~' || name.startsWith('~/') ? os.homedir() + name.slice(1) : name;
   return path.resolve(cwd, home);
+}
+
+const count = (text: string, part: string): number => text.split(part).length - 1;
+
+/** Each command of a line but its cds, as expanded() reads them, with the folder it runs in. A cd in ( ), $( ),
+ * backticks, a shell string or a heredoc moves only the commands it holds, which expanded() no longer tells apart, so a
+ * line follows its cds only when each stands at its top level as written. cd - and cd -P name no folder this reading can
+ * follow, so a line with one follows none. */
+export function inFolders(line: string, start: string): [Words, string][] {
+  const commands = expanded(line);
+  const asWritten = blankQuotes(splitHeredocs(line)[0], true)[0];
+  const topLevel = [...asWritten.matchAll(TOP_LEVEL_CD)].filter(({ index }) => {
+    const before = asWritten.slice(0, index);
+    return count(before, '(') === count(before, ')');
+  }).length;
+  const read = commands.map((words): [Words, string | null] => {
+    // No runner skip as in commandIndex: in env touch cd a, the cd is an operand.
+    const at = words.findIndex((word) => !opensCommand(word));
+    return [words, words[at] === 'cd' ? (words[at + 1] ?? '~') : null];
+  });
+  const cds = read.map(([, folder]) => folder).filter((folder) => folder !== null);
+  const followsCd = topLevel === cds.length && cds.every((folder) => !folder.startsWith('-'));
+  const out: [Words, string][] = [];
+  let cwd = start;
+  for (const [words, folder] of read) {
+    if (folder === null) out.push([words, cwd]);
+    else if (followsCd) cwd = fullPath(folder, cwd);
+  }
+  return out;
 }

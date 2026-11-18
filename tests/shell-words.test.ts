@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { blankQuotes, commandIndex, expanded, fullPath, restoreHeredocs, splitHeredocs, type Words } from '../hooks/shell-words.ts';
+import { blankQuotes, commandIndex, expanded, fullPath, inFolders, restoreHeredocs, splitHeredocs, type Words } from '../hooks/shell-words.ts';
 
 interface ShellCase {
   line: string;
@@ -136,5 +136,66 @@ void describe('fullPath', () => {
 
   void it('reads ~ alone as the home folder', () => {
     assert.equal(fullPath('~', '/w'), os.homedir());
+  });
+});
+
+void describe('inFolders', () => {
+  /** Each command but the cds, as its words, then @ and the folder it runs in. */
+  const folders = (line: string): string[] => inFolders(line, '/w').map(([words, cwd]) => `${words.join(' ')} @ ${cwd}`);
+
+  void it('runs each command after a cd in the folder the cd moved to', () => {
+    assert.deepEqual(folders('cd /x && touch a; cd sub; echo b'), ['touch a @ /x', 'echo b @ /x/sub']);
+  });
+
+  const OPENED: [opener: string, line: string][] = [
+    ['if', 'if cd /x; then touch a; fi'],
+    ['then', 'if true; then cd /x && touch a; fi'],
+    ['elif', 'if false; then true; elif cd /x; then touch a; fi'],
+    ['else', 'if false; then true; else cd /x && touch a; fi'],
+    ['while', 'while cd /x; do touch a; break; done'],
+    ['until', 'until cd /x; do touch a; done'],
+    ['do', 'for d in y; do cd /x; touch a; done'],
+    ['{', '{ cd /x; touch a; }'],
+    ['!', '! cd /x; touch a'],
+  ];
+  for (const [opener, line] of OPENED) {
+    void it(`follows a cd after ${opener}, which opens a command`, () => {
+      assert.equal(inFolders(line, '/w').find(([words]) => words.includes('touch'))?.[1], '/x');
+    });
+  }
+
+  void it('reads a word named cd after a runner as an operand, keeping its command', () => {
+    assert.deepEqual(folders('env touch cd new.py'), ['env touch cd new.py @ /w']);
+  });
+
+  void it('follows no cd that a subshell or a substitution holds, which moves nothing after it', () => {
+    assert.deepEqual([folders('(cd /x; true); touch a'), folders('y=$(cd /x && pwd); touch a'), folders('y=`cd /x`; touch a'),
+      folders('(true; cd /x); touch a'), folders('if true; then (cd /x); fi; touch a')].map((line) => line.at(-1)),
+    ['touch a @ /w', 'touch a @ /w', 'touch a @ /w', 'touch a @ /w', 'touch a @ /w']);
+  });
+
+  void it('takes no quoted cd for a top-level one, so a subshell cd beside it still moves nothing', () => {
+    assert.deepEqual(folders('(cd /x); echo "; cd y"; touch a').at(-1), 'touch a @ /w');
+  });
+
+  void it('follows no cd after a semicolon inside backticks', () => {
+    assert.deepEqual(folders('y=`true; cd /x`; touch a').at(-1), 'touch a @ /w');
+  });
+
+  void it('follows no cd on a line with a cd that takes an option, such as cd - or cd -P', () => {
+    assert.deepEqual([folders('cd /x && cd - && touch a'), folders('cd -P /x && touch a')], [['touch a @ /w'], ['touch a @ /w']]);
+  });
+
+  void it('follows a top-level cd after a closed substitution', () => {
+    assert.deepEqual(folders('y=`date`; cd /x && touch a').at(-1), 'touch a @ /x');
+  });
+
+  void it('follows no cd that a shell string or a heredoc runs, which moves nothing after it', () => {
+    assert.deepEqual([folders("bash -c 'cd /x'; touch a").at(-1), folders('sh <<EOF\ncd /x\nEOF\ntouch a').at(-1)],
+      ['touch a @ /w', 'touch a @ /w']);
+  });
+
+  void it('reads a cd with no folder as the home folder', () => {
+    assert.deepEqual(folders('cd; touch a'), [`touch a @ ${os.homedir()}`]);
   });
 });
