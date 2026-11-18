@@ -9,7 +9,7 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, expanded, fullPath, type Words } from './shell-words.ts';
+import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
 import { isObject, output, root, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // Credentials that carry a fixed prefix or frame, after gitleaks' default rules (github.com/gitleaks/gitleaks,
@@ -152,12 +152,10 @@ function ghSources(words: Words, at: number, cwd: string): Source[] {
 /** What a shell command would commit or post, reading cd to follow the folder later commands run in. */
 export function bashSources(command: string, cwd: string, maxOutput = MAX_OUTPUT): Source[] | null {
   const sources: Source[] = [];
-  let folder = cwd;
-  for (const words of expanded(command)) {
+  for (const [words, folder] of inFolders(command, cwd)) {
     const at = commandIndex(words, new Set(['git', 'gh']));
     const name = path.basename(words[at] ?? '');
-    if (name === 'cd') folder = fullPath(words[at + 1] ?? '~', folder);
-    else if (name === 'gh' && !SETS_SECRET.test(words.slice(at + 1, at + 3).join(' '))) sources.push(...ghSources(words, at, folder));
+    if (name === 'gh' && !SETS_SECRET.test(words.slice(at + 1, at + 3).join(' '))) sources.push(...ghSources(words, at, folder));
     else if (name === 'git') {
       const committed = commitSources(words, at, folder, maxOutput);
       if (committed === null) return null;

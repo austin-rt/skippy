@@ -103,12 +103,9 @@ void describe('bashSources', () => {
     assert.deepEqual(where('cd repo && git commit -m x', workspace), ALL);
   });
 
-  void it('reads a cd with no folder as the home folder', () => {
-    const home = process.env['HOME'];
-    process.env['HOME'] = repo;
-    const found = where('cd && git commit -m x', base);
-    process.env['HOME'] = home;
-    assert.deepEqual(found, ALL);
+  void it('reads the repository the line runs in past a cd that only a subshell or a substitution makes', () => {
+    assert.deepEqual([where(`(cd ${base} && true); git commit -m x`), where(`$(cd ${base} && pwd) >/dev/null; git commit -m x`)],
+      [ALL, ALL]);
   });
 
   void it('reads nothing from a git command that commits nothing', () => {
