@@ -12,6 +12,7 @@ const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(wor
 // Words that run the command after them, with options of their own.
 const RUNNERS = new Set<string | undefined>(['sudo', 'env', 'time', 'command', 'exec', 'nohup', 'timeout', 'xargs', 'nice']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
+export const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl']);
 const DECLARATIONS = new Set<string | undefined>(['export', 'declare', 'local', 'readonly', 'typeset']);
 // A shell's -c, or a cluster of its short options that ends in c (-lc, -ec), takes the code to run as the next word.
 const SHELL_CODE_OPTION = /^-[a-zA-Z]*c$/u;
@@ -266,6 +267,10 @@ function remember(word: string, values: Map<string, string>): boolean {
   values.set(word.slice(0, at), word.slice(at + 1));
   return true;
 }
+
+/** The code an interpreter runs from its -c or -e options or from a heredoc (the word after <<, from expanded). */
+export const inlineCode = (args: Words): string =>
+  args.flatMap((arg, k) => (['-c', '-e', '<<'].includes(arg) && k + 1 < args.length ? [String(args[k + 1])] : [])).join(' ');
 
 /** A path a command names, as seen from the folder the command runs in, so ./m.txt and m.txt compare equal. */
 export function fullPath(name: string, cwd: string): string {
