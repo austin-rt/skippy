@@ -14,7 +14,8 @@ interface ShellCase {
 const isCases = (value: unknown): value is ShellCase[] =>
   Array.isArray(value) && value.every((c: unknown) => typeof c === 'object' && c !== null && 'line' in c && 'commands' in c);
 const table: unknown = JSON.parse(fs.readFileSync(new URL('shell-words-cases.json', import.meta.url), 'utf8'));
-const CASES = isCases(table) ? table : [];
+if (!isCases(table) || table.length === 0) throw new Error('shell-words-cases.json holds no cases');
+const CASES = table;
 
 void describe('expanded, on the cases shell_words.py shares', () => {
   for (const { line, commands } of CASES) {
