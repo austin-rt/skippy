@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { blankQuotes, commandIndex, expanded, fullPath, inFolders, restoreHeredocs, splitHeredocs, type Words } from '../hooks/shell-words.ts';
+import { blankQuotes, commandIndex, commands, expanded, fullPath, inFolders, restoreHeredocs, splitHeredocs, type Words } from '../hooks/shell-words.ts';
 
 interface ShellCase {
   line: string;
@@ -125,6 +125,12 @@ void describe('expanded', () => {
   });
 });
 
+void describe('commands', () => {
+  void it('gives each command of a line, with no word for the ( and ) of a subshell', () => {
+    assert.deepEqual(commands('a; (b && c) | d'), [['a'], ['b'], ['c'], ['d']]);
+  });
+});
+
 void describe('fullPath', () => {
   void it('reads a relative path from the folder the command runs in', () => {
     assert.equal(fullPath('./m.txt', '/w'), '/w/m.txt');
@@ -174,7 +180,30 @@ void describe('inFolders', () => {
     ['touch a @ /w', 'touch a @ /w', 'touch a @ /w', 'touch a @ /w', 'touch a @ /w']);
   });
 
-  void it('takes no quoted cd for a top-level one, so a subshell cd beside it still moves nothing', () => {
+  void it('runs the commands in a subshell, a shell string or a heredoc fed to a shell from the folder its cd moved to', () => {
+    assert.deepEqual([folders('(cd /x && touch a); touch b'), folders("bash -c 'cd /x && touch a'; touch b"),
+      folders('sh <<EOF\ncd /x\ntouch a\nEOF\ntouch b')],
+    [['touch a @ /x', 'touch b @ /w'], ['touch a @ /x', 'touch b @ /w'], ['touch a @ /x', 'touch b @ /w']]);
+  });
+
+  void it('runs the commands in a quoted substitution from the folder its cd moved to', () => {
+    assert.deepEqual(folders('echo "$(cd /x && touch a)"'), ['touch a @ /x', 'echo $(cd /x && touch a) @ /w']);
+  });
+
+  void it('starts a subshell or a shell string in the folder its line had reached', () => {
+    assert.deepEqual([folders('cd /x; (cd y; touch a); touch b'), folders("cd /x; bash -c 'touch a'"), folders('cd /x; eval touch a')],
+      [['touch a @ /x/y', 'touch b @ /x'], ['touch a @ /x'], ['touch a @ /x']]);
+  });
+
+  void it('keeps the folder past a ) that closes no subshell, such as a case pattern', () => {
+    assert.deepEqual(folders('case y in a) cd /x;; esac; touch b').at(-1), 'touch b @ /x');
+  });
+
+  void it('leaves out a cd after a keyword too', () => {
+    assert.deepEqual(folders('if true; then cd /x; fi'), ['if true @ /w', 'fi @ /x']);
+  });
+
+  void it('takes no quoted cd for a cd, so a subshell cd beside it still moves nothing after', () => {
     assert.deepEqual(folders('(cd /x); echo "; cd y"; touch a').at(-1), 'touch a @ /w');
   });
 
@@ -182,8 +211,8 @@ void describe('inFolders', () => {
     assert.deepEqual(folders('y=`true; cd /x`; touch a').at(-1), 'touch a @ /w');
   });
 
-  void it('follows no cd on a line with a cd that takes an option, such as cd - or cd -P', () => {
-    assert.deepEqual([folders('cd /x && cd - && touch a'), folders('cd -P /x && touch a')], [['touch a @ /w'], ['touch a @ /w']]);
+  void it('goes back to the folder before for cd -, and reads the folder past an option such as -P', () => {
+    assert.deepEqual([folders('cd /x && cd /y && cd - && touch a'), folders('cd -P /x && touch a')], [['touch a @ /x'], ['touch a @ /x']]);
   });
 
   void it('follows a top-level cd after a closed substitution', () => {
