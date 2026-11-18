@@ -5,7 +5,7 @@ import path from 'node:path';
 
 const OPERATORS = new Set(';&|()\n');
 const WHITESPACE = new Set(' \t\r');
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
+export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 // Words that open a command position, so the command after one is the one a hook is after.
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
 const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(word);
