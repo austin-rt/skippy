@@ -75,6 +75,11 @@ void describe('bashTargets', () => {
     assert.deepEqual(bashTargets('cd /x && touch a.py; cd sub; echo > b.py', '/w'), ['/x/a.py', '/x/sub/b.py']);
   });
 
+  void it('reads no cd that a subshell or a substitution holds, which moves nothing after it', () => {
+    assert.deepEqual([bashTargets('(cd /tmp; true); touch a.py', '/w'), bashTargets('x=$(cd /tmp && pwd); touch a.py', '/w'),
+      bashTargets('x=`cd /tmp`; touch a.py', '/w')], [['/w/a.py'], ['/w/a.py'], ['/w/a.py']]);
+  });
+
   void it('reads a cd with no folder as the home folder', () => {
     assert.deepEqual(bashTargets('cd; touch a.py', '/w'), [path.join(os.homedir(), 'a.py')]);
   });
@@ -214,6 +219,7 @@ void describe('decide', () => {
   void it('denies a file a cd took deeper into the repository', () => {
     const result = decide({ tool_name: 'Bash', tool_input: { command: 'cd sub && touch t.py' }, cwd: repo });
     assert.equal(result?.hookSpecificOutput.permissionDecision, 'deny');
+    assert.match(result.hookSpecificOutput.permissionDecisionReason, new RegExp(`creates ${path.join(repo, 'sub', 't.py')},`, 'u'));
   });
 
   void it('gives no decision for a call that creates no refused file', () => {

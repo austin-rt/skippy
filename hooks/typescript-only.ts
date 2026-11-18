@@ -9,8 +9,8 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, expanded, fullPath, type Words } from './shell-words.ts';
-import { isObject, output, root, runHook, statePath, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { blankQuotes, commandIndex, expanded, fullPath, type Words } from './shell-words.ts';
+import { output, root, statePath, type PreToolUseOutput } from './workspace.ts';
 
 const HOOK = 'skippy-typescript-only';
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
@@ -23,6 +23,7 @@ const SERENA = 'mcp__serena__';
 // & and |, so >&1 and >| leave no file in the word.
 const REDIRECT = /^\d*>>?/u;
 const WRITERS = new Set(['tee', 'touch', 'cp', 'mv']);
+const SCOPED_CD = /[(`][^)`]*\bcd\b/u;
 const REASON = (file: string): string =>
   `skippy/hooks/typescript-only.ts refused this call: it creates ${file}, a new JavaScript or Python file. `
   + 'Code here is TypeScript: write it as .ts, and where a runtime loads only JavaScript, build the .js '
@@ -40,9 +41,12 @@ interface SerenaState {
 export function bashTargets(command: string, start: string): string[] {
   const out: string[] = [];
   let cwd = start;
+  // A cd in ( ), $( ) or backticks moves only the commands it holds, which expanded() no longer tells apart, so a line
+  // with one follows no cd.
+  const followsCd = !SCOPED_CD.test(blankQuotes(command, true)[0]);
   for (const words of expanded(command)) {
     if (words[0] === 'cd') {
-      cwd = fullPath(words[1] ?? '~', cwd);
+      if (followsCd) cwd = fullPath(words[1] ?? '~', cwd);
       continue;
     }
     const operands: Words = [];
