@@ -78,12 +78,15 @@ export function changes(folder: string, maxOutput = MAX_OUTPUT): Source[] | null
     spawnSync('git', ['-C', folder, ...args], { encoding: 'utf8', maxBuffer: maxOutput });
   const diffArgs = ['diff', '-U0', '--no-color', '--no-ext-diff'];
   const sinceHead = git(...diffArgs, 'HEAD');
+  if (sinceHead.error !== undefined) return null;
+  // git diff HEAD fails only where there is no commit yet, and then the index holds the whole commit.
   const diff = sinceHead.status === 0 ? sinceHead : git(...diffArgs, '--cached');
   const untracked = git('ls-files', '-z', '--others', '--exclude-standard');
   if (diff.error !== undefined || untracked.error !== undefined) return null;
-  const files = untracked.stdout.split('\0').filter(Boolean).map((file) => ({
-    where: `the untracked file ${file}`, text: fs.readFileSync(path.join(folder, file), 'utf8'),
-  }));
+  // A nested repository or a dangling link is listed too, and neither reads as a file.
+  const files = untracked.stdout.split('\0').map((file) => path.join(folder, file))
+    .filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile())
+    .map((file) => ({ where: `the untracked file ${path.relative(folder, file)}`, text: fs.readFileSync(file, 'utf8') }));
   return [...addedLines(diff.stdout, 'change'), ...files];
 }
 

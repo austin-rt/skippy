@@ -128,6 +128,35 @@ void describe('bashSources', () => {
     assert.equal(bashSources('git commit -m x', repo, 10), null);
   });
 
+  void it('gives null when only the unstaged change runs past the limit', () => {
+    const unstaged = path.join(base, 'unstaged');
+    spawnSync('git', ['init', '-q', unstaged]);
+    fs.writeFileSync(path.join(unstaged, 'a.txt'), 'x\n');
+    spawnSync('git', ['-C', unstaged, 'add', 'a.txt']);
+    spawnSync('git', ['-C', unstaged, '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-q', '-m', 'start']);
+    // Past a pipe's buffer, so git is still writing when Node stops it and exits by signal rather than with 0.
+    fs.writeFileSync(path.join(unstaged, 'a.txt'), `x\n${'change\n'.repeat(100_000)}`);
+    assert.equal(bashSources('git commit -m x', unstaged, 10), null);
+  });
+
+  void it('gives null when only the list of untracked files runs past the limit', () => {
+    const listed = path.join(base, 'listed');
+    spawnSync('git', ['init', '-q', listed]);
+    spawnSync('git', ['-C', listed, '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-q', '--allow-empty', '-m', 'start']);
+    fs.writeFileSync(path.join(listed, 'an-untracked-file-with-a-long-name.txt'), 'x');
+    assert.equal(bashSources('git commit -m x', listed, 10), null);
+  });
+
+  void it('skips an untracked entry that is no file, such as a nested repository or a dangling link', () => {
+    const nested = path.join(base, 'nested');
+    spawnSync('git', ['init', '-q', nested]);
+    spawnSync('git', ['init', '-q', path.join(nested, 'sub')]);
+    fs.symlinkSync(path.join(nested, 'gone'), path.join(nested, 'dangling'));
+    fs.writeFileSync(path.join(nested, 'a.txt'), `${GITHUB_TOKEN}\n`);
+    spawnSync('git', ['-C', nested, 'add', 'a.txt']);
+    assert.deepEqual(where('git commit -m x', nested), ['the commit message', 'the change to a.txt']);
+  });
+
   void it('reads the words of a gh command', () => {
     assert.deepEqual(bashSources('gh pr create --title t --body b', base), [{ where: 'the gh command', text: 'pr create --title t --body b' }]);
   });
