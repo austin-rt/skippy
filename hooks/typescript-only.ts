@@ -10,7 +10,7 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
-import { output, root, statePath, type PreToolUseOutput } from './workspace.ts';
+import { isObject, output, root, runHook, statePath, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const HOOK = 'skippy-typescript-only';
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
@@ -30,19 +30,10 @@ const REASON = (file: string): string =>
   + 'ignores, passes. Where the runtime that runs the file has nothing but JavaScript or Python, ask the person to '
   + 'create the file: once it exists, writing to it passes.';
 
-export interface HookInput {
-  hook_event_name?: string;
-  session_id?: string;
-  tool_name?: string;
-  tool_input?: Record<string, unknown>;
-  cwd?: string;
-}
-
 interface SerenaState {
   project: string;
 }
 
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 /** The files a Bash command writes: its redirect targets, the files tee and touch name, and where cp and mv put theirs,
  * each from the folder a cd earlier in the line moved to. */
@@ -86,7 +77,6 @@ export function bashTargets(command: string, start: string): string[] {
 export const patchTargets = (patch: string, cwd: string): string[] =>
   [...patch.matchAll(PATCH_FILE)].map(([line]) => fullPath(line.slice(line.indexOf(': ') + 2).trim(), cwd));
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 function readSerena(session: string): string | null {
   const file = statePath(HOOK, session);
@@ -157,12 +147,4 @@ export function decide(data: HookInput): PreToolUseOutput | null {
   return file === undefined ? null : output('deny', REASON(file));
 }
 
-if (import.meta.main) {
-  try {
-    const data: unknown = JSON.parse(fs.readFileSync(0, 'utf8'));
-    const result = isObject(data) ? decide(data) : null;
-    if (result) process.stdout.write(JSON.stringify(result));
-  } catch {
-    // An exception gives no decision, as in every plugin hook, so a broken hook never stops a session.
-  }
-}
+if (import.meta.main) runHook(decide);
