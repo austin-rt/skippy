@@ -2,7 +2,7 @@
 // outgoing text (no-secrets.ts, writing-style.ts) share this reading. Not a hook itself.
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, expanded, fullPath, type Words } from './shell-words.ts';
+import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
 import { isObject, settings, text, type HookInput } from './workspace.ts';
 
 const CHAT_POST = /^mcp__chat__(?:send|upload)$/u;
@@ -68,12 +68,10 @@ function ghSources(words: Words, at: number, cwd: string): Source[] {
 /** What a shell command would commit or post, reading cd to follow the folder later commands run in. */
 export function bashOutgoing(command: string, cwd: string): Outgoing {
   const sent: Outgoing = { commits: [], texts: [] };
-  let folder = cwd;
-  for (const words of expanded(command)) {
+  for (const [words, folder] of inFolders(command, cwd)) {
     const at = commandIndex(words, new Set(['git', 'gh']));
     const name = path.basename(words[at] ?? '');
-    if (name === 'cd') folder = fullPath(words[at + 1] ?? '~', folder);
-    else if (name === 'gh') sent.texts.push(...ghSources(words, at, folder));
+    if (name === 'gh' && !SETS_SECRET.test(words.slice(at + 1, at + 3).join(' '))) sent.texts.push(...ghSources(words, at, folder));
     else if (name === 'git') {
       const commit = commitOf(words, at, folder);
       if (commit !== null) sent.commits.push(commit);

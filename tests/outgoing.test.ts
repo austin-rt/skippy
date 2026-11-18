@@ -34,12 +34,9 @@ void describe('bashOutgoing', () => {
     assert.equal(bashOutgoing('cd repo && git commit -m x', '/w').commits[0]?.folder, '/w/repo');
   });
 
-  void it('reads a cd with no folder as the home folder', () => {
-    const home = process.env['HOME'];
-    process.env['HOME'] = '/h';
-    const folder = bashOutgoing('cd && git commit -m x', '/w').commits[0]?.folder;
-    process.env['HOME'] = home;
-    assert.equal(folder, '/h');
+  void it('reads the folder the line runs in past a cd that only a subshell or a substitution makes', () => {
+    assert.deepEqual(['(cd /x && true); git commit -m x', '$(cd /x && pwd) >/dev/null; git commit -m x']
+      .map((line) => bashOutgoing(line, '/w').commits[0]?.folder), ['/w', '/w']);
   });
 
   void it('reads nothing from a git command that commits nothing', () => {
