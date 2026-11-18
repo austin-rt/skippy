@@ -5,13 +5,14 @@ import path from 'node:path';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
 import { isObject, settings, text, type HookInput } from './workspace.ts';
 
-const CHAT_POST = /^mcp__chat__(?:send|upload)$/u;
+/** Whether a tool posts to a chat, by the names the settings give. */
+export const chatPost = (tool: string): boolean => settings.chatPosts?.test(tool) ?? false;
 const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
-const MESSAGE_FILE = new Set(['-F', '--file']);
+export const MESSAGE_FILE = new Set(['-F', '--file']);
 // gh's own way to set a pipeline secret, where a secret belongs.
 const SETS_SECRET = /^(?:secret|variable) set\b/u;
 // gh's options that name a file whose text it posts: pr and issue's --body-file and -F, release's --notes-file.
-const BODY_FILE = new Set(['--body-file', '-F', '--notes-file']);
+export const BODY_FILE = new Set(['--body-file', '-F', '--notes-file']);
 
 export interface Source {
   where: string;
