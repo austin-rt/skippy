@@ -9,7 +9,7 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { blankQuotes, commandIndex, expanded, fullPath, type Words } from './shell-words.ts';
+import { blankQuotes, commandIndex, expanded, fullPath, splitHeredocs, type Words } from './shell-words.ts';
 import { output, root, statePath, type PreToolUseOutput } from './workspace.ts';
 
 const HOOK = 'skippy-typescript-only';
@@ -24,6 +24,7 @@ const SERENA = 'mcp__serena__';
 const REDIRECT = /^\d*>>?/u;
 const WRITERS = new Set(['tee', 'touch', 'cp', 'mv']);
 const SCOPED_CD = /[(`][^)`]*\bcd\b/u;
+const TOP_LEVEL_CD = /(?:^|[;&|\n])\s*cd(?=\s|$|[;&|])/gu;
 const REASON = (file: string): string =>
   `skippy/hooks/typescript-only.ts refused this call: it creates ${file}, a new JavaScript or Python file. `
   + 'Code here is TypeScript: write it as .ts, and where a runtime loads only JavaScript, build the .js '
@@ -41,10 +42,13 @@ interface SerenaState {
 export function bashTargets(command: string, start: string): string[] {
   const out: string[] = [];
   let cwd = start;
-  // A cd in ( ), $( ) or backticks moves only the commands it holds, which expanded() no longer tells apart, so a line
-  // with one follows no cd.
-  const followsCd = !SCOPED_CD.test(blankQuotes(command, true)[0]);
-  for (const words of expanded(command)) {
+  // A cd in ( ), $( ), backticks, a shell string or a heredoc moves only the commands it holds, which expanded() no
+  // longer tells apart, so a line follows its cds only when each stands at its top level as written.
+  const commands = expanded(command);
+  const asWritten = blankQuotes(splitHeredocs(command)[0], true)[0];
+  const topLevel = asWritten.match(TOP_LEVEL_CD)?.length ?? 0;
+  const followsCd = !SCOPED_CD.test(asWritten) && topLevel === commands.filter((words) => words[0] === 'cd').length;
+  for (const words of commands) {
     if (words[0] === 'cd') {
       if (followsCd) cwd = fullPath(words[1] ?? '~', cwd);
       continue;

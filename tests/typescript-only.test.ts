@@ -80,6 +80,11 @@ void describe('bashTargets', () => {
       bashTargets('x=`cd /tmp`; touch a.py', '/w')], [['/w/a.py'], ['/w/a.py'], ['/w/a.py']]);
   });
 
+  void it('reads no cd that a shell string or a heredoc runs, which moves nothing after it', () => {
+    assert.deepEqual([bashTargets("bash -c 'cd /tmp'; touch a.py", '/w'), bashTargets('sh <<EOF\ncd /tmp\nEOF\ntouch a.py', '/w')],
+      [['/w/a.py'], ['/w/a.py']]);
+  });
+
   void it('reads a cd with no folder as the home folder', () => {
     assert.deepEqual(bashTargets('cd; touch a.py', '/w'), [path.join(os.homedir(), 'a.py')]);
   });
