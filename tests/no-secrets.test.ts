@@ -147,7 +147,16 @@ void describe('bashSources', () => {
     assert.equal(bashSources('git commit -m x', listed, 10), null);
   });
 
-  void it('skips an untracked file it cannot read, which git cannot commit either', () => {
+  void it('gives null when an untracked file is larger than it may read', () => {
+    const large = path.join(base, 'large');
+    spawnSync('git', ['init', '-q', large]);
+    spawnSync('git', ['-C', large, '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-q', '--allow-empty', '-m', 'start']);
+    fs.writeFileSync(path.join(large, 'big.bin'), 'x'.repeat(100));
+    assert.equal(bashSources('git commit -m x', large, 64), null);
+  });
+
+  // root may read a file with no read permission, so this case holds only for another user.
+  void it('skips an untracked file it cannot read, which git cannot commit either', { skip: process.getuid?.() === 0 }, () => {
     const locked = path.join(base, 'locked');
     spawnSync('git', ['init', '-q', locked]);
     fs.writeFileSync(path.join(locked, 'secret.txt'), 'x');

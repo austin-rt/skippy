@@ -95,9 +95,11 @@ export function changes(folder: string, maxOutput = MAX_OUTPUT): Source[] | null
   // A nested repository or a dangling link is listed too, and neither reads as a file. A file nobody may read cannot be
   // committed either, so it is skipped rather than ending the check.
   const files = untracked.stdout.split('\0').map((file) => path.join(folder, file))
-    .filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile() && readable(file))
-    .map((file) => ({ where: `the untracked file ${path.relative(folder, file)}`, text: fs.readFileSync(file, 'utf8') }));
-  return [...addedLines(diff.stdout, 'change'), ...files];
+    .filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile() && readable(file));
+  // A file past the limit is refused like an over-limit diff, since reading it whole could throw and end the check.
+  if (files.some((file) => fs.statSync(file).size > maxOutput)) return null;
+  const sources = files.map((file) => ({ where: `the untracked file ${path.relative(folder, file)}`, text: fs.readFileSync(file, 'utf8') }));
+  return [...addedLines(diff.stdout, 'change'), ...sources];
 }
 
 /** What a git command would commit: its message, the message file -F or --file names, and every change it could
