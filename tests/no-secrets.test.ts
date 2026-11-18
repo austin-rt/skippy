@@ -60,8 +60,13 @@ void describe('credential', () => {
 
 void describe('addedLines', () => {
   void it('gives the added lines of each file, not the removed or unchanged ones', () => {
-    const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n+++ b/y\n+more\n';
+    const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/y b/y\n--- /dev/null\n+++ b/y\n+more\n';
     assert.deepEqual(addedLines(diff, 'change'), [{ where: 'the change to x', text: 'new' }, { where: 'the change to y', text: 'more' }]);
+  });
+
+  void it('keeps an added line whose own text starts with ++, which prints as +++', () => {
+    const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+++ hidden\n';
+    assert.deepEqual(addedLines(diff, 'change'), [{ where: 'the change to x', text: '++ hidden' }]);
   });
 });
 
@@ -69,58 +74,76 @@ void describe('bashSources', () => {
   const staged = path.join(repo, 'staged.txt');
   fs.writeFileSync(staged, `${GITHUB_TOKEN}\n`);
   git('add', 'staged.txt');
+  fs.writeFileSync(path.join(repo, 'message.txt'), 'the message');
+  const where = (command: string, cwd = repo): string[] => (bashSources(command, cwd) ?? []).map((s) => s.where);
+  const ALL = ['the commit message', 'the change to staged.txt', 'the change to tracked.txt', 'the untracked file message.txt'];
 
-  void it('reads a commit message and the staged change it records', () => {
-    assert.deepEqual(bashSources('git commit -m "a b"', repo), [
+  void it('reads a commit message and every change since HEAD, staged or not, and the untracked files', () => {
+    assert.deepEqual(bashSources('git commit -m "a b"', repo)?.slice(0, 2), [
       { where: 'the commit message', text: '-m a b' },
-      { where: 'the staged change to staged.txt', text: GITHUB_TOKEN },
+      { where: 'the change to staged.txt', text: GITHUB_TOKEN },
     ]);
+    assert.deepEqual(where('git commit -m x'), ALL);
   });
 
-  void it('reads the tracked changes too when the commit takes -a', () => {
-    assert.deepEqual(bashSources('git commit -am x', repo).map((s) => s.where), [
-      'the commit message', 'the staged change to staged.txt', 'the change to tracked.txt']);
+  void it('reads the message file -F or --file names', () => {
+    assert.deepEqual(where('git commit -F message.txt; git commit --file=message.txt').filter((w) => w.startsWith('the message file')),
+      ['the message file message.txt', 'the message file message.txt']);
   });
 
   void it('reads the repository git -C names, past a -c and its value', () => {
-    assert.deepEqual(bashSources(`git -c a=b -C ${repo} commit -m x`, base).map((s) => s.where), [
-      'the commit message', 'the staged change to staged.txt']);
+    assert.deepEqual(where(`git -c a=b -C ${repo} commit -m x`, base), ALL);
   });
 
   void it('reads no repository from a -C with no folder', () => {
-    assert.deepEqual(bashSources('git -C', repo), []);
+    assert.deepEqual(where('git -C'), []);
   });
 
   void it('reads the repository a cd moved to', () => {
-    assert.deepEqual(bashSources('cd repo && git commit -m x', workspace).map((s) => s.where), [
-      'the commit message', 'the staged change to staged.txt']);
+    assert.deepEqual(where('cd repo && git commit -m x', workspace), ALL);
   });
 
   void it('reads a cd with no folder as the home folder', () => {
     const home = process.env['HOME'];
     process.env['HOME'] = repo;
-    const found = bashSources('cd && git commit -m x', base).map((s) => s.where);
+    const found = where('cd && git commit -m x', base);
     process.env['HOME'] = home;
-    assert.deepEqual(found, ['the commit message', 'the staged change to staged.txt']);
+    assert.deepEqual(found, ALL);
   });
 
   void it('reads nothing from a git command that commits nothing', () => {
     assert.deepEqual(bashSources('git status', repo), []);
   });
 
+  void it('reads the index before a first commit, and nothing outside a repository', () => {
+    const fresh = path.join(base, 'fresh');
+    spawnSync('git', ['init', '-q', fresh]);
+    fs.writeFileSync(path.join(fresh, 'a.txt'), 'x\n');
+    spawnSync('git', ['-C', fresh, 'add', 'a.txt']);
+    assert.deepEqual([where('git commit -m x', fresh), where('git commit -m x', base)],
+      [['the commit message', 'the change to a.txt'], ['the commit message']]);
+  });
+
+  void it('gives null when git prints more than it may read', () => {
+    assert.equal(bashSources('git commit -m x', repo, 10), null);
+  });
+
   void it('reads the words of a gh command', () => {
     assert.deepEqual(bashSources('gh pr create --title t --body b', base), [{ where: 'the gh command', text: 'pr create --title t --body b' }]);
   });
 
+  void it('reads nothing from gh secret set or gh variable set, the way a secret reaches a pipeline', () => {
+    assert.deepEqual(bashSources('gh secret set A --body b; gh variable set B --body c', base), []);
+  });
+
   void it('reads the file a gh --body-file names, in either form', () => {
     fs.writeFileSync(path.join(base, 'body.md'), 'hello');
-    assert.deepEqual(bashSources('gh issue create -F body.md; gh pr edit --body-file=body.md', base).map((s) => s.where), [
+    assert.deepEqual(where('gh issue create -F body.md; gh pr edit --body-file=body.md', base), [
       'the gh command', 'the file body.md', 'the gh command', 'the file body.md']);
   });
 
   void it('reads no file a body option names when it is no file', () => {
-    assert.deepEqual(bashSources('gh api -F key=value; gh release create --notes-file', base).map((s) => s.where), [
-      'the gh command', 'the gh command']);
+    assert.deepEqual(where('gh api -F key=value; gh release create --notes-file', base), ['the gh command', 'the gh command']);
   });
 
   void it('reads nothing from a runner that runs neither git nor gh', () => {
@@ -143,8 +166,8 @@ void describe('sources', () => {
 
   void it('reads a chat post through each of its tools', () => {
     const post = { tool_input: { text: 'hi' } };
-    assert.deepEqual([...sources({ ...post, tool_name: 'mcp__chat__send' }),
-      ...sources({ ...post, tool_name: 'mcp__chat__upload' })].map((s) => s.where), ['the chat post', 'the chat post']);
+    assert.deepEqual([...sources({ ...post, tool_name: 'mcp__chat__send' }) ?? [],
+      ...sources({ ...post, tool_name: 'mcp__chat__upload' }) ?? []].map((s) => s.where), ['the chat post', 'the chat post']);
   });
 
   void it('reads nothing from a chat read', () => {
@@ -156,7 +179,7 @@ void describe('sources', () => {
   });
 
   void it('reads nothing from a Bash call with no command, or a call with no tool', () => {
-    assert.deepEqual([...sources({ tool_name: 'Bash' }), ...sources({})], []);
+    assert.deepEqual([sources({ tool_name: 'Bash' }), sources({})], [[], []]);
   });
 });
 
@@ -170,6 +193,19 @@ void describe('decide', () => {
   void it('names no credential value in its reason', () => {
     const result = decide({ tool_name: 'mcp__github__add_issue_comment', tool_input: { body: GITHUB_TOKEN }, cwd: workspace });
     assert.equal(result?.hookSpecificOutput.permissionDecisionReason.includes(GITHUB_TOKEN), false);
+  });
+
+  void it('denies a git add of a file with a credential chained before the commit', () => {
+    const chain = path.join(workspace, 'chain');
+    spawnSync('git', ['init', '-q', chain]);
+    fs.writeFileSync(path.join(chain, 'a.txt'), `${GITHUB_TOKEN}\n`);
+    const result = decide({ tool_name: 'Bash', tool_input: { command: 'git add a.txt && git commit -m x' }, cwd: chain });
+    assert.match(result?.hookSpecificOutput.permissionDecisionReason ?? '', /the untracked file a\.txt carries what looks like a GitHub token/u);
+  });
+
+  void it("denies a commit whose changes git could not print in full", () => {
+    const result = decide({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: repo }, 10);
+    assert.match(result?.hookSpecificOutput.permissionDecisionReason ?? '', /could not print the commit's changes in full/u);
   });
 
   void it('gives no decision for a post with no credential', () => {
@@ -192,8 +228,8 @@ void describe('decide', () => {
 void describe('the hook as a command', () => {
   const run = (input: string): string => spawnSync('node', [HOOK], { input, encoding: 'utf8' }).stdout;
 
-  void it('prints the deny for a commit whose staged change carries a credential', () => {
+  void it('prints the deny for a commit whose change carries a credential', () => {
     const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: repo });
-    assert.match(run(input), /the staged change to staged.txt carries what looks like a GitHub token/u);
+    assert.match(run(input), /the change to staged.txt carries what looks like a GitHub token/u);
   });
 });
