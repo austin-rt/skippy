@@ -10,7 +10,7 @@
 // decision.
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, expanded, fullPath, type Words } from './shell-words.ts';
+import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
 import { output, root, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const HEDGES = /\b(?:genuinely|honestly|worth noting)\b/iu;
@@ -111,13 +111,11 @@ function commitProse(words: Words, cwd: string): Prose[] {
 /** The prose a shell command writes, reading cd to follow the folder later commands run in. */
 export function bashProse(command: string, start: string): Prose[] {
   const found: Prose[] = [];
-  let cwd = start;
-  for (const words of expanded(command)) {
+  for (const [words, cwd] of inFolders(command, start)) {
     const at = commandIndex(words, new Set(['git', 'gh']));
     const name = path.basename(words[at] ?? '');
     const rest = words.slice(at + 1);
-    if (name === 'cd') cwd = fullPath(rest[0] ?? '~', cwd);
-    else if (name === 'gh') found.push(...ghProse(rest, cwd));
+    if (name === 'gh') found.push(...ghProse(rest, cwd));
     else if (name === 'git') found.push(...commitProse(rest, cwd));
   }
   return found;

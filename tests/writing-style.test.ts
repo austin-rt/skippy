@@ -79,15 +79,13 @@ void describe('bashProse', () => {
     assert.deepEqual(bashProse('gh run view 1 --log; gh workflow run w -f body=x', base), []);
   });
 
-  void it('reads a file after a cd from the folder the cd moved to, and a bare cd as the home folder', () => {
+  void it('reads a file from the folder a top-level cd moved to, and not one only a subshell moved to', () => {
     const sub = path.join(base, 'sub');
     fs.mkdirSync(sub, { recursive: true });
-    fs.writeFileSync(path.join(sub, 'm.md'), 'in sub');
-    const home = process.env['HOME'];
-    process.env['HOME'] = sub;
-    const found = [...bashProse('cd sub && git commit -F m.md', base), ...bashProse('cd; git commit -F m.md', base)].map((p) => p.text);
-    process.env['HOME'] = home;
-    assert.deepEqual(found, ['in sub', 'in sub']);
+    fs.writeFileSync(path.join(sub, 'n.md'), 'in sub');
+    fs.writeFileSync(path.join(base, 'n.md'), 'in base');
+    const found = [...bashProse('cd sub && git commit -F n.md', base), ...bashProse('(cd sub); git commit -F n.md', base)];
+    assert.deepEqual(found.map((p) => p.text), ['in sub', 'in base']);
   });
 
   void it('reads nothing from a runner that runs neither git nor gh', () => {
