@@ -1,41 +1,27 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { blankQuotes, commandIndex, commands, expanded, fullPath, restoreHeredocs, splitHeredocs } from '../hooks/shell-words.ts';
+import { blankQuotes, commandIndex, expanded, fullPath, restoreHeredocs, splitHeredocs, type Words } from '../hooks/shell-words.ts';
 
-void describe('commands', () => {
-  void it('splits a line into commands at ;, &&, | and a newline', () => {
-    assert.deepEqual(commands('a b; c && d | e\nf'), [['a', 'b'], ['c'], ['d'], ['e'], ['f']]);
-  });
+interface ShellCase {
+  line: string;
+  commands: Words[];
+}
 
-  void it('keeps an operator inside quotes as part of its word', () => {
-    assert.deepEqual(commands(`echo 'a;b' "c|d"`), [['echo', 'a;b', 'c|d']]);
-  });
+// One table for this reader and shell_words.py's, so a case fixed in one fails the other until it is ported.
+const isCases = (value: unknown): value is ShellCase[] =>
+  Array.isArray(value) && value.every((c: unknown) => typeof c === 'object' && c !== null && 'line' in c && 'commands' in c);
+const table: unknown = JSON.parse(fs.readFileSync(new URL('shell-words-cases.json', import.meta.url), 'utf8'));
+const CASES = isCases(table) ? table : [];
 
-  void it('takes a backslash before a quote inside double quotes as an escape', () => {
-    assert.deepEqual(commands('echo "a\\"b"'), [['echo', 'a"b']]);
-  });
-
-  void it('keeps a backslash inside double quotes that escapes nothing', () => {
-    assert.deepEqual(commands('echo "a\\nb"'), [['echo', 'a\\nb']]);
-  });
-
-  void it('takes a backslash outside quotes as an escape of the next character', () => {
-    assert.deepEqual(commands('touch a\\ b.py'), [['touch', 'a b.py']]);
-  });
-
-  void it('keeps an empty quoted word', () => {
-    assert.deepEqual(commands(`echo '' x`), [['echo', '', 'x']]);
-  });
-
-  void it('splits on spaces and operators when a quote is left open', () => {
-    assert.deepEqual(commands('echo "a b; c'), [['echo', '"a', 'b'], ['c']]);
-  });
-
-  void it('splits on spaces and operators when the line ends in a backslash', () => {
-    assert.deepEqual(commands('echo a\\'), [['echo', 'a\\']]);
-  });
+void describe('expanded, on the cases shell_words.py shares', () => {
+  for (const { line, commands } of CASES) {
+    void it(`reads ${JSON.stringify(line)}`, () => {
+      assert.deepEqual(expanded(line), commands);
+    });
+  }
 });
 
 void describe('commandIndex', () => {
@@ -133,72 +119,8 @@ void describe('restoreHeredocs', () => {
 });
 
 void describe('expanded', () => {
-  void it('fills a variable from an earlier assignment in the line', () => {
-    assert.deepEqual(expanded('F=a.py; touch $F'), [['touch', 'a.py']]);
-  });
-
-  void it('fills a variable from an assignment after a declaration', () => {
-    assert.deepEqual(expanded('export F=b.py; touch ${F}'), [['touch', 'b.py']]);
-  });
-
-  void it('keeps a variable nothing in the line assigns', () => {
-    assert.deepEqual(expanded('touch $G'), [['touch', '$G']]);
-  });
-
-  void it('reads the commands in a $( ) substitution', () => {
-    assert.deepEqual(expanded('echo "$(touch a.py)"'), [['touch', 'a.py'], ['echo', '$(touch a.py)']]);
-  });
-
-  void it('reads no commands in a substitution inside single quotes', () => {
-    assert.deepEqual(expanded(`echo '$(touch a.py)'`), [['echo', '$(touch a.py)']]);
-  });
-
-  void it('reads the commands in a backtick substitution', () => {
-    assert.deepEqual(expanded('echo `touch a.py`'), [['touch', 'a.py'], ['echo', '`touch', 'a.py`']]);
-  });
-
-  void it('reads the commands an eval runs', () => {
-    assert.deepEqual(expanded(`eval 'touch a.py'`), [['touch', 'a.py']]);
-  });
-
-  void it('reads the commands a shell runs with -c among its options', () => {
-    assert.deepEqual(expanded(`bash -lc 'touch a.py'`), [['touch', 'a.py']]);
-  });
-
-  void it('keeps a shell run with no code to read as a command', () => {
-    assert.deepEqual(expanded('bash script.sh'), [['bash', 'script.sh']]);
-  });
-
-  void it('reads the commands in a heredoc fed to a shell', () => {
-    assert.deepEqual(expanded('bash <<EOF\ntouch a.py\nEOF'), [['touch', 'a.py']]);
-  });
-
-  void it('reads a heredoc inside a substitution with its body', () => {
-    assert.deepEqual(expanded('x=$(bash <<EOF\ntouch a.py\nEOF\n)'), [['touch', 'a.py'], ['touch', 'a.py']]);
-  });
-
-  void it('keeps a shell whose code option ends the command', () => {
-    assert.deepEqual(expanded('bash -c'), [['bash', '-c']]);
-  });
-
-  void it('keeps a runner that runs no shell or eval', () => {
-    assert.deepEqual(expanded('sudo ls'), [['sudo', 'ls']]);
-  });
-
   void it('gives a marker word typed with no heredoc an empty body', () => {
     assert.deepEqual(expanded(`cat '<<HEREDOC2' 'y<<HEREDOC2'`), [['cat', '<<', '', 'y<< ']]);
-  });
-
-  void it('keeps a heredoc fed to anything else as the words << and its body', () => {
-    assert.deepEqual(expanded('cat <<EOF\ntouch a.py\nEOF'), [['cat', '<<', 'touch a.py']]);
-  });
-
-  void it('puts a heredoc body in place of a marker inside a word', () => {
-    assert.deepEqual(expanded(`cat <<EOF\nbody\nEOF\necho 'y<<HEREDOC0'`), [['cat', '<<', 'body'], ['echo', 'y<< body']]);
-  });
-
-  void it('stops reading nested commands three levels down', () => {
-    assert.deepEqual(expanded('eval eval eval eval touch a'), [['eval', 'touch', 'a']]);
   });
 });
 

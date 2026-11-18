@@ -1,6 +1,6 @@
-// Refuses a tool call that creates a new .js, .mjs, .cjs or .py file in an acme repository: code there is TypeScript.
+// Refuses a tool call that creates a new .js, .mjs, .cjs, .jsx or .py file: code is TypeScript.
 //
-// PreToolUse: reads the files a call creates from a Write, a Serena create_text_file, a Codex patch's Add File and Move
+// PreToolUse: reads the files a call creates from a Write, an Edit or MultiEdit (which make a missing file), a Serena create_text_file, a Codex patch's Add File and Move
 // to lines, and a Bash command's redirects, tee, touch, and cp or mv destination. A file counts when it does not exist
 // yet, its repository's origin is on github.com/acme, and it is not generated output: under a dist or node_modules
 // folder, or ignored by git. Serena's activate_project is recorded, since create_text_file's path is relative to it.
@@ -13,7 +13,7 @@ import { commandIndex, expanded, fullPath, type Words } from './shell-words.ts';
 import { isObject, output, root, runHook, statePath, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const HOOK = 'skippy-typescript-only';
-const REFUSED = /\.(?:js|mjs|cjs|py)$/u;
+const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
 const GENERATED = /(?:^|\/)(?:dist|node_modules)\//u;
 const WORK_ORIGIN = /(?:github\.com[/:])acme\//u;
 // Codex edits files with apply_patch, whose command is the patch text (developers.openai.com/codex/hooks, PreToolUse).
@@ -27,7 +27,8 @@ const REASON = (file: string): string =>
   `skippy/hooks/typescript-only.ts refused this call: it creates ${file}, a new JavaScript or Python file. `
   + 'Code here is TypeScript: write it as .ts, and where a runtime loads only JavaScript, build the .js '
   + 'from the .ts with the bundler the project has. Generated output under dist/ or node_modules/, or in a path git '
-  + 'ignores, passes.';
+  + 'ignores, passes. Where the runtime that runs the file has nothing but JavaScript or Python, ask the person to '
+  + 'create the file: once it exists, writing to it passes.';
 
 interface SerenaState {
   project: string;
@@ -91,6 +92,8 @@ export function targets(data: HookInput): string[] {
   const session = data.session_id ?? '';
   switch (tool) {
     case 'Write':
+    case 'Edit':
+    case 'MultiEdit':
       return [fullPath(text(input['file_path']), cwd)];
     case 'Bash':
       return bashTargets(text(input['command']), cwd);

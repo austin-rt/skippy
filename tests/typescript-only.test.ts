@@ -92,6 +92,11 @@ void describe('targets', () => {
     assert.deepEqual(targets({ tool_name: 'Write', tool_input: { file_path: 'a.py' }, cwd: '/w' }), ['/w/a.py']);
   });
 
+  void it('reads the file an Edit or a MultiEdit names, which either makes when it is missing', () => {
+    const named = (tool: string): string[] => targets({ tool_name: tool, tool_input: { file_path: 'a.py' }, cwd: '/w' });
+    assert.deepEqual([...named('Edit'), ...named('MultiEdit')], ['/w/a.py', '/w/a.py']);
+  });
+
   void it('reads a Write from the process folder when the input has none', () => {
     assert.deepEqual(targets({ tool_name: 'Write', tool_input: { file_path: 'a.py' } }), [path.resolve('a.py')]);
   });
@@ -151,6 +156,10 @@ void describe('refused', () => {
 
   void it('refuses a new JavaScript module in an acme repository', () => {
     assert.equal(refused(path.join(repo, 'new.mjs')), true);
+  });
+
+  void it('refuses a new JSX file in an acme repository', () => {
+    assert.equal(refused(path.join(repo, 'new.jsx')), true);
   });
 
   void it('allows a new TypeScript file', () => {
