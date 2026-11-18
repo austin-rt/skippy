@@ -57,6 +57,23 @@ void describe('bashProse', () => {
       [{ where: 'the commit message', text: 'one\n\ntwo\n\nfrom the file', markdown: false }]);
   });
 
+  void it('reads the message of a short option cluster that ends in m, such as -am', () => {
+    assert.deepEqual(bashProse('git commit -am "a; b"', base).map((p) => p.text), ['a; b']);
+  });
+
+  void it('reads the heredoc that -F - or --body-file - reads from standard input', () => {
+    assert.deepEqual([...bashProse("git commit -F - <<'EOF'\na; b\nEOF", base), ...bashProse("gh pr create --title t --body-file - <<'EOF'\nc; d\nEOF", base)]
+      .map((p) => p.text), ['a; b', 't', 'c; d']);
+  });
+
+  void it('reads a -m message a heredoc in a substitution writes', () => {
+    assert.match(bashProse("git commit -m \"$(cat <<'EOF'\na; b\nEOF\n)\"", base)[0]?.text ?? '', /a; b/u);
+  });
+
+  void it('reads no standard input when no heredoc feeds it', () => {
+    assert.deepEqual(bashProse('git commit -F -', base), []);
+  });
+
   void it('reads no message from a commit with none, or a git command that commits nothing', () => {
     assert.deepEqual(bashProse('git commit --no-edit; git show -m HEAD', base), []);
   });
@@ -105,7 +122,11 @@ void describe('prose', () => {
   });
 
   void it('reads a Bash command from the process folder when the input names none, and nothing from no tool', () => {
-    assert.deepEqual([prose({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' } }).length, prose({}).length], [1, 0]);
+    const before = process.cwd();
+    process.chdir(base);
+    const found = prose({ tool_name: 'Bash', tool_input: { command: 'git commit -F body.md' } }).map((p) => p.text);
+    process.chdir(before);
+    assert.deepEqual([found, prose({})], [['from the file'], []]);
   });
 });
 

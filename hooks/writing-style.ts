@@ -10,6 +10,7 @@
 // decision.
 import fs from 'node:fs';
 import path from 'node:path';
+import { BODY_FILE, chatPost, MESSAGE_FILE } from './outgoing.ts';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
 import { output, root, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
@@ -24,13 +25,12 @@ const URL = /\bhttps?:\/\/\S+/u;
 const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:[\w.-]+\/[\w.-]+)?#\d+/giu;
 const GH_TEXT = /^(?:pr|issue|release) (?:create|edit|comment|review)$/u;
 const GH_TEXT_OPTIONS = new Set(['--title', '-t', '--body', '-b', '--notes', '-n']);
-const GH_FILE_OPTIONS = new Set(['--body-file', '-F', '--notes-file']);
 const GH_API_FIELD = /^(?:body|title|message)=(.*)$/su;
 const GH_API_FIELD_OPTIONS = new Set(['-f', '--raw-field', '-F', '--field']);
 const COMMIT_TEXT_OPTIONS = new Set(['-m', '--message']);
-const COMMIT_FILE_OPTIONS = new Set(['-F', '--file']);
+// A cluster of git's short options that ends in m, such as -am, takes the message as the next word.
+const MESSAGE_CLUSTER = /^-[a-zA-Z]+m$/u;
 const GITHUB_FIELDS = ['title', 'body', 'message'];
-const CHAT_POST = /^mcp__chat__(?:send|upload)$/u;
 const CHAT_FIELDS = ['text', 'msg', 'description'];
 const REASON = (found: string, where: string): string =>
   `skippy/hooks/writing-style.ts refused this call: ${where} has ${found}, which the Writing style rules ban. Use a full `
@@ -65,7 +65,9 @@ export function banned(prose: Prose): string | null {
   return null;
 }
 
-const readable = (file: string, cwd: string): string | null => {
+/** The text of the file an option names, or for -, standard input, the body of the heredoc in the same words. */
+const fileText = (file: string, words: Words, cwd: string): string | null => {
+  if (file === '-') return words.find((_word, k) => words[k - 1] === '<<') ?? null;
   const full = fullPath(file, cwd);
   return fs.statSync(full, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(full, 'utf8') : null;
 };
@@ -86,14 +88,14 @@ function values(words: Words, options: Set<string>): string[] {
 function ghProse(words: Words, cwd: string): Prose[] {
   const prose = (value: string): Prose => ({ where: 'the gh text', text: value, markdown: true });
   if (GH_TEXT.test(words.slice(0, 2).join(' '))) {
-    const files = values(words, GH_FILE_OPTIONS).map((file) => readable(file, cwd)).filter((t) => t !== null);
+    const files = values(words, BODY_FILE).map((file) => fileText(file, words, cwd)).filter((t) => t !== null);
     return [...values(words, GH_TEXT_OPTIONS), ...files].map(prose);
   }
   if (words[0] !== 'api') return [];
   return values(words, GH_API_FIELD_OPTIONS).flatMap((field) => {
     const value = GH_API_FIELD.exec(field)?.[1];
     if (value === undefined) return [];
-    const file = value.startsWith('@') ? readable(value.slice(1), cwd) : value;
+    const file = value.startsWith('@') ? fileText(value.slice(1), words, cwd) : value;
     return file === null ? [] : [prose(file)];
   });
 }
@@ -102,8 +104,8 @@ function ghProse(words: Words, cwd: string): Prose[] {
 function commitProse(words: Words, cwd: string): Prose[] {
   const commit = words.indexOf('commit');
   if (commit < 0) return [];
-  const rest = words.slice(commit + 1);
-  const files = values(rest, COMMIT_FILE_OPTIONS).map((file) => readable(file, cwd)).filter((t) => t !== null);
+  const rest = words.slice(commit + 1).map((word) => (MESSAGE_CLUSTER.test(word) ? '-m' : word));
+  const files = values(rest, MESSAGE_FILE).map((file) => fileText(file, rest, cwd)).filter((t) => t !== null);
   const message = [...values(rest, COMMIT_TEXT_OPTIONS), ...files].join('\n\n');
   return message === '' ? [] : [{ where: 'the commit message', text: message, markdown: false }];
 }
