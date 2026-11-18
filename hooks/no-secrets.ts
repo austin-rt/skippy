@@ -70,6 +70,15 @@ export function addedLines(diff: string, change: string): Source[] {
   return [...files].map(([file, added]) => ({ where: `the ${change} to ${file}`, text: added.join('\n') }));
 }
 
+const readable = (file: string): boolean => {
+  try {
+    fs.accessSync(file, fs.constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /** Everything a commit in the folder could record: the tracked changes since HEAD (the index alone before a first
  * commit) and the untracked files, since a git add earlier in the line, a path named after commit or -a stages them.
  * Null when git's answer ran past maxOutput, so the change cannot be read in full. */
@@ -83,9 +92,10 @@ export function changes(folder: string, maxOutput = MAX_OUTPUT): Source[] | null
   const diff = sinceHead.status === 0 ? sinceHead : git(...diffArgs, '--cached');
   const untracked = git('ls-files', '-z', '--others', '--exclude-standard');
   if (diff.error !== undefined || untracked.error !== undefined) return null;
-  // A nested repository or a dangling link is listed too, and neither reads as a file.
+  // A nested repository or a dangling link is listed too, and neither reads as a file. A file nobody may read cannot be
+  // committed either, so it is skipped rather than ending the check.
   const files = untracked.stdout.split('\0').map((file) => path.join(folder, file))
-    .filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile())
+    .filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile() && readable(file))
     .map((file) => ({ where: `the untracked file ${path.relative(folder, file)}`, text: fs.readFileSync(file, 'utf8') }));
   return [...addedLines(diff.stdout, 'change'), ...files];
 }

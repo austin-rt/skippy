@@ -147,6 +147,18 @@ void describe('bashSources', () => {
     assert.equal(bashSources('git commit -m x', listed, 10), null);
   });
 
+  void it('skips an untracked file it cannot read, which git cannot commit either', () => {
+    const locked = path.join(base, 'locked');
+    spawnSync('git', ['init', '-q', locked]);
+    fs.writeFileSync(path.join(locked, 'secret.txt'), 'x');
+    fs.chmodSync(path.join(locked, 'secret.txt'), 0o000);
+    fs.writeFileSync(path.join(locked, 'a.txt'), `${GITHUB_TOKEN}\n`);
+    spawnSync('git', ['-C', locked, 'add', 'a.txt']);
+    const found = where('git commit -m x', locked);
+    fs.chmodSync(path.join(locked, 'secret.txt'), 0o600);
+    assert.deepEqual(found, ['the commit message', 'the change to a.txt']);
+  });
+
   void it('skips an untracked entry that is no file, such as a nested repository or a dangling link', () => {
     const nested = path.join(base, 'nested');
     spawnSync('git', ['init', '-q', nested]);
