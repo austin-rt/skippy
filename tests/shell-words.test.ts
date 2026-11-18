@@ -199,6 +199,10 @@ void describe('inFolders', () => {
     assert.deepEqual(folders('case y in a) cd /x;; esac; touch b').at(-1), 'touch b @ /x');
   });
 
+  void it('moves the commands after an eval by a cd in it, since eval runs in the same shell', () => {
+    assert.deepEqual(folders("eval 'cd /x'; touch a"), ['touch a @ /x']);
+  });
+
   void it('leaves out a cd after a keyword too', () => {
     assert.deepEqual(folders('if true; then cd /x; fi'), ['if true @ /w', 'fi @ /x']);
   });
@@ -212,7 +216,8 @@ void describe('inFolders', () => {
   });
 
   void it('goes back to the folder before for cd -, and reads the folder past an option such as -P', () => {
-    assert.deepEqual([folders('cd /x && cd /y && cd - && touch a'), folders('cd -P /x && touch a')], [['touch a @ /x'], ['touch a @ /x']]);
+    assert.deepEqual([folders('cd /x && cd /y && cd - && touch a'), folders('cd -P /x && touch a'), folders('cd -- x && touch a')],
+      [['touch a @ /x'], ['touch a @ /x'], ['touch a @ /w/x']]);
   });
 
   void it('follows a top-level cd after a closed substitution', () => {

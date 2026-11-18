@@ -28,7 +28,7 @@ const COMMENT = /(?:^|(?<=[\s;&|()]))#/u;
 const RESTORED_END = 'SKIPPY_HEREDOC_END';
 const VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/gu;
 // cd's own options, which name no folder.
-const CD_OPTION = /^-[LPe@]+$/u;
+const CD_OPTION = /^(?:-[LPe@]+|--)$/u;
 
 export type Words = string[];
 type Quote = "'" | '"' | '$(';
@@ -37,6 +37,11 @@ type Part = Words | '(' | ')';
 interface Scope {
   cwd: string;
   previous: string;
+}
+// What walk read: each command with its folder, and where the line's own scope ended.
+interface Walked {
+  commands: [Words, string][];
+  scope: Scope;
 }
 
 const OPERATOR_TOKEN = /^[;&|()\n]+$/u;
@@ -225,7 +230,14 @@ export function restoreHeredocs(text: string, bodies: readonly string[]): string
  * line gave them, on its own or after a declaration. The commands in a $(...) or backtick substitution outside single
  * quotes, an eval, a bash, sh or zsh -c string and a heredoc fed to a shell count as commands of the line. A heredoc fed
  * to anything else becomes the words << and its body, and is never read as commands. */
-export const expanded = (line: string): Words[] => walk(line, 0, new Map(), '').map(([words]) => words);
+export const expanded = (line: string): Words[] => walk(line, 0, new Map(), { cwd: '', previous: '' }).commands.map(([words]) => words);
+
+/** Where a command's cd stands: the first word past the words that open a command, or -1 when it runs no cd. No runner
+ * skip as in commandIndex, since in env touch cd a, the cd is an operand. */
+function cdIndex(words: Words): number {
+  const at = words.findIndex((word) => !opensCommand(word));
+  return words[at] === 'cd' ? at : -1;
+}
 
 /** The folder a cd's arguments move to, past its own options, with - for the folder before. */
 function cdTarget(args: Words, scope: Scope): string {
@@ -235,7 +247,7 @@ function cdTarget(args: Words, scope: Scope): string {
 
 /** expanded() with the folder each command runs in, from start. A cd moves the commands after it in its own ( ),
  * substitution or shell string, and none after it closes. */
-function walk(line: string, depth: number, values: Map<string, string>, start: string): [Words, string][] {
+function walk(line: string, depth: number, values: Map<string, string>, start: Scope): Walked {
   const out: [Words, string][] = [];
   const [kept, bodies] = splitHeredocs(line);
   if (depth < MAX_DEPTH) {
@@ -247,11 +259,11 @@ function walk(line: string, depth: number, values: Map<string, string>, start: s
       const at = found.index + open;
       // shortcut: a substitution runs from the folder its line starts in, not one a cd before it moved to; revisit if a
       // hook needs a cd followed into a substitution.
-      out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, values, start));
+      out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, values, start).commands);
     }
   }
   const parents: Scope[] = [];
-  let scope: Scope = { cwd: start, previous: start };
+  let scope = start;
   // A backtick substitution's commands also come back as words of this line, so a cd between backticks moves nothing.
   let inBackticks = false;
   for (const part of parts(kept)) {
@@ -280,23 +292,25 @@ function walk(line: string, depth: number, values: Map<string, string>, start: s
     const j = commandIndex(words, new Set([...SHELLS, 'eval']));
     const name = path.basename(words[j] ?? '');
     if (depth < MAX_DEPTH && name === 'eval') {
-      out.push(...walk(words.slice(j + 1).join(' '), depth + 1, values, scope.cwd));
+      // eval runs in this shell, so a cd in it moves the commands after it too.
+      const evaluated = walk(words.slice(j + 1).join(' '), depth + 1, values, scope);
+      out.push(...evaluated.commands);
+      scope = evaluated.scope;
       continue;
     }
     if (depth < MAX_DEPTH && SHELLS.has(name)) {
       const k = words.findIndex((w, n) => n > j && (SHELL_CODE_OPTION.test(w) || w === '<<'));
       const code = k < 0 ? undefined : words[k + 1];
       if (code !== undefined) {
-        out.push(...walk(code, depth + 1, values, scope.cwd));
+        out.push(...walk(code, depth + 1, values, scope).commands);
         continue;
       }
     }
     out.push([words, scope.cwd]);
-    // No runner skip as in commandIndex: in env touch cd a, the cd is an operand.
-    const at = words.findIndex((word) => !opensCommand(word));
-    if (words[at] === 'cd' && !ticked) scope = { cwd: cdTarget(words.slice(at + 1), scope), previous: scope.cwd };
+    const cd = cdIndex(words);
+    if (cd >= 0 && !ticked) scope = { cwd: cdTarget(words.slice(cd + 1), scope), previous: scope.cwd };
   }
-  return out;
+  return { commands: out, scope };
 }
 
 /** Records NAME=value in values when the word is one, and says whether it was. */
@@ -320,4 +334,4 @@ export function fullPath(name: string, cwd: string): string {
 /** Each command of a line but its cds, as expanded() reads them, with the folder it runs in from start. A cd moves the
  * commands after it in its own ( ), substitution, shell string or heredoc fed to a shell, and none after that closes. */
 export const inFolders = (line: string, start: string): [Words, string][] =>
-  walk(line, 0, new Map(), start).filter(([words]) => words[words.findIndex((word) => !opensCommand(word))] !== 'cd');
+  walk(line, 0, new Map(), { cwd: start, previous: start }).commands.filter(([words]) => cdIndex(words) < 0);
