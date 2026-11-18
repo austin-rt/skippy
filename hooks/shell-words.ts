@@ -292,10 +292,10 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
     const j = commandIndex(words, new Set([...SHELLS, 'eval']));
     const name = path.basename(words[j] ?? '');
     if (depth < MAX_DEPTH && name === 'eval') {
-      // eval runs in this shell, so a cd in it moves the commands after it too.
+      // eval runs in this shell, so a cd in it moves the commands after it too, unless it sits between backticks.
       const evaluated = walk(words.slice(j + 1).join(' '), depth + 1, values, scope);
       out.push(...evaluated.commands);
-      scope = evaluated.scope;
+      if (!ticked) scope = evaluated.scope;
       continue;
     }
     if (depth < MAX_DEPTH && SHELLS.has(name)) {

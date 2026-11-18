@@ -212,7 +212,8 @@ void describe('inFolders', () => {
   });
 
   void it('follows no cd after a semicolon inside backticks', () => {
-    assert.deepEqual(folders('y=`true; cd /x`; touch a').at(-1), 'touch a @ /w');
+    assert.deepEqual([folders('y=`true; cd /x`; touch a').at(-1), folders("y=`true; eval 'cd /x'`; touch a").at(-1)],
+      ['touch a @ /w', 'touch a @ /w']);
   });
 
   void it('goes back to the folder before for cd -, and reads the folder past an option such as -P', () => {
