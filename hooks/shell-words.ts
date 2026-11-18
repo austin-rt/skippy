@@ -8,6 +8,7 @@ const WHITESPACE = new Set(' \t\r');
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 // Words that open a command position, so the command after one is the one a hook is after.
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
+const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(word);
 // Words that run the command after them, with options of their own.
 const RUNNERS = new Set<string | undefined>(['sudo', 'env', 'time', 'command', 'exec', 'nohup', 'timeout', 'xargs', 'nice']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
@@ -25,10 +26,10 @@ const OPERATOR = /(?<!<)<<(?!<)/gu;
 const COMMENT = /(?:^|(?<=[\s;&|()]))#/u;
 const RESTORED_END = 'SKIPPY_HEREDOC_END';
 const VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/gu;
-// A cd that starts a command, after an operator or a keyword such as then. inFolders keeps the ones outside ( ) and $( ).
-// One in backticks follows a ` or, after a ; inside them, reads twice in expanded(), so the counts differ either way.
-const TOP_LEVEL_CD = /(?:^|[;&|\n])\s*(?:(?:!|if|then|elif|else|while|until|do|\{)\s+)*cd(?=\s|$|[;&|])/gu;
-const CD = new Set(['cd']);
+// A cd that starts a command, after an operator and the words opensCommand skips. inFolders keeps the ones outside ( )
+// and $( ). One in backticks follows a ` or, after a ; inside them, reads twice in expanded(), so the counts differ.
+const OPENERS = ['!', ...KEYWORDS].map((word) => word.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&')).join('|');
+const TOP_LEVEL_CD = new RegExp(String.raw`(?:^|[;&|\n])\s*(?:(?:${OPENERS})\s+)*cd(?=\s|$|[;&|])`, 'gu');
 
 export type Words = string[];
 type Quote = "'" | '"' | '$(';
@@ -104,7 +105,7 @@ export function commands(line: string): Words[] {
 /** The index of the word a command runs: past variable assignments, a leading ! and shell keywords such as then and do,
  * and past a runner such as sudo or env and its own options to the next word whose name is in names. */
 export function commandIndex(words: Words, names: Set<string>, start = 0): number {
-  const skipped = (w: string): boolean => w === '!' || KEYWORDS.has(w) || ASSIGNMENT.test(w);
+  const skipped = (w: string): boolean => opensCommand(w) || ASSIGNMENT.test(w);
   const i = words.findIndex((w, k) => k >= start && !skipped(w));
   if (i < 0) return words.length;
   if (!RUNNERS.has(words[i])) return i;
@@ -286,7 +287,8 @@ export function inFolders(line: string, start: string): [Words, string][] {
     return count(before, '(') === count(before, ')');
   }).length;
   const read = commands.map((words): [Words, string | null] => {
-    const at = commandIndex(words, CD);
+    // No runner skip as in commandIndex: in env touch cd a, the cd is an operand.
+    const at = words.findIndex((word) => !opensCommand(word));
     return [words, words[at] === 'cd' ? (words[at + 1] ?? '~') : null];
   });
   const cds = read.map(([, folder]) => folder).filter((folder) => folder !== null);

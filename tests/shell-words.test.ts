@@ -147,10 +147,25 @@ void describe('inFolders', () => {
     assert.deepEqual(folders('cd /x && touch a; cd sub; echo b'), ['touch a @ /x', 'echo b @ /x/sub']);
   });
 
-  void it('follows a cd after a keyword that opens a command, such as then, do or {', () => {
-    assert.deepEqual([folders('if true; then cd /x && touch a; fi'), folders('{ cd /x; touch a; }'),
-      folders('for d in y; do cd /x; done; touch a')],
-    [['if true @ /w', 'touch a @ /x', 'fi @ /x'], ['touch a @ /x', '} @ /x'], ['for d in y @ /w', 'done @ /x', 'touch a @ /x']]);
+  const OPENED: [opener: string, line: string][] = [
+    ['if', 'if cd /x; then touch a; fi'],
+    ['then', 'if true; then cd /x && touch a; fi'],
+    ['elif', 'if false; then true; elif cd /x; then touch a; fi'],
+    ['else', 'if false; then true; else cd /x && touch a; fi'],
+    ['while', 'while cd /x; do touch a; break; done'],
+    ['until', 'until cd /x; do touch a; done'],
+    ['do', 'for d in y; do cd /x; touch a; done'],
+    ['{', '{ cd /x; touch a; }'],
+    ['!', '! cd /x; touch a'],
+  ];
+  for (const [opener, line] of OPENED) {
+    void it(`follows a cd after ${opener}, which opens a command`, () => {
+      assert.equal(inFolders(line, '/w').find(([words]) => words.includes('touch'))?.[1], '/x');
+    });
+  }
+
+  void it('reads a word named cd after a runner as an operand, keeping its command', () => {
+    assert.deepEqual(folders('env touch cd new.py'), ['env touch cd new.py @ /w']);
   });
 
   void it('follows no cd that a subshell or a substitution holds, which moves nothing after it', () => {
