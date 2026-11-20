@@ -55,4 +55,9 @@ One line per check, in the order you ran them:
 
 Then one line of console errors (or `console: none`), one line of residue (or `residue: none`) and one line of environment notes (or `env: clean`). PASS only when you saw the expected result yourself. Name no cause and no fix: the caller retests each FAIL and BLOCKED before anyone reads the code. Follow the Writing style rules.
 
+End the report with these two lines, which the plugin's `pr-gate` hook records before a pull request into `develop` can open:
+
+- `tested: <absolute path of the checkout> <full sha of its HEAD>`, of the commit you tested, with nothing uncommitted in the checkout.
+- `verdict: PASS` when every check passed, `FAIL` when any failed, `BLOCKED` when any was blocked and none failed, or `NOTHING TO TEST` when the change runs nowhere a person or a caller sees it, such as docs, comments or a test-only change, and you ran no checks.
+
 Adapted from [`ui-ux-tester`](https://github.com/VoltAgent/awesome-claude-code-subagents/blob/ed74d115b7fb7026a22a4f816a8e3250f425e3b4/categories/04-quality-security/ui-ux-tester.md) in VoltAgent/awesome-claude-code-subagents, MIT License, Copyright (c) 2025 VoltAgent ([license](https://github.com/VoltAgent/awesome-claude-code-subagents/blob/main/LICENSE)).

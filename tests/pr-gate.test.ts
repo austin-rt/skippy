@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { decide, gate, ghOptions, LOOKUPS, missing, record, recordsDir, type Lookups, type PullRequest, type StopInput } from '../hooks/pr-gate.ts';
+
+const HOOK = fileURLToPath(new URL('../hooks/pr-gate.ts', import.meta.url));
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-')));
+fs.writeFileSync(path.join(base, '.agent-workspace'), '');
+const checkout = path.join(base, 'app');
+const records = path.join(base, 'records');
+after(() => {
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+const git = (...args: string[]): string => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' }).trim();
+function commit(name: string): string {
+  fs.writeFileSync(path.join(checkout, name), name);
+  git('add', name);
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-qm', name);
+  return git('rev-parse', 'HEAD');
+}
+fs.mkdirSync(checkout);
+git('init', '-q', '-b', 'feat/x');
+const FIRST = commit('a.ts');
+
+const report = (sha: string, verdict: string, where = checkout): string =>
+  `check | PASS | expected: x | observed: x | evidence: y\nconsole: none\ntested: ${where} ${sha}\nverdict: ${verdict}`;
+const stop = (agent: string, message: string): StopInput =>
+  ({ hook_event_name: 'SubagentStop', agent_type: agent, last_assistant_message: message, cwd: base });
+const passBoth = (sha: string): void => {
+  record(stop('skippy:coverage-analyst', report(sha, 'PASS')), records);
+  record(stop('skippy:qa-tester', report(sha, 'PASS')), records);
+};
+const bash = (command: string): StopInput => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: checkout });
+const NO_LOOKUPS: Lookups = {
+  localSha: (cwd, branch) => execFileSync('git', ['rev-parse', branch], { cwd, encoding: 'utf8' }).trim(),
+  remoteSha: () => { throw new Error('not looked up'); },
+  pullRequest: () => { throw new Error('not looked up'); },
+};
+const reason = (data: StopInput, lookups = NO_LOOKUPS): string | null =>
+  gate(data, records, lookups)?.hookSpecificOutput.permissionDecisionReason ?? null;
+
+beforeEach(() => {
+  fs.rmSync(records, { recursive: true, force: true });
+});
+
+void describe('recording a verdict', () => {
+  void it("records the verdict an agent reports for its checkout's head commit", () => {
+    const file = record(stop('skippy:qa-tester', report(FIRST, 'NOTHING TO TEST')), records);
+    assert.deepEqual([file, file && fs.readFileSync(file, 'utf8')], [path.join(records, `${FIRST}.qa-tester`), 'NOTHING TO TEST\n']);
+  });
+
+  void it('takes the last tested and verdict lines when the report quotes earlier ones', () => {
+    const earlier = `quoted from the brief:\ntested: ${checkout} ${'0'.repeat(40)}\nverdict: PASS\n\n`;
+    record(stop('skippy:coverage-analyst', earlier + report(FIRST, 'FAIL')), records);
+    assert.equal(fs.readFileSync(path.join(records, `${FIRST}.coverage-analyst`), 'utf8'), 'FAIL\n');
+  });
+
+  void it('records nothing for a commit that is not the checkout\'s head', () => {
+    assert.equal(record(stop('skippy:qa-tester', report('1'.repeat(40), 'PASS')), records), null);
+  });
+
+  void it('records nothing while git shows a change in the checkout, which the commit does not hold', () => {
+    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
+    try {
+      assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS')), records), null);
+    } finally {
+      git('checkout', '--', 'a.ts');
+    }
+  });
+
+  void it('records nothing for an untracked file the commit does not hold', () => {
+    fs.writeFileSync(path.join(checkout, 'new.ts'), 'new');
+    try {
+      assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS')), records), null);
+    } finally {
+      fs.rmSync(path.join(checkout, 'new.ts'));
+    }
+  });
+
+  void it('records nothing for another agent, such as a general-purpose one handed the same brief', () => {
+    assert.equal(record(stop('general-purpose', report(FIRST, 'PASS')), records), null);
+  });
+
+  void it('records nothing for a stop that names no agent', () => {
+    assert.equal(record({ hook_event_name: 'SubagentStop', last_assistant_message: report(FIRST, 'PASS'), cwd: base }, records), null);
+  });
+
+  void it('records nothing for a report with no verdict line', () => {
+    assert.equal(record(stop('skippy:qa-tester', `tested: ${checkout} ${FIRST}`), records), null);
+  });
+
+  void it('records nothing for a checkout outside an acme workspace', () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-outside-')));
+    try {
+      assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records), null);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+void describe('what a commit still needs', () => {
+  void it('names each agent with no verdict for it', () => {
+    assert.equal(missing(FIRST, records), 'coverage-analyst has no verdict for it, and qa-tester has no verdict for it');
+  });
+
+  void it('accepts NOTHING TO TEST from qa-tester, and nothing short of PASS from coverage-analyst', () => {
+    record(stop('skippy:qa-tester', report(FIRST, 'NOTHING TO TEST')), records);
+    record(stop('skippy:coverage-analyst', report(FIRST, 'NOTHING TO TEST')), records);
+    assert.equal(missing(FIRST, records), 'coverage-analyst answered NOTHING TO TEST');
+  });
+
+  void it('counts BLOCKED as not passed', () => {
+    record(stop('skippy:coverage-analyst', report(FIRST, 'PASS')), records);
+    record(stop('skippy:qa-tester', report(FIRST, 'BLOCKED')), records);
+    assert.equal(missing(FIRST, records), 'qa-tester answered BLOCKED');
+  });
+
+  void it('is nothing once both passed', () => {
+    passBoth(FIRST);
+    assert.equal(missing(FIRST, records), null);
+  });
+});
+
+void describe('a gh pr create', () => {
+  void it('into develop is refused without both passes, naming the commit and what it lacks', () => {
+    record(stop('skippy:coverage-analyst', report(FIRST, 'FAIL')), records);
+    assert.match(reason(bash('gh pr create --base develop --title t --body-file b.md')) ?? '',
+      new RegExp(`head commit ${FIRST.slice(0, 12)}, and coverage-analyst answered FAIL, and qa-tester has no verdict for it\\.`, 'u'));
+  });
+
+  void it('into develop runs once both passed on its head commit', () => {
+    passBoth(FIRST);
+    assert.equal(reason(bash('gh pr create --base develop --title t --body-file b.md')), null);
+  });
+
+  void it('is refused again after a new commit, whose head the passes do not name', () => {
+    passBoth(FIRST);
+    const second = commit('b.ts');
+    try {
+      assert.match(reason(bash('gh pr create -B develop')) ?? '', new RegExp(second.slice(0, 12), 'u'));
+    } finally {
+      git('reset', '-q', '--hard', FIRST);
+    }
+  });
+
+  void it('reads the head commit of the branch --head names', () => {
+    git('branch', 'other', FIRST);
+    passBoth(FIRST);
+    const second = commit('c.ts');
+    try {
+      assert.deepEqual([reason(bash('gh pr create --base=develop --head other')), reason(bash('gh pr create --base develop')) !== null],
+        [null, true]);
+      assert.notEqual(second, FIRST);
+    } finally {
+      git('reset', '-q', '--hard', FIRST);
+      git('branch', '-D', 'other');
+    }
+  });
+
+  void it('follows a cd into the checkout it opens from', () => {
+    assert.notEqual(reason({ ...bash(`cd ${checkout} && gh pr create --base develop`), cwd: base }), null);
+  });
+
+  void it('into main, a release or a gh pr create with no base, needs neither pass', () => {
+    assert.deepEqual([reason(bash('gh pr create --base main --head develop')), reason(bash('gh pr create'))], [null, null]);
+  });
+
+  void it('is the only gh pr command held, beside gh pr ready', () => {
+    assert.deepEqual([reason(bash('gh pr view 5')), reason(bash('gh pr edit 5 --base develop')), reason(bash('git push'))], [null, null, null]);
+  });
+});
+
+void describe('a pull request marked ready', () => {
+  const lookups = (pr: PullRequest): Lookups => ({ ...NO_LOOKUPS, pullRequest: () => pr });
+
+  void it('by gh pr ready is refused without both passes on its head commit', () => {
+    assert.notEqual(reason(bash('gh pr ready 5'), lookups({ base: 'develop', sha: FIRST })), null);
+  });
+
+  void it('by gh pr ready runs once both passed, and gh pr ready --undo is not held', () => {
+    passBoth(FIRST);
+    assert.deepEqual([reason(bash('gh pr ready 5'), lookups({ base: 'develop', sha: FIRST })),
+      reason(bash('gh pr ready 5 --undo'), lookups({ base: 'develop', sha: '2'.repeat(40) }))], [null, null]);
+  });
+
+  void it('through the MCP tool is held only when it sets draft to false', () => {
+    const update = (draft: boolean): StopInput => ({ tool_name: 'mcp__github__update_pull_request', cwd: base,
+      tool_input: { owner: 'acme', repo: 'app', pullNumber: 5, draft } });
+    const pr = lookups({ base: 'develop', sha: FIRST });
+    assert.deepEqual([reason(update(false), pr) !== null, reason(update(true), pr)], [true, null]);
+  });
+});
+
+void describe('a pull request opened through the GitHub MCP tool', () => {
+  const create = (base: string): StopInput => ({ tool_name: 'mcp__github__create_pull_request', cwd: checkout,
+    tool_input: { owner: 'acme', repo: 'app', head: 'feat/x', base } });
+  const remote: Lookups = { ...NO_LOOKUPS, remoteSha: (repo, branch) => (repo === 'acme/app' && branch === 'feat/x' ? FIRST : '') };
+
+  void it("is held on the head branch's commit on GitHub", () => {
+    const refused = reason(create('develop'), remote);
+    passBoth(FIRST);
+    assert.deepEqual([refused !== null, reason(create('develop'), remote)], [true, null]);
+  });
+
+  void it('into main needs neither pass', () => {
+    assert.equal(reason(create('main'), remote), null);
+  });
+
+  void it('reads a head in another fork, named owner:branch, by its branch', () => {
+    const fork: StopInput = { tool_name: 'mcp__github__create_pull_request', cwd: checkout,
+      tool_input: { owner: 'acme', repo: 'app', head: 'ada:feat/x', base: 'develop' } };
+    passBoth(FIRST);
+    assert.equal(reason(fork, remote), null);
+  });
+});
+
+void describe('a call that is not a pull request opening', () => {
+  void it('is not held without a tool name or input', () => {
+    assert.equal(reason({ hook_event_name: 'PreToolUse' }), null);
+  });
+
+  void it('is read from the process folder when the input names none', () => {
+    const seen: string[] = [];
+    const lookups: Lookups = { ...NO_LOOKUPS, localSha: (cwd) => { seen.push(cwd); return FIRST; } };
+    reason({ tool_name: 'Bash', tool_input: { command: 'gh pr create --base develop --head feat/x' } }, lookups);
+    assert.deepEqual(seen, [process.cwd()]);
+  });
+});
+
+void describe('gh pr options', () => {
+  void it('reads long and short names, values after = and the pull request named', () => {
+    const [opts, target] = ghOptions(['5', '-B', 'develop', '--head=feat/x', '-R', 'acme/app', '--draft']);
+    assert.deepEqual([Object.fromEntries(opts), target], [{ '--base': 'develop', '--head': 'feat/x', '--repo': 'acme/app' }, '5']);
+  });
+
+  void it('reads an option left with no value as empty', () => {
+    assert.deepEqual(Object.fromEntries(ghOptions(['--base'])[0]), { '--base': '' });
+  });
+});
+
+void describe('the GitHub lookups', () => {
+  const bin = path.join(base, 'bin');
+  const log = path.join(base, 'gh.log');
+  const PATH = process.env['PATH'];
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$GH_LOG"\ncase "$1" in api) echo "$GH_SHA" ;; pr) printf \'%s\' "$GH_ANSWER" ;; esac\n', { mode: 0o755 });
+  const calls = (): string[] => fs.readFileSync(log, 'utf8').trim().split('\n');
+  beforeEach(() => {
+    fs.rmSync(log, { force: true });
+    Object.assign(process.env, { PATH: `${bin}:${PATH ?? ''}`, GH_LOG: log, GH_SHA: FIRST, GH_ANSWER: JSON.stringify({ baseRefName: 'develop', headRefOid: FIRST }) });
+  });
+  after(() => {
+    process.env['PATH'] = PATH;
+  });
+
+  void it("read a branch's commit on GitHub", () => {
+    assert.deepEqual([LOOKUPS.remoteSha('acme/app', 'feat/x'), calls()], [FIRST, [`api repos/acme/app/commits/feat/x --jq .sha`]]);
+  });
+
+  void it('read the pull request named, in the repository named', () => {
+    assert.deepEqual([LOOKUPS.pullRequest(checkout, '5', 'acme/app'), calls()],
+      [{ base: 'develop', sha: FIRST }, ['pr view 5 --repo acme/app --json baseRefName,headRefOid']]);
+  });
+
+  void it("read the checkout's own pull request when none is named", () => {
+    LOOKUPS.pullRequest(checkout, undefined, undefined);
+    assert.deepEqual(calls(), ['pr view --json baseRefName,headRefOid']);
+  });
+
+  void it('refuse an answer that is not an object', () => {
+    process.env['GH_ANSWER'] = 'null';
+    assert.throws(() => LOOKUPS.pullRequest(checkout, '5', undefined), /gh pr view answered no object/u);
+  });
+
+  void it("read a local branch's commit", () => {
+    assert.equal(LOOKUPS.localSha(checkout, 'feat/x'), FIRST);
+  });
+});
+
+void describe('where the verdicts are kept', () => {
+  void it('is ~/.skippy/pr-gate unless SKIPPY_PR_GATE_DIR names another folder', () => {
+    const kept = process.env['SKIPPY_PR_GATE_DIR'];
+    delete process.env['SKIPPY_PR_GATE_DIR'];
+    try {
+      assert.equal(recordsDir(), path.join(os.homedir(), '.skippy', 'pr-gate'));
+    } finally {
+      if (kept !== undefined) process.env['SKIPPY_PR_GATE_DIR'] = kept;
+    }
+  });
+
+  void it('gives no decision for an input that names no folder', () => {
+    assert.equal(decide({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'gh pr create --base develop' } }), null);
+  });
+});
+
+void describe('the hook as Claude Code runs it', () => {
+  const run = (input: object): string =>
+    spawnSync('node', [HOOK], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, SKIPPY_PR_GATE_DIR: records } }).stdout;
+
+  void it('records on SubagentStop and then lets the pull request through', () => {
+    const refused = run(bash('gh pr create --base develop'));
+    run(stop('skippy:coverage-analyst', report(FIRST, 'PASS')));
+    run(stop('skippy:qa-tester', report(FIRST, 'PASS')));
+    assert.deepEqual([refused.includes('"permissionDecision":"deny"'), run(bash('gh pr create --base develop'))], [true, '']);
+  });
+
+  void it('gives no decision in Codex, which marks its input with turn_id and records no verdict', () => {
+    assert.equal(run({ ...bash('gh pr create --base develop'), turn_id: 't1' }), '');
+  });
+
+  void it('gives no decision outside an acme workspace', () => {
+    assert.equal(run({ ...bash('gh pr create --base develop'), cwd: os.tmpdir() }), '');
+  });
+});

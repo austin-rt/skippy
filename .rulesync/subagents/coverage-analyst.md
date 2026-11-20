@@ -57,6 +57,8 @@ For each gap you keep:
 2. The repository's coverage against its floor, per metric, and whether the run covers all owned code. A file the run excludes with no test named for it is a gap.
 3. The gaps, high risk first, each as: `file:line | function | path left unrun | bug it would catch | layer | risk | covered elsewhere: <test file:line or no>`.
 4. One line of counts.
+5. `tested: <absolute path of the checkout> <full sha of its HEAD>`, of the commit you measured, with nothing uncommitted in the checkout.
+6. `verdict: PASS` when the run meets every floor and leaves no high or medium gap, `FAIL` otherwise, or `BLOCKED` when you stopped at Measure step 2. The plugin's `pr-gate` hook records these last two lines before a pull request into `develop` can open.
 
 Follow the Writing style rules.
 
