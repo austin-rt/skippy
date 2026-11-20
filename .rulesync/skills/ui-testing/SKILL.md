@@ -36,19 +36,21 @@ Hand a run to the **`qa-tester` subagent**, which runs on Sonnet, and keep the d
 **Verifying a change:** do not write a test plan. Deciding what to check from
 the change is the job being delegated, and a plan written in advance blinds the
 tester to anything not on it. The prompt names the repo, branch and base, the
-ticket if there is one, the device or URL, test data to reuse, and any extra
-limit for this change. Tell the tester to:
+ticket if there is one, what the change does in a few sentences (the pull
+request is usually not open yet, so its description is not there to read), the
+device or URL, test data to reuse, and any extra limit for this change. Tell the
+tester to:
 
-- Work out the checks from the ticket, the pull request description and the
-  running app or service, and read code only when the behavior to test cannot be
+- Work out the checks from the ticket, that description and the running app or
+  service, and read code only when the behavior to test cannot be
   found any other way. Run the happy paths first, then the main edge cases
   (cancel, close, escape, back, reload, error), then the minor ones, and one
   regression on the same screen or endpoint.
 - Watch the console errors and the failed requests on every check.
 - In the UI, use real input only: taps, clicks, typing, key presses, swipes,
   drags. Never fill a field without typing, focus programmatically, dispatch
-  events, inject cookies or storage, or call the API to set up or skip a step of
-  a UI check. Test an endpoint or a service with no screen with requests to the
+  events, inject cookies or storage, or call the API to set up, skip a step of
+  or check state in a UI check. Test an endpoint or a service with no screen with requests to the
   running service.
 - Stay read-only on the repo: no edits, no git writes, no builds, no starting or
   stopping processes. Leave existing data alone unless the check needs one new
