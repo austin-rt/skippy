@@ -39,13 +39,17 @@ tester to anything not on it. The prompt names the repo, branch and base, the
 ticket if there is one, the device or URL, test data to reuse, and any extra
 limit for this change. Tell the tester to:
 
-- Read the diff (`git diff <base>` plus untracked files under the changed paths)
-  and the ticket, then work out the checks: the changed behavior, every path the
-  change touches (cancel, close, escape, back, reload, error), and one regression
-  on the same screen.
-- Use real input only: taps, clicks, typing, key presses, swipes, drags. Never
-  fill a field without typing, focus programmatically, dispatch events, inject
-  cookies or storage, or call the API to set up or check state.
+- Work out the checks from the ticket, the pull request description and the
+  running app or service, and read code only when the behavior to test cannot be
+  found any other way. Run the happy paths first, then the main edge cases
+  (cancel, close, escape, back, reload, error), then the minor ones, and one
+  regression on the same screen or endpoint.
+- Watch the console errors and the failed requests on every check.
+- In the UI, use real input only: taps, clicks, typing, key presses, swipes,
+  drags. Never fill a field without typing, focus programmatically, dispatch
+  events, inject cookies or storage, or call the API to set up or skip a step of
+  a UI check. Test an endpoint or a service with no screen with requests to the
+  running service.
 - Stay read-only on the repo: no edits, no git writes, no builds, no starting or
   stopping processes. Leave existing data alone unless the check needs one new
   record, then name it after the change and report it as residue.
