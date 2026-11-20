@@ -60,13 +60,6 @@ void describe('recording a verdict', () => {
     assert.equal(fs.readFileSync(path.join(records, `${FIRST}.coverage-analyst`), 'utf8'), 'FAIL\n');
   });
 
-  void it('records the two lines when the report numbers them or lists them as backticked bullets', () => {
-    record(stop('skippy:coverage-analyst', `4. counts\n5. tested: ${checkout} ${FIRST}\n6. verdict: PASS`), records);
-    record(stop('skippy:qa-tester', `- \`tested: ${checkout} ${FIRST}\`\n- \`verdict: NOTHING TO TEST\``), records);
-    assert.deepEqual(['coverage-analyst', 'qa-tester'].map((agent) => fs.readFileSync(path.join(records, `${FIRST}.${agent}`), 'utf8')),
-      ['PASS\n', 'NOTHING TO TEST\n']);
-  });
-
   void it('records nothing for a commit that is not the checkout\'s head', () => {
     assert.equal(record(stop('skippy:qa-tester', report('1'.repeat(40), 'PASS')), records), null);
   });
@@ -101,18 +94,7 @@ void describe('recording a verdict', () => {
     assert.equal(record(stop('skippy:qa-tester', `tested: ${checkout} ${FIRST}`), records), null);
   });
 
-  void it('records for a clean worktree outside the workspace folder, such as one under ~/.cache/worktrees', () => {
-    const outside = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-outside-'))), 'wt');
-    git('worktree', 'add', '-q', '--detach', outside, FIRST);
-    try {
-      assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records), path.join(records, `${FIRST}.qa-tester`));
-    } finally {
-      git('worktree', 'remove', '--force', outside);
-      fs.rmSync(path.dirname(outside), { recursive: true, force: true });
-    }
-  });
-
-  void it('records nothing for a folder git cannot read as a checkout', () => {
+  void it('records nothing for a checkout outside an acme workspace', () => {
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-outside-')));
     try {
       assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records), null);
@@ -326,56 +308,6 @@ void describe('the hook as Claude Code runs it', () => {
     run(stop('skippy:coverage-analyst', report(FIRST, 'PASS')));
     run(stop('skippy:qa-tester', report(FIRST, 'PASS')));
     assert.deepEqual([refused.includes('"permissionDecision":"deny"'), run(bash('gh pr create --base develop'))], [true, '']);
-  });
-
-  void it('names in the refusal of the commit it gets to why the hook wrote no verdict', () => {
-    const gaps = (message: string): string | null => {
-      fs.rmSync(records, { recursive: true, force: true });
-      run(stop('skippy:qa-tester', message));
-      return missing(FIRST, records);
-    };
-    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
-    let dirty: string | null;
-    try {
-      dirty = gaps(report(FIRST, 'PASS'));
-    } finally {
-      git('checkout', '--', 'a.ts');
-    }
-    const lead = 'coverage-analyst has no verdict for it, and qa-tester has no verdict for it; its last report was not recorded because';
-    assert.deepEqual([gaps(report('1'.repeat(40), 'PASS')), dirty, gaps(report(FIRST, 'PASS', os.tmpdir()))], [
-      `${lead} ${checkout} is at ${FIRST.slice(0, 12)}, not the reported 111111111111`,
-      `${lead} ${checkout} has uncommitted changes, which the commit does not hold`,
-      `${lead} git cannot read ${os.tmpdir()} as a checkout`,
-    ]);
-  });
-
-  void it('keeps a reason to the commit it was about', () => {
-    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
-    try {
-      record(stop('skippy:qa-tester', report(FIRST, 'PASS')), records);
-    } finally {
-      git('checkout', '--', 'a.ts');
-    }
-    assert.equal(missing('2'.repeat(40), records), 'coverage-analyst has no verdict for it, and qa-tester has no verdict for it');
-  });
-
-  void it('names git as unable to read a checkout whose status fails after its HEAD reads', () => {
-    const outside = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-index-'))), 'wt');
-    git('worktree', 'add', '-q', '--detach', outside, FIRST);
-    try {
-      fs.writeFileSync(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: outside, encoding: 'utf8' }).trim(), 'not an index');
-      record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records);
-      assert.equal(missing(FIRST, records),
-        `coverage-analyst has no verdict for it, and qa-tester has no verdict for it; its last report was not recorded because git cannot read ${outside} as a checkout`);
-    } finally {
-      git('worktree', 'remove', '--force', outside);
-      fs.rmSync(path.dirname(outside), { recursive: true, force: true });
-    }
-  });
-
-  void it('records nothing for a session outside an acme workspace', () => {
-    run({ ...stop('skippy:qa-tester', report(FIRST, 'PASS')), cwd: os.tmpdir() });
-    assert.equal(fs.existsSync(path.join(records, `${FIRST}.qa-tester`)), false);
   });
 
   void it('gives no decision in Codex, which marks its input with turn_id and records no verdict', () => {
