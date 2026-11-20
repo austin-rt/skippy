@@ -60,6 +60,13 @@ void describe('recording a verdict', () => {
     assert.equal(fs.readFileSync(path.join(records, `${FIRST}.coverage-analyst`), 'utf8'), 'FAIL\n');
   });
 
+  void it('records the two lines when the report numbers them or lists them as backticked bullets', () => {
+    record(stop('skippy:coverage-analyst', `4. counts\n5. tested: ${checkout} ${FIRST}\n6. verdict: PASS`), records);
+    record(stop('skippy:qa-tester', `- \`tested: ${checkout} ${FIRST}\`\n- \`verdict: NOTHING TO TEST\``), records);
+    assert.deepEqual(['coverage-analyst', 'qa-tester'].map((agent) => fs.readFileSync(path.join(records, `${FIRST}.${agent}`), 'utf8')),
+      ['PASS\n', 'NOTHING TO TEST\n']);
+  });
+
   void it('records nothing for a commit that is not the checkout\'s head', () => {
     assert.equal(record(stop('skippy:qa-tester', report('1'.repeat(40), 'PASS')), records), null);
   });
