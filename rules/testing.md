@@ -36,4 +36,4 @@ The `writing-tests` skill says how. Load it before writing, changing or reviewin
 - Every test runs, offline, in a check that must pass before the code ships live.
 - Each repository's coverage run covers all its owned code and fails below a floor that only rises, toward 100 percent.
 
-The `audit-tests` subagent reports what is wrong with a suite, or with a whole repository when given `all`. `/refine-tests` fixes it.
+The `audit-tests` subagent reports what is wrong with a suite, or with a whole repository when given `all`. `/refine-tests` fixes it. The `coverage-analyst` subagent reports the owned branches no test runs.

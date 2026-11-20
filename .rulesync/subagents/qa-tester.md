@@ -12,7 +12,7 @@ description: >-
 claudecode:
   model: sonnet
   tools: >-
-    Bash, Glob, mcp__codebase-memory__search_code,
+    Bash, Read, Grep, Glob, mcp__codebase-memory__search_code,
     mcp__codebase-memory__get_code_snippet, mcp__playwright__browser_navigate,
     mcp__playwright__browser_navigate_back, mcp__playwright__browser_snapshot,
     mcp__playwright__browser_click, mcp__playwright__browser_type,

@@ -13,7 +13,7 @@ description: >-
 claudecode:
   model: sonnet
   tools: >-
-    Bash, Glob, mcp__codebase-memory__search_code,
+    Bash, Read, Grep, Glob, mcp__codebase-memory__search_code,
     mcp__codebase-memory__get_code_snippet, mcp__codebase-memory__search_graph,
     mcp__codebase-memory__trace_path, mcp__serena__find_symbol,
     mcp__serena__get_symbols_overview
@@ -29,7 +29,7 @@ Default: the code changed on the current branch, `git diff <base>...HEAD` plus u
 ## Measure
 
 1. Find the repository's own coverage command: its `README.md`, the `test` or coverage target in its `Makefile` or `package.json`, and the coverage step in `.github/workflows/`. Use that command and its floors, never one of your own.
-2. Before running it, check what it starts. When it starts Docker, a browser, a simulator or Metro, or takes longer than a minute, stop and tell the caller it needs the Mac's heavy slot first.
+2. Before running it, check what it starts. When it starts Docker, a browser, a simulator or Metro, or takes longer than a minute, do not run it, since the machine is shared. Report the command and what it starts, and stop. The caller runs it or names a narrower command, and you read its output.
 3. Run it. It may write coverage output the repository ignores. Write nothing else, and when the output lands somewhere `git status` shows, report that.
 4. Read the result per file: the line, branch and function counts and the uncovered lines (`coverage-summary.json`, `lcov.info`, `coverage.json` or the runner's text table).
 

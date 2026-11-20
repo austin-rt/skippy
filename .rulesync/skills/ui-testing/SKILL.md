@@ -27,9 +27,9 @@ down, ask them to start it and stop. Never start or kill a server the user runs.
 ## Step 2. Delegate the testing, keep the fixing
 
 Testing is high-token and low-judgement: many screenshots, most of them fine.
-Hand a run to a **Sonnet subagent** and keep the diagnosis yourself.
+Hand a run to the **`qa-tester` subagent**, which runs on Sonnet, and keep the diagnosis yourself.
 
-    Agent(subagent_type: "general-purpose", model: "sonnet",
+    Agent(subagent_type: "<plugin>:qa-tester", model: "sonnet",
           description: "Verify <feature> on iOS",
           prompt: "<see below>")
 
