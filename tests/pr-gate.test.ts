@@ -109,10 +109,10 @@ void describe('what a commit still needs', () => {
     assert.equal(missing(FIRST, records), 'coverage-analyst has no verdict for it, and qa-tester has no verdict for it');
   });
 
-  void it('accepts NOTHING TO TEST from qa-tester, and nothing short of PASS from coverage-analyst', () => {
+  void it('accepts NOTHING TO TEST from either agent, for a change it has nothing to check in', () => {
     record(stop('skippy:qa-tester', report(FIRST, 'NOTHING TO TEST')), records);
     record(stop('skippy:coverage-analyst', report(FIRST, 'NOTHING TO TEST')), records);
-    assert.equal(missing(FIRST, records), 'coverage-analyst answered NOTHING TO TEST');
+    assert.equal(missing(FIRST, records), null);
   });
 
   void it('counts BLOCKED as not passed', () => {

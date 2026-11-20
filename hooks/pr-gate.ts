@@ -24,10 +24,11 @@ export interface Lens {
   passes: readonly string[];
 }
 
-// What each agent's verdict line may say, and which answers pass. qa-tester answers NOTHING TO TEST for a change that
-// runs nowhere a person or a caller sees it.
+// What each agent's verdict line may say, and which answers pass. Each answers NOTHING TO TEST for a change it has
+// nothing to check in: qa-tester when it runs nowhere a person or a caller sees it, coverage-analyst when it holds no
+// owned code.
 export const LENSES: ReadonlyMap<string, Lens> = new Map([
-  ['skippy:coverage-analyst', { agent: 'coverage-analyst', passes: ['PASS'] }],
+  ['skippy:coverage-analyst', { agent: 'coverage-analyst', passes: ['PASS', 'NOTHING TO TEST'] }],
   ['qa-tester', { agent: 'qa-tester', passes: ['PASS', 'NOTHING TO TEST'] }],
 ]);
 const TESTED = /^tested: (\/\S+) ([0-9a-f]{40})\s*$/gmu;
