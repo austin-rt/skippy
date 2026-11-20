@@ -61,7 +61,7 @@ One line per check, in the order you ran them:
 
 Then one line of console errors (or `console: none`), one line of residue (or `residue: none`) and one line of environment notes (or `env: clean`). PASS only when you saw the expected result yourself. Name no cause and no fix: the caller retests each FAIL and BLOCKED before anyone reads the code. Follow the Writing style rules.
 
-End the report with these two lines, which the plugin's `pr-gate` hook records before a pull request into `develop` can open:
+End the report with these two lines, which the `pr-gate` hook, where it is on, records in Claude Code before a pull request can open:
 
 - `tested: <absolute path of the checkout> <full sha of its HEAD>`, of the commit you tested, with nothing uncommitted in the checkout.
 - `verdict: PASS` when every check passed, `FAIL` when any failed, `BLOCKED` when any was blocked and none failed, or `NOTHING TO TEST` when the change runs nowhere a person or a caller sees it, such as docs, comments or a test-only change, and you ran no checks.

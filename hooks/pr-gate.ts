@@ -31,8 +31,9 @@ export const LENSES: ReadonlyMap<string, Lens> = new Map([
   ['skippy:coverage-analyst', { agent: 'coverage-analyst', passes: ['PASS', 'NOTHING TO TEST'] }],
   ['qa-tester', { agent: 'qa-tester', passes: ['PASS', 'NOTHING TO TEST'] }],
 ]);
-const TESTED = /^tested: (\/\S+) ([0-9a-f]{40})\s*$/gmu;
-const VERDICT = /^verdict: (PASS|FAIL|BLOCKED|NOTHING TO TEST)\b/gmu;
+// An agent may print the two lines as its report lays them out: numbered, as bullets, or in backticks.
+const TESTED = /^(?:[-*]|\d+[.)])?\s*`?tested: (\/\S+) ([0-9a-f]{40})`?\s*$/gmu;
+const VERDICT = /^(?:[-*]|\d+[.)])?\s*`?verdict: (PASS|FAIL|BLOCKED|NOTHING TO TEST)\b/gmu;
 // gh pr create and gh pr ready options that take a value.
 const VALUE_OPTIONS = new Set(['-B', '--base', '-H', '--head', '-b', '--body', '-F', '--body-file', '-R', '--repo', '-t',
   '--title', '-T', '--template', '-a', '--assignee', '-l', '--label', '-m', '--milestone', '-p', '--project', '-r',
