@@ -3,7 +3,7 @@
 //
 // SubagentStop, for skippy:qa-tester and skippy:coverage-analyst: reads the report's last `tested: <checkout> <sha>` and
 // `verdict: <...>` lines and records the verdict for that commit, only when the checkout's HEAD is that commit and git
-// shows no change in it, so a record names exactly what was tested.
+// shows no change in it, so a record names exactly what was tested. It says on stderr why when it cannot.
 // PreToolUse: refuses gh pr create and gh pr ready, and the GitHub MCP tools that open a pull request or mark one ready,
 // unless both passed on the pull request's head commit. Only a pull request into develop is held, so a release into main
 // needs neither. Outside an acme workspace it gives no decision. Any exception exits 0 with no decision.
@@ -57,6 +57,20 @@ export interface StopInput extends HookInput {
   last_assistant_message?: string;
 }
 
+/** Why a verdict for this checkout and commit cannot stand, or null when the checkout is clean at that commit. A checkout
+ * anywhere counts, a worktree among them, since the verdict is kept by commit. */
+function unrecordable(checkout: string, sha: string): string | null {
+  let head: string;
+  try {
+    head = git(checkout, ['rev-parse', 'HEAD']);
+  } catch {
+    return `${checkout} is not a git checkout`;
+  }
+  if (head !== sha) return `${checkout} is at ${head.slice(0, 12)}, not the reported ${sha.slice(0, 12)}`;
+  if (git(checkout, ['status', '--porcelain']) !== '') return `${checkout} has uncommitted changes, which the commit does not hold`;
+  return null;
+}
+
 /** Records the verdict a finished agent reports for its commit, and answers the file written, or null. */
 export function record(data: StopInput, dir: string): string | null {
   const lens = LENSES.get((data.agent_type ?? '').replace(PLUGIN_NAME, ''));
@@ -65,8 +79,11 @@ export function record(data: StopInput, dir: string): string | null {
   const verdict = lastMatch(report, VERDICT)?.[1];
   if (lens === undefined || tested === undefined || verdict === undefined) return null;
   const [, checkout = '', sha = ''] = tested;
-  if (root(checkout) === null || git(checkout, ['rev-parse', 'HEAD']) !== sha) return null;
-  if (git(checkout, ['status', '--porcelain']) !== '') return null;
+  const why = unrecordable(checkout, sha);
+  if (why !== null) {
+    process.stderr.write(`pr-gate: no verdict recorded for ${lens.agent}: ${why}\n`);
+    return null;
+  }
   fs.mkdirSync(dir, { recursive: true });
   const file = recordPath(dir, sha, lens.agent);
   fs.writeFileSync(file, `${verdict}\n`);

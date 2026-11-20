@@ -101,7 +101,18 @@ void describe('recording a verdict', () => {
     assert.equal(record(stop('skippy:qa-tester', `tested: ${checkout} ${FIRST}`), records), null);
   });
 
-  void it('records nothing for a checkout outside an acme workspace', () => {
+  void it('records for a clean worktree outside the workspace folder, such as one under ~/.cache/worktrees', () => {
+    const outside = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-outside-'))), 'wt');
+    git('worktree', 'add', '-q', '--detach', outside, FIRST);
+    try {
+      assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records), path.join(records, `${FIRST}.qa-tester`));
+    } finally {
+      git('worktree', 'remove', '--force', outside);
+      fs.rmSync(path.dirname(outside), { recursive: true, force: true });
+    }
+  });
+
+  void it('records nothing for a folder that is not a git checkout', () => {
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-outside-')));
     try {
       assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records), null);
@@ -315,6 +326,21 @@ void describe('the hook as Claude Code runs it', () => {
     run(stop('skippy:coverage-analyst', report(FIRST, 'PASS')));
     run(stop('skippy:qa-tester', report(FIRST, 'PASS')));
     assert.deepEqual([refused.includes('"permissionDecision":"deny"'), run(bash('gh pr create --base develop'))], [true, '']);
+  });
+
+  void it('says on stderr why it recorded nothing for a report', () => {
+    const stderr = (message: string): string => spawnSync('node', [HOOK], { input: JSON.stringify(stop('skippy:qa-tester', message)),
+      encoding: 'utf8', env: { ...process.env, SKIPPY_PR_GATE_DIR: records } }).stderr;
+    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
+    let dirty: string;
+    try {
+      dirty = stderr(report(FIRST, 'PASS'));
+    } finally {
+      git('checkout', '--', 'a.ts');
+    }
+    assert.deepEqual([stderr(report('1'.repeat(40), 'PASS')), dirty, stderr(report(FIRST, 'PASS', os.tmpdir()))].map((line) =>
+      line.replace(/^pr-gate: no verdict recorded for qa-tester: .*? (is at|has uncommitted|is not a git).*\n$/su, '$1')),
+    ['is at', 'has uncommitted', 'is not a git']);
   });
 
   void it('gives no decision in Codex, which marks its input with turn_id and records no verdict', () => {
