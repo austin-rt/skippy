@@ -3,7 +3,8 @@
 //
 // SubagentStop, for skippy:qa-tester and skippy:coverage-analyst: reads the report's last `tested: <checkout> <sha>` and
 // `verdict: <...>` lines and records the verdict for that commit, only when the checkout's HEAD is that commit and git
-// shows no change in it, so a record names exactly what was tested. When it cannot record, the refusal names which of those failed.
+// shows no change in it, so a record names exactly what was tested. When git cannot read the checkout, its HEAD is another commit or it holds a
+// change, the refusal for that commit says which.
 // PreToolUse: refuses gh pr create and gh pr ready, and the GitHub MCP tools that open a pull request or mark one ready,
 // unless both passed on the pull request's head commit. Only a pull request into develop is held, so a release into main
 // needs neither. Outside an acme workspace it gives no decision. Any exception exits 0 with no decision.
@@ -47,12 +48,15 @@ export const recordsDir = (): string => process.env['SKIPPY_PR_GATE_DIR'] ?? set
 
 const recordPath = (dir: string, sha: string, agent: string): string => path.join(dir, `${sha}.${agent}`);
 // SubagentStop's stderr reaches no one when the hook exits 0 (code.claude.com/docs/en/hooks), so the refusal carries it.
-const skipPath = (dir: string, agent: string): string => path.join(dir, `${agent}.not-recorded`);
+const skipPath = (dir: string, sha: string, agent: string): string => path.join(dir, `${sha}.${agent}.not-recorded`);
 
-/** Why the agent's last report was not recorded, worded to follow "has no verdict for it", or nothing. */
-function lastSkip(dir: string, agent: string): string {
-  const file = skipPath(dir, agent);
-  return fs.existsSync(file) ? `; its last report was not recorded because ${fs.readFileSync(file, 'utf8').trim()}` : '';
+/** Why the agent's last report on a commit was not recorded, worded to follow "has no verdict for it", or nothing. */
+function lastSkip(dir: string, sha: string, agent: string): string {
+  try {
+    return `; its last report was not recorded because ${fs.readFileSync(skipPath(dir, sha, agent), 'utf8').trim()}`;
+  } catch {
+    return '';
+  }
 }
 
 const git = (cwd: string, args: Words): string =>
@@ -65,19 +69,26 @@ export interface StopInput extends HookInput {
   last_assistant_message?: string;
 }
 
+/** Why a report could not be recorded, and the commits whose refusal should say so: the reported one, and the checkout's
+ * HEAD when it differs. */
+interface Unrecorded {
+  why: string;
+  shas: string[];
+}
+
 /** Why a verdict for this checkout and commit cannot stand, or null when the checkout is clean at that commit. A checkout
  * anywhere counts, a worktree among them, since the verdict is kept by commit. */
-function unrecordable(checkout: string, sha: string): string | null {
+function unrecordable(checkout: string, sha: string): Unrecorded | null {
   let head: string;
   let changes: string;
   try {
     head = git(checkout, ['rev-parse', 'HEAD']);
     changes = git(checkout, ['status', '--porcelain']);
   } catch {
-    return `git cannot read ${checkout} as a checkout`;
+    return { why: `git cannot read ${checkout} as a checkout`, shas: [sha] };
   }
-  if (head !== sha) return `${checkout} is at ${head.slice(0, 12)}, not the reported ${sha.slice(0, 12)}`;
-  if (changes !== '') return `${checkout} has uncommitted changes, which the commit does not hold`;
+  if (head !== sha) return { why: `${checkout} is at ${head.slice(0, 12)}, not the reported ${sha.slice(0, 12)}`, shas: [sha, head] };
+  if (changes !== '') return { why: `${checkout} has uncommitted changes, which the commit does not hold`, shas: [sha] };
   return null;
 }
 
@@ -89,13 +100,12 @@ export function record(data: StopInput, dir: string): string | null {
   const verdict = lastMatch(report, VERDICT)?.[1];
   if (lens === undefined || tested === undefined || verdict === undefined) return null;
   const [, checkout = '', sha = ''] = tested;
-  const why = unrecordable(checkout, sha);
+  const unrecorded = unrecordable(checkout, sha);
   fs.mkdirSync(dir, { recursive: true });
-  if (why !== null) {
-    fs.writeFileSync(skipPath(dir, lens.agent), `${why}\n`);
+  if (unrecorded !== null) {
+    for (const commit of unrecorded.shas) fs.writeFileSync(skipPath(dir, commit, lens.agent), `${unrecorded.why}\n`);
     return null;
   }
-  fs.rmSync(skipPath(dir, lens.agent), { force: true });
   const file = recordPath(dir, sha, lens.agent);
   fs.writeFileSync(file, `${verdict}\n`);
   return file;
@@ -106,7 +116,7 @@ export function missing(sha: string, dir: string): string | null {
   const gaps = [...LENSES.values()].flatMap(({ agent, passes }) => {
     const file = recordPath(dir, sha, agent);
     const verdict = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null;
-    if (verdict === null) return [`${agent} has no verdict for it${lastSkip(dir, agent)}`];
+    if (verdict === null) return [`${agent} has no verdict for it${lastSkip(dir, sha, agent)}`];
     return passes.includes(verdict) ? [] : [`${agent} answered ${verdict}`];
   });
   return gaps.length === 0 ? null : gaps.join(', and ');

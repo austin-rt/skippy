@@ -328,27 +328,49 @@ void describe('the hook as Claude Code runs it', () => {
     assert.deepEqual([refused.includes('"permissionDecision":"deny"'), run(bash('gh pr create --base develop'))], [true, '']);
   });
 
-  void it('names in the refusal why the agent\'s last report was not recorded', () => {
-    const refusal = (message: string): string => {
+  void it('names in the refusal of the commit it gets to why the hook wrote no verdict', () => {
+    const gaps = (message: string): string | null => {
+      fs.rmSync(records, { recursive: true, force: true });
       run(stop('skippy:qa-tester', message));
-      return run(bash('gh pr create --base develop'));
+      return missing(FIRST, records);
     };
     fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
-    let dirty: string;
+    let dirty: string | null;
     try {
-      dirty = refusal(report(FIRST, 'PASS'));
+      dirty = gaps(report(FIRST, 'PASS'));
     } finally {
       git('checkout', '--', 'a.ts');
     }
-    assert.deepEqual([refusal(report('1'.repeat(40), 'PASS')), dirty, refusal(report(FIRST, 'PASS', os.tmpdir()))].map((out) =>
-      out.replace(/^.*qa-tester has no verdict for it; its last report was not recorded because .*?(is at|has uncommitted|cannot read).*$/su, '$1')),
-    ['is at', 'has uncommitted', 'cannot read']);
+    const lead = 'coverage-analyst has no verdict for it, and qa-tester has no verdict for it; its last report was not recorded because';
+    assert.deepEqual([gaps(report('1'.repeat(40), 'PASS')), dirty, gaps(report(FIRST, 'PASS', os.tmpdir()))], [
+      `${lead} ${checkout} is at ${FIRST.slice(0, 12)}, not the reported 111111111111`,
+      `${lead} ${checkout} has uncommitted changes, which the commit does not hold`,
+      `${lead} git cannot read ${os.tmpdir()} as a checkout`,
+    ]);
   });
 
-  void it('drops the reason once a verdict from that agent is recorded', () => {
-    record(stop('skippy:qa-tester', report('1'.repeat(40), 'PASS')), records);
-    record(stop('skippy:qa-tester', report(FIRST, 'PASS')), records);
+  void it('keeps a reason to the commit it was about', () => {
+    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
+    try {
+      record(stop('skippy:qa-tester', report(FIRST, 'PASS')), records);
+    } finally {
+      git('checkout', '--', 'a.ts');
+    }
     assert.equal(missing('2'.repeat(40), records), 'coverage-analyst has no verdict for it, and qa-tester has no verdict for it');
+  });
+
+  void it('names git as unable to read a checkout whose status fails after its HEAD reads', () => {
+    const outside = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-index-'))), 'wt');
+    git('worktree', 'add', '-q', '--detach', outside, FIRST);
+    try {
+      fs.writeFileSync(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: outside, encoding: 'utf8' }).trim(), 'not an index');
+      record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records);
+      assert.equal(missing(FIRST, records),
+        `coverage-analyst has no verdict for it, and qa-tester has no verdict for it; its last report was not recorded because git cannot read ${outside} as a checkout`);
+    } finally {
+      git('worktree', 'remove', '--force', outside);
+      fs.rmSync(path.dirname(outside), { recursive: true, force: true });
+    }
   });
 
   void it('records nothing for a session outside an acme workspace', () => {
