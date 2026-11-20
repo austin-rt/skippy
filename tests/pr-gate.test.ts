@@ -112,7 +112,7 @@ void describe('recording a verdict', () => {
     }
   });
 
-  void it('records nothing for a folder that is not a git checkout', () => {
+  void it('records nothing for a folder git cannot read as a checkout', () => {
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-outside-')));
     try {
       assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records), null);
@@ -328,19 +328,32 @@ void describe('the hook as Claude Code runs it', () => {
     assert.deepEqual([refused.includes('"permissionDecision":"deny"'), run(bash('gh pr create --base develop'))], [true, '']);
   });
 
-  void it('says on stderr why it recorded nothing for a report', () => {
-    const stderr = (message: string): string => spawnSync('node', [HOOK], { input: JSON.stringify(stop('skippy:qa-tester', message)),
-      encoding: 'utf8', env: { ...process.env, SKIPPY_PR_GATE_DIR: records } }).stderr;
+  void it('names in the refusal why the agent\'s last report was not recorded', () => {
+    const refusal = (message: string): string => {
+      run(stop('skippy:qa-tester', message));
+      return run(bash('gh pr create --base develop'));
+    };
     fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
     let dirty: string;
     try {
-      dirty = stderr(report(FIRST, 'PASS'));
+      dirty = refusal(report(FIRST, 'PASS'));
     } finally {
       git('checkout', '--', 'a.ts');
     }
-    assert.deepEqual([stderr(report('1'.repeat(40), 'PASS')), dirty, stderr(report(FIRST, 'PASS', os.tmpdir()))].map((line) =>
-      line.replace(/^pr-gate: no verdict recorded for qa-tester: .*? (is at|has uncommitted|is not a git).*\n$/su, '$1')),
-    ['is at', 'has uncommitted', 'is not a git']);
+    assert.deepEqual([refusal(report('1'.repeat(40), 'PASS')), dirty, refusal(report(FIRST, 'PASS', os.tmpdir()))].map((out) =>
+      out.replace(/^.*qa-tester has no verdict for it; its last report was not recorded because .*?(is at|has uncommitted|cannot read).*$/su, '$1')),
+    ['is at', 'has uncommitted', 'cannot read']);
+  });
+
+  void it('drops the reason once a verdict from that agent is recorded', () => {
+    record(stop('skippy:qa-tester', report('1'.repeat(40), 'PASS')), records);
+    record(stop('skippy:qa-tester', report(FIRST, 'PASS')), records);
+    assert.equal(missing('2'.repeat(40), records), 'coverage-analyst has no verdict for it, and qa-tester has no verdict for it');
+  });
+
+  void it('records nothing for a session outside an acme workspace', () => {
+    run({ ...stop('skippy:qa-tester', report(FIRST, 'PASS')), cwd: os.tmpdir() });
+    assert.equal(fs.existsSync(path.join(records, `${FIRST}.qa-tester`)), false);
   });
 
   void it('gives no decision in Codex, which marks its input with turn_id and records no verdict', () => {
