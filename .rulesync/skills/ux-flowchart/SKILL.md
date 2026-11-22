@@ -21,7 +21,7 @@ Build every new feature in this order.
 
 1. Plan the UI with artifact mockups, before any code.
 2. Build the UI locally, then make a UX flowchart artifact from the local run that contains every possible ending.
-3. Get the developer's approval on that flowchart.
+3. Get the developer's approval on that flowchart. The pull request stays a draft until then.
 4. Merge, and repeat the run and the flowchart on dev. If dev matches local, it is approved.
 5. Merge the release, and repeat it on prod.
 
@@ -49,8 +49,8 @@ The build script is `build.ts` in this skill's own folder, written `<skill>/buil
 2. **Drive the real app.** A script may drive the browser or device (Playwright on web, the `ui-testing` skill on iOS and Android), with real input only: clicks, taps, typing, keys. It saves one screenshot per screen at each of the four views as `<RUN>/<view>/<flow>--<NN>-<step>.png`, for example `phone-light/code-wrong-and-resend--03-wrong-code.png`. It also writes `<RUN>/phone-light/log.txt` with a `== <flow>` line before each flow's checks.
 3. **Look at every screenshot yourself before publishing.** A script takes the shots, and a script can miss what is wrong in them. You read each one, and anything wrong goes back to the code, not into the chart.
 4. **Describe the charts** in a `charts.ts` that exports `CHARTS`, typed with the `Chart` type `<skill>/build.ts` exports: nodes (id, the `flow/step` screenshots, the label, its cluster) and edges (from, to, the interaction).
-5. **Build the page:** `RUN=<run folder> CHARTS=<charts.ts> TITLE='<name>' INTRO='<one paragraph>' node "<skill>/build.ts" <out folder>`. It turns the screenshots into half-size WebP images with ImageMagick (`magick`), lays the charts out in the browser with dagre for whichever view is picked, writes `<out>/flowchart.html` and `<out>/files.json`, and lists every screen missing at a view. A screen that exists only at some views is marked `optional: true`, and its arrows join across it where it's missing. Every other missing screen is a gap in the run: fix the run, not the chart.
-6. **Publish** with the Artifact tool, following its page contract (load `artifact-design` first): the page is `flowchart.html`, and the images go through `files`, at most 255 a publish. Publish the rest to the same artifact `url` in further publishes until `files.json` is all up. Give the link.
+5. **Build the page:** `RUN=<run folder> CHARTS=<charts.ts> TITLE='<name>' INTRO='<one paragraph>' node "<skill>/build.ts" <out folder>`. It turns the screenshots into half-size WebP images with ImageMagick's `magick` (`brew install imagemagick` gives it), lays the charts out in the browser with dagre for whichever view is picked, writes `<out>/flowchart.html` and `<out>/files.json`, and lists every screen missing at a view. A screen that exists only at some views is marked `optional: true`, and its arrows join across it where it's missing. Every other missing screen is a gap in the run: fix the run, not the chart.
+6. **Publish** with the Artifact tool, following its page contract (load `artifact-design` first): the page is `flowchart.html`, and the images go through `files`, at most 255 a publish. Publish the rest to the same artifact `url` in further publishes until `files.json` is all up. Give the link. An agent without the Artifact tool hands `<out>/flowchart.html` and `<out>/img/` to a person to publish.
 
 One flowchart per environment: the local one for approval, then dev's, then prod's. Each gets its own artifact, so they can be compared side by side.
 

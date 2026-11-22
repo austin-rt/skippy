@@ -71,9 +71,14 @@ void describe('indexShots', () => {
 });
 
 void describe('pickShot', () => {
-  void it('takes the first ref that has a screenshot', () => {
+  void it('skips a ref with no screenshot', () => {
     const shots = new Map([['b/two', 'b--02-two.png']]);
     assert.deepEqual(pickShot(['a/one', 'b/two'], shots), ['b/two', 'b--02-two.png']);
+  });
+
+  void it('takes the first ref when more than one has a screenshot', () => {
+    const shots = new Map([['b/two', 'b--02-two.png'], ['a/one', 'a--01-one.png']]);
+    assert.deepEqual(pickShot(['a/one', 'b/two'], shots), ['a/one', 'a--01-one.png']);
   });
 
   void it('gives null when no ref has a screenshot', () => {
@@ -115,6 +120,10 @@ void describe('parseChecks', () => {
     assert.deepEqual(parseChecks(['== start\n1.25s saw the form\nsent it']), { start: ['saw the form', 'sent it'] });
   });
 
+  void it('switches flow at each mark in a log', () => {
+    assert.deepEqual(parseChecks(['== start\none\n== code\ntwo']), { start: ['one'], code: ['two'] });
+  });
+
   void it('drops lines before the first flow mark and blank lines', () => {
     assert.deepEqual(parseChecks(['before\n== start\n\n  \nsaw it']), { start: ['saw it'] });
   });
@@ -153,6 +162,14 @@ void describe('fillPage', () => {
 
   void it('keeps a $& in the intro as typed', () => {
     assert.match(fillPage(template, '', 'Costs $& more', { charts: [], checks: {} }), /<p>Costs \$&amp; more<\/p>/);
+  });
+
+  void it('keeps a $& in the title as typed, in every place', () => {
+    assert.equal(fillPage(template, 'Costs $& more', '', { charts: [], checks: {} }).split('Costs $&amp; more').length, 3);
+  });
+
+  void it("keeps a $' in the data as typed", () => {
+    assert.ok(fillPage(template, '', '', { charts: [builtChart("it's $' off")], checks: {} }).includes(`"label":"it's $' off","img"`));
   });
 
   void it('escapes < in the data, so a </script> in a label cannot end the script', () => {
