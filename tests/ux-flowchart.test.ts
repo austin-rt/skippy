@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   build, esc, fillPage, indexShots, logFiles, missingScreens, parseChecks, pickShot, planCharts, shotRef,
@@ -244,12 +244,26 @@ void describe('build', () => {
     assert.deepEqual(magickCalls(), []);
   });
 
-  void it("fills the skill's template with the title, the intro and what the logs checked", async () => {
-    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART, { 'log.txt': '== start\nsaw it' });
-    const out = path.join(base, 'out-page');
-    await build({ RUN: run, CHARTS: charts, TITLE: 'Sign-in flow', INTRO: 'Made-up data.' }, out);
-    const page = fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8');
-    assert.deepEqual([page.includes('<title>Sign-in flow</title>'), page.includes('Made-up data. Each box'), page.includes('"checks":{"start":["saw it"]}')], [true, true, true]);
+  void describe("the skill's filled template", () => {
+    let page = '';
+    before(async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART, { 'log.txt': '== start\nsaw it' });
+      const out = path.join(base, 'out-page');
+      await build({ RUN: run, CHARTS: charts, TITLE: 'Sign-in flow', INTRO: 'Made-up data.' }, out);
+      page = fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8');
+    });
+
+    void it('has TITLE as the page title', () => {
+      assert.ok(page.includes('<title>Sign-in flow</title>'));
+    });
+
+    void it("has INTRO before the template's own introduction", () => {
+      assert.ok(page.includes('Made-up data. Each box'));
+    });
+
+    void it('has what the logs checked in its data', () => {
+      assert.ok(page.includes('"checks":{"start":["saw it"]}'));
+    });
   });
 
   void it('reads checks only from the log*.txt files', async () => {
