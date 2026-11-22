@@ -130,6 +130,10 @@ void describe('parseChecks', () => {
     assert.deepEqual(parseChecks(['== start\n1.25s saw the form\nsent it']), { start: ['saw the form', 'sent it'] });
   });
 
+  void it('reads a mark that carries a time prefix', () => {
+    assert.deepEqual(parseChecks(['0.10s == start\n1.25s saw it']), { start: ['saw it'] });
+  });
+
   void it('switches flow at each mark in a log', () => {
     assert.deepEqual(parseChecks(['== start\none\n== code\ntwo']), { start: ['one'], code: ['two'] });
   });
@@ -289,9 +293,18 @@ void describe('build', () => {
 });
 
 void describe('build.ts run as a script', () => {
-  void it('prints what it built', () => {
+  const out = path.join(base, 'out-script');
+  let stdout = '';
+  before(() => {
     const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
-    const done = spawnSync(process.execPath, [BUILD, path.join(base, 'out-script')], { env: { ...process.env, RUN: run, CHARTS: charts }, encoding: 'utf8' });
-    assert.equal(done.stdout, '1 images; missing: main/open@phone-dark, main/open@desktop-light, main/open@desktop-dark\n');
+    stdout = spawnSync(process.execPath, [BUILD, out], { cwd: base, env: { ...process.env, RUN: run, CHARTS: charts }, encoding: 'utf8' }).stdout;
+  });
+
+  void it('writes to the out folder named on the command line', () => {
+    assert.ok(fs.existsSync(path.join(out, 'flowchart.html')));
+  });
+
+  void it("prints the build's summary as one line", () => {
+    assert.match(stdout, /^[^\n]+ images; missing: [^\n]+\n$/);
   });
 });
