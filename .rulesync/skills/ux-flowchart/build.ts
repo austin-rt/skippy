@@ -11,11 +11,12 @@
 //   edge = { from, to, label: the interaction in the user's words }
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { esc, VIEWS } from './page.ts';
 
 export type View = 'phone-light' | 'phone-dark' | 'desktop-light' | 'desktop-dark';
-const VIEWS: readonly View[] = ['phone-light', 'phone-dark', 'desktop-light', 'desktop-dark'];
 export interface ChartNode { id: string; refs: string | readonly string[]; label: string; c?: string; note?: string; optional?: boolean }
 export interface ChartEdge { from: string; to: string; label: string }
 export interface Chart { id: string; title: string; about: string; clusters: Record<string, string>; nodes: ChartNode[]; edges: ChartEdge[] }
@@ -30,8 +31,6 @@ interface ChartsModule { CHARTS: Chart[] }
 
 const SHOT = /^(.+)--\d+-(.+)\.png$/;
 const MARK = /^== (.+)$/;
-
-export const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** The `flow/step` a screenshot named `<flow>--<NN>-<step>.png` shows, or null for any other file. */
 export const shotRef = (file: string): string | null => (SHOT.test(file) ? file.replace(SHOT, '$1/$2') : null);
@@ -96,12 +95,16 @@ export function parseChecks(logs: readonly string[]): Record<string, string[]> {
 export const missingScreens = (charts: readonly BuiltChart[]): string[] =>
   charts.flatMap((c) => c.nodes.flatMap((nd) => VIEWS.filter((v) => !nd.img[v] && !nd.optional).map((v) => `${c.id}/${nd.id}@${v}`)));
 
+/** page.ts as the JavaScript the page runs. */
+export const pageScript = (): string => stripTypeScriptTypes(readFileSync(new URL('page.ts', import.meta.url), 'utf8'));
+
 // Replacer functions, since a replacement string expands `$&` and its kin. `<` is escaped so a `</script>` in the
 // data cannot end the page's script.
-export const fillPage = (template: string, title: string, intro: string, data: PageData): string => template
+export const fillPage = (template: string, title: string, intro: string, data: PageData, script: string): string => template
   .replaceAll('__TITLE__', () => esc(title))
   .replace('__INTRO__', () => esc(intro))
-  .replace('/*__DATA__*/null', () => JSON.stringify(data).replace(/</g, '\\u003c'));
+  .replace('/*__DATA__*/null', () => JSON.stringify(data).replace(/</g, '\\u003c'))
+  .replace('/*__PAGE__*/', () => script);
 
 const isChartsModule = (mod: unknown): mod is ChartsModule =>
   typeof mod === 'object' && mod !== null && 'CHARTS' in mod && Array.isArray(mod.CHARTS);
@@ -133,7 +136,7 @@ export async function build(env: NodeJS.ProcessEnv, outArg: string | undefined):
     if (!existsSync(`${out}/${img}`)) execFileSync('magick', [source, '-resize', '50%', '-quality', '80', `${out}/${img}`]);
   }
   const template = readFileSync(new URL('template.html', import.meta.url), 'utf8');
-  writeFileSync(`${out}/flowchart.html`, fillPage(template, title, intro, { charts, checks: parseChecks(readLogs(run)) }));
+  writeFileSync(`${out}/flowchart.html`, fillPage(template, title, intro, { charts, checks: parseChecks(readLogs(run)) }, pageScript()));
   writeFileSync(`${out}/files.json`, JSON.stringify([...images.keys()]));
   const missing = missingScreens(charts);
   return `${String(images.size)} images; missing: ${missing.length ? missing.join(', ') : 'none'}`;

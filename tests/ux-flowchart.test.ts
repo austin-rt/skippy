@@ -6,9 +6,10 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  build, esc, fillPage, indexShots, logFiles, missingScreens, parseChecks, pickShot, planCharts, shotRef,
+  build, fillPage, indexShots, logFiles, missingScreens, pageScript, parseChecks, pickShot, planCharts, shotRef,
   type BuiltChart, type Chart, type Shots,
 } from '../skills/ux-flowchart/build.ts';
+import { esc } from '../skills/ux-flowchart/page.ts';
 
 const BUILD = fileURLToPath(new URL('../skills/ux-flowchart/build.ts', import.meta.url));
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-ux-flowchart-')));
@@ -166,35 +167,56 @@ void describe('missingScreens', () => {
 });
 
 void describe('fillPage', () => {
-  const template = '<title>__TITLE__</title><h1>__TITLE__</h1><p>__INTRO__</p><script>const DATA = /*__DATA__*/null;</script>';
+  const template = '<title>__TITLE__</title><h1>__TITLE__</h1><p>__INTRO__</p><script>const DATA = /*__DATA__*/null;</script>'
+    + '<script type="module">/*__PAGE__*/</script>';
+
+  void it("puts the page's script in", () => {
+    assert.ok(fillPage(template, '', '', { charts: [], checks: {} }, 'start(DATA);').includes('<script type="module">start(DATA);</script>'));
+  });
+
+  void it("keeps a $& in the page's script as written", () => {
+    assert.ok(fillPage(template, '', '', { charts: [], checks: {} }, "s.replace(x, '$&')").includes("<script type=\"module\">s.replace(x, '$&')</script>"));
+  });
 
   void it('puts the escaped title in every place the template names it', () => {
-    assert.equal(fillPage(template, 'A & B', '', { charts: [], checks: {} }).split('A &amp; B').length, 3);
+    assert.equal(fillPage(template, 'A & B', '', { charts: [], checks: {} }, '').split('A &amp; B').length, 3);
   });
 
   void it('puts the escaped intro in', () => {
-    assert.match(fillPage(template, '', 'Made-up <data>', { charts: [], checks: {} }), /<p>Made-up &lt;data&gt;<\/p>/);
+    assert.match(fillPage(template, '', 'Made-up <data>', { charts: [], checks: {} }, ''), /<p>Made-up &lt;data&gt;<\/p>/);
   });
 
   void it('puts the data in as JSON', () => {
-    assert.match(fillPage(template, '', '', { charts: [], checks: { start: ['ok'] } }), /const DATA = \{"charts":\[\],"checks":\{"start":\["ok"\]\}\};/);
+    assert.match(fillPage(template, '', '', { charts: [], checks: { start: ['ok'] } }, ''), /const DATA = \{"charts":\[\],"checks":\{"start":\["ok"\]\}\};/);
   });
 
   void it('keeps a $& in the intro as typed', () => {
-    assert.match(fillPage(template, '', 'Costs $& more', { charts: [], checks: {} }), /<p>Costs \$&amp; more<\/p>/);
+    assert.match(fillPage(template, '', 'Costs $& more', { charts: [], checks: {} }, ''), /<p>Costs \$&amp; more<\/p>/);
   });
 
   void it('keeps a $& in the title as typed, in every place', () => {
-    assert.equal(fillPage(template, 'Costs $& more', '', { charts: [], checks: {} }).split('Costs $&amp; more').length, 3);
+    assert.equal(fillPage(template, 'Costs $& more', '', { charts: [], checks: {} }, '').split('Costs $&amp; more').length, 3);
   });
 
   void it("keeps a $' in the data as typed", () => {
-    assert.ok(fillPage(template, '', '', { charts: [builtChart("it's $' off")], checks: {} }).includes(`"label":"it's $' off","img"`));
+    assert.ok(fillPage(template, '', '', { charts: [builtChart("it's $' off")], checks: {} }, '').includes(`"label":"it's $' off","img"`));
   });
 
   void it('escapes < in the data, so a </script> in a label cannot end the script', () => {
-    const page = fillPage(template, '', '', { charts: [builtChart('</script><b>x')], checks: {} });
+    const page = fillPage(template, '', '', { charts: [builtChart('</script><b>x')], checks: {} }, '');
     assert.ok(page.includes('"label":"\\u003c/script>\\u003cb>x"'));
+  });
+});
+
+void describe('pageScript', () => {
+  void it('is page.ts as plain JavaScript a browser can run as a module', () => {
+    const file = path.join(base, 'page.mjs');
+    fs.writeFileSync(file, pageScript());
+    assert.equal(spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' }).status, 0);
+  });
+
+  void it('holds no </script that would end the inline script early', () => {
+    assert.doesNotMatch(pageScript(), /<\/script/i);
   });
 });
 
