@@ -56,6 +56,6 @@ One flowchart per environment: the local one for approval, then dev's, then prod
 
 ## Prod
 
-- A full flow and regression run on prod may send messages, where the flow needs it.
+- A full flow and regression run on prod may send messages, where the flow needs it. Each message a prod run sends needs the developer's go first, and goes only to the fixed test addresses.
 - It ends with a cleanup step. Check that every conversation the run opened behaved right in the desk app, then clear them so nobody else sees them.
-- Test traffic uses fixed test addresses, made as aliases of hello@example.com, so it can be routed to a prod test inbox with the bot off.
+- Test traffic uses fixed test addresses, made as aliases of one address the team owns, so it can be routed apart from real customers. That routing must exist before a prod pass. These addresses are the one exception to made-up emails.

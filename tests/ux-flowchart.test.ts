@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  build, esc, fillPage, indexShots, missingScreens, parseChecks, pickShot, planCharts, shotRef,
+  build, esc, fillPage, indexShots, logFiles, missingScreens, parseChecks, pickShot, planCharts, shotRef,
   type BuiltChart, type Chart, type Shots,
 } from '../skills/ux-flowchart/build.ts';
 
@@ -103,6 +103,16 @@ void describe('planCharts', () => {
     assert.equal(charts[0]?.nodes[0]?.flow, 'start');
   });
 
+  void it('names the image after the ref that has a screenshot, not the first ref', () => {
+    const { charts } = planCharts([chart([{ id: 'open', refs: ['start/gone', 'start/open'], label: 'Open' }])], 'run', shots);
+    assert.deepEqual(charts[0]?.nodes[0]?.img, { 'phone-light': 'img/start--open--phone-light.webp' });
+  });
+
+  void it('sets flow from the ref that has a screenshot, not the first ref', () => {
+    const { charts } = planCharts([chart([{ id: 'open', refs: ['code/gone', 'start/open'], label: 'Open' }])], 'run', shots);
+    assert.equal(charts[0]?.nodes[0]?.flow, 'start');
+  });
+
   void it('leaves flow off a node with no screenshot', () => {
     const { charts } = planCharts([chart([{ id: 'gone', refs: 'start/gone', label: 'Gone' }])], 'run', shots);
     assert.equal('flow' in (charts[0]?.nodes[0] ?? {}), false);
@@ -130,6 +140,12 @@ void describe('parseChecks', () => {
 
   void it("starts each log with no flow, so a log's opening lines do not join the last log's flow", () => {
     assert.deepEqual(parseChecks(['== start\none', 'orphan\n== start\ntwo']), { start: ['one', 'two'] });
+  });
+});
+
+void describe('logFiles', () => {
+  void it('keeps only log*.txt files, in name order', () => {
+    assert.deepEqual(logFiles(['log-2.txt', 'notes.txt', 'log-1.txt']), ['log-1.txt', 'log-2.txt']);
   });
 });
 

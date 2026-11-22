@@ -111,10 +111,13 @@ function readShots(run: string): Shots {
   return { 'phone-light': at('phone-light'), 'phone-dark': at('phone-dark'), 'desktop-light': at('desktop-light'), 'desktop-dark': at('desktop-dark') };
 }
 
+/** The run's log files among a folder's file names, in name order, so their checks keep the order the run wrote them. */
+export const logFiles = (names: readonly string[]): string[] => names.filter((f) => /^log.*\.txt$/.test(f)).sort();
+
 function readLogs(run: string): string[] {
   const dir = `${run}/phone-light`;
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((f) => /^log.*\.txt$/.test(f)).sort().map((f) => readFileSync(`${dir}/${f}`, 'utf8'));
+  return logFiles(readdirSync(dir)).map((f) => readFileSync(`${dir}/${f}`, 'utf8'));
 }
 
 /** Writes `<out>/flowchart.html`, `<out>/files.json` and the images, and says how many images and which screens are missing. */
