@@ -1,0 +1,61 @@
+---
+name: ux-flowchart
+description: >-
+  Build a UX flowchart artifact for a feature, where every screen is a real
+  screenshot taken before and after each interaction, light and dark, phone and
+  desktop, joined by labeled arrows that show the direction of the flow and
+  where it branches, with every possible ending reached. Also sets the order new
+  features are built in, from artifact mockups to local, dev and prod passes.
+  Use whenever a feature or a UI change needs to be shown working, on "ux
+  flowchart", "flow chart", "flowchart artifact", "every possible ending",
+  "every screen before and after", "trace every flow", "show me what the
+  interactions do", and when a feature reaches its local, dev or prod pass.
+targets:
+  - '*'
+---
+Version 2026-11-22.
+
+## The order new features are built in
+
+Build every new feature in this order.
+
+1. Plan the UI with artifact mockups, before any code.
+2. Build the UI locally, then make a UX flowchart artifact from the local run that contains every possible ending.
+3. Get the developer's approval on that flowchart.
+4. Merge, and repeat the run and the flowchart on dev. If dev matches local, it is approved.
+5. Merge the release, and repeat it on prod.
+
+Iterate locally until each flow gets a full clean pass, then merge it all once and replicate the clean pass on dev. A point the developer raises during review is taken out of the pull request at once.
+
+## What the flowchart shows
+
+- Every screen before and after each interaction. When the feature asks a question with Yes and No, the chart has the question with both buttons showing, the press, and the answered state. The same goes for every button, field, key press, error and its recovery, close, Escape and reload.
+- Every screen light and dark, before and after every interaction, at phone and desktop width: four views, phone light, phone dark, desktop light and desktop dark, switched by one control at the top.
+- Every flow traced out and labeled, with arrows showing the direction of the flow and where it branches: an explore chart of screenshots joined by arrows.
+  - Each screen is a node holding its screenshot, and selecting it opens the screenshot full size.
+  - Each arrow names the interaction that leads from one screen to the next, in the user's words ("Select Continue here", "Press Escape", "Type a wrong code").
+  - A screen with more than one way on gets one arrow per way, drawn in the branch color, with an "N ways on" mark on the node. Both outcomes of every branch are run and shown: an empty and a filled field, a wrong and a right code, Yes and No, a failed and a sent message.
+  - Related screens are grouped into labeled clusters (Opening, Email step, Code step).
+  - Paths that are plain chains with no branch go on their own charts, so the main chart stays readable.
+- Every ending is reached: each path runs until it stops, whether that's a success, an error the user can't get past, a close or a hand-off to another tab.
+- A "What the run checked" list under each chart, taken from the run's log.
+- Made-up names, emails and lines only. Say so in the page's opening line.
+
+## How to build it
+
+The build script is `build.ts` in this skill's own folder, written `<skill>/build.ts` below, wherever the agent installed the skill. It reads `template.html` from the same folder. Node 24 or newer runs it as it is.
+
+1. **List the flows from the feature, not from memory.** Read the diff and the screens it touches. Write down every path to every ending and every branch on the way, the error and the recovery paths included.
+2. **Drive the real app.** A script may drive the browser or device (Playwright on web, the `ui-testing` skill on iOS and Android), with real input only: clicks, taps, typing, keys. It saves one screenshot per screen at each of the four views as `<RUN>/<view>/<flow>--<NN>-<step>.png`, for example `phone-light/code-wrong-and-resend--03-wrong-code.png`. It also writes `<RUN>/phone-light/log.txt` with a `== <flow>` line before each flow's checks.
+3. **Look at every screenshot yourself before publishing.** A script takes the shots, and a script can miss what is wrong in them. You read each one, and anything wrong goes back to the code, not into the chart.
+4. **Describe the charts** in a `charts.ts` that exports `CHARTS`, typed with the `Chart` type `<skill>/build.ts` exports: nodes (id, the `flow/step` screenshots, the label, its cluster) and edges (from, to, the interaction).
+5. **Build the page:** `RUN=<run folder> CHARTS=<charts.ts> TITLE='<name>' INTRO='<one paragraph>' node "<skill>/build.ts" <out folder>`. It turns the screenshots into half-size WebP images with ImageMagick (`magick`), lays the charts out in the browser with dagre for whichever view is picked, writes `<out>/flowchart.html` and `<out>/files.json`, and lists every screen missing at a view. A screen that exists only at some views is marked `optional: true`, and its arrows join across it where it's missing. Every other missing screen is a gap in the run: fix the run, not the chart.
+6. **Publish** with the Artifact tool, following its page contract (load `artifact-design` first): the page is `flowchart.html`, and the images go through `files`, at most 255 a publish. Publish the rest to the same artifact `url` in further publishes until `files.json` is all up. Give the link.
+
+One flowchart per environment: the local one for approval, then dev's, then prod's. Each gets its own artifact, so they can be compared side by side.
+
+## Prod
+
+- A full flow and regression run on prod may send messages, where the flow needs it.
+- It ends with a cleanup step. Check that every conversation the run opened behaved right in the desk app, then clear them so nobody else sees them.
+- Test traffic uses fixed test addresses, made as aliases of hello@example.com, so it can be routed to a prod test inbox with the bot off.

@@ -1,0 +1,139 @@
+// Builds a UX flowchart page from a run's screenshots: each screen a node, each interaction a labeled arrow,
+// branches as separate arrows, laid out in the browser with dagre for whichever of the four views is picked.
+//
+//   RUN=<run folder> CHARTS=<charts.ts> TITLE='<page name>' INTRO='<one paragraph>' node build.ts <out folder>
+//
+// RUN holds one folder per view (phone-light, phone-dark, desktop-light, desktop-dark) of screenshots named
+// <flow>--<NN>-<step>.png, and optionally phone-light/log*.txt with a "== <flow>" line before each flow's checks.
+// CHARTS is a module exporting CHARTS: Chart[] (types below), [{ id, title, about, clusters: { key: 'Label' }, nodes, edges }], where
+//   node = { id, refs: 'flow/step' or ['flow/step', ...] (the first present at a view is used), label,
+//            c: cluster key, note: a line under the label, optional: true for a screen some views don't have }
+//   edge = { from, to, label: the interaction in the user's words }
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export type View = 'phone-light' | 'phone-dark' | 'desktop-light' | 'desktop-dark';
+const VIEWS: readonly View[] = ['phone-light', 'phone-dark', 'desktop-light', 'desktop-dark'];
+export interface ChartNode { id: string; refs: string | readonly string[]; label: string; c?: string; note?: string; optional?: boolean }
+export interface ChartEdge { from: string; to: string; label: string }
+export interface Chart { id: string; title: string; about: string; clusters: Record<string, string>; nodes: ChartNode[]; edges: ChartEdge[] }
+export interface BuiltNode extends Omit<ChartNode, 'refs'> { img: Partial<Record<View, string>>; flow?: string }
+export interface BuiltChart extends Omit<Chart, 'nodes'> { nodes: BuiltNode[] }
+/** Each view's screenshots, from `flow/step` to the file name. */
+export type Shots = Readonly<Record<View, ReadonlyMap<string, string>>>;
+/** The built charts, and each image they show with the screenshot it is made from, in the order first shown. */
+export interface Plan { charts: BuiltChart[]; images: Map<string, string> }
+export interface PageData { charts: BuiltChart[]; checks: Record<string, string[]> }
+interface ChartsModule { CHARTS: Chart[] }
+
+const SHOT = /^(.+)--\d+-(.+)\.png$/;
+const MARK = /^== (.+)$/;
+
+export const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** The `flow/step` a screenshot named `<flow>--<NN>-<step>.png` shows, or null for any other file. */
+export const shotRef = (file: string): string | null => (SHOT.test(file) ? file.replace(SHOT, '$1/$2') : null);
+
+export function indexShots(files: readonly string[]): Map<string, string> {
+  const shots = new Map<string, string>();
+  for (const file of files) {
+    const ref = shotRef(file);
+    if (ref !== null) shots.set(ref, file);
+  }
+  return shots;
+}
+
+/** The first of a node's refs that has a screenshot, with its file name. */
+export function pickShot(refs: string | readonly string[], shots: ReadonlyMap<string, string>): [string, string] | null {
+  for (const ref of [refs].flat()) {
+    const file = shots.get(ref);
+    if (file !== undefined) return [ref, file];
+  }
+  return null;
+}
+
+export function planCharts(charts: readonly Chart[], run: string, shots: Shots): Plan {
+  const images = new Map<string, string>();
+  const built = charts.map((chart) => ({
+    ...chart,
+    nodes: chart.nodes.map(({ refs, ...rest }) => {
+      const node: BuiltNode = { ...rest, img: {} };
+      for (const view of VIEWS) {
+        const shot = pickShot(refs, shots[view]);
+        if (shot === null) continue;
+        const [ref, file] = shot;
+        const img = `img/${ref.replace('/', '--')}--${view}.webp`;
+        images.set(img, `${run}/${view}/${file}`);
+        node.img[view] = img;
+        node.flow = ref.slice(0, ref.indexOf('/'));
+      }
+      return node;
+    }),
+  }));
+  return { charts: built, images };
+}
+
+/** What the run checked, by flow: each log's lines after a `== <flow>` line, with the time prefix taken off. */
+export function parseChecks(logs: readonly string[]): Record<string, string[]> {
+  const checks: Record<string, string[]> = {};
+  for (const log of logs) {
+    let flow = '';
+    for (const raw of log.split('\n')) {
+      const line = raw.replace(/^[0-9.]+s /, '');
+      if (MARK.test(line)) {
+        flow = line.slice('== '.length);
+        continue;
+      }
+      if (flow && line.trim()) (checks[flow] ??= []).push(line);
+    }
+  }
+  return checks;
+}
+
+/** Each screen with no screenshot at a view, as `<chart>/<node>@<view>`, leaving out screens marked optional. */
+export const missingScreens = (charts: readonly BuiltChart[]): string[] =>
+  charts.flatMap((c) => c.nodes.flatMap((nd) => VIEWS.filter((v) => !nd.img[v] && !nd.optional).map((v) => `${c.id}/${nd.id}@${v}`)));
+
+// Replacer functions, since a replacement string expands `$&` and its kin. `<` is escaped so a `</script>` in the
+// data cannot end the page's script.
+export const fillPage = (template: string, title: string, intro: string, data: PageData): string => template
+  .replaceAll('__TITLE__', () => esc(title))
+  .replace('__INTRO__', () => esc(intro))
+  .replace('/*__DATA__*/null', () => JSON.stringify(data).replace(/</g, '\\u003c'));
+
+const isChartsModule = (mod: unknown): mod is ChartsModule =>
+  typeof mod === 'object' && mod !== null && 'CHARTS' in mod && Array.isArray(mod.CHARTS);
+
+function readShots(run: string): Shots {
+  const at = (view: View): Map<string, string> => indexShots(existsSync(`${run}/${view}`) ? readdirSync(`${run}/${view}`) : []);
+  return { 'phone-light': at('phone-light'), 'phone-dark': at('phone-dark'), 'desktop-light': at('desktop-light'), 'desktop-dark': at('desktop-dark') };
+}
+
+function readLogs(run: string): string[] {
+  const dir = `${run}/phone-light`;
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => /^log.*\.txt$/.test(f)).sort().map((f) => readFileSync(`${dir}/${f}`, 'utf8'));
+}
+
+/** Writes `<out>/flowchart.html`, `<out>/files.json` and the images, and says how many images and which screens are missing. */
+export async function build(env: NodeJS.ProcessEnv, outArg: string | undefined): Promise<string> {
+  const { RUN: run, CHARTS: chartsPath, TITLE: title = 'Flowchart', INTRO: intro = '' } = env;
+  const out = resolve(outArg ?? '.');
+  if (!run || !chartsPath) throw new Error('RUN and CHARTS are required');
+  const mod: unknown = await import(pathToFileURL(resolve(chartsPath)).href);
+  if (!isChartsModule(mod)) throw new Error(`${chartsPath} must export CHARTS, a Chart[]`);
+  const { charts, images } = planCharts(mod.CHARTS, run, readShots(run));
+  mkdirSync(`${out}/img`, { recursive: true });
+  for (const [img, source] of images) {
+    if (!existsSync(`${out}/${img}`)) execFileSync('magick', [source, '-resize', '50%', '-quality', '80', `${out}/${img}`]);
+  }
+  const template = readFileSync(new URL('template.html', import.meta.url), 'utf8');
+  writeFileSync(`${out}/flowchart.html`, fillPage(template, title, intro, { charts, checks: parseChecks(readLogs(run)) }));
+  writeFileSync(`${out}/files.json`, JSON.stringify([...images.keys()]));
+  const missing = missingScreens(charts);
+  return `${String(images.size)} images; missing: ${missing.length ? missing.join(', ') : 'none'}`;
+}
+
+if (import.meta.main) console.log(await build(process.env, process.argv[2]));

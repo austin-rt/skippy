@@ -1,0 +1,192 @@
+<title>__TITLE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: a toolbar over pannable flowchart canvases, one per chart; screens are nodes, interactions are labeled arrows. */
+:root {
+  --bg: #f3f5f2; --surface: #ffffff; --fg: #18201c; --muted: #5a665f; --line: #d5dbd3;
+  --arrow: #3d4a43; --branch: #b4540f; --cluster: #e8ece6; --accent: #2f6b4f; --focus: #2457c5;
+  --display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --body: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #101412; --surface: #1a1f1c; --fg: #e6ebe7; --muted: #98a39c; --line: #2c3430;
+  --arrow: #b7c2bb; --branch: #f0a35e; --cluster: #161b18; --accent: #7cc79d; --focus: #8fb0ff; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #101412; --surface: #1a1f1c; --fg: #e6ebe7; --muted: #98a39c; --line: #2c3430;
+  --arrow: #b7c2bb; --branch: #f0a35e; --cluster: #161b18; --accent: #7cc79d; --focus: #8fb0ff; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 24px 64px; }
+.wrap { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+h1, h2 { font-family: var(--display); margin: 0; text-wrap: balance; }
+h1 { font-size: 28px; } h2 { font-size: 21px; }
+p { margin: 0; max-width: 72ch; }
+.sub, .about { color: var(--muted); }
+a { color: var(--focus); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); padding-block: 10px;
+  display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; border-bottom: 1px solid var(--line); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button, .zoom button { font: inherit; font-size: 13px; color: var(--fg); background: none; border: 0; padding: 7px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.zoom { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.zoom output { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 42px; text-align: center; color: var(--muted); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); align-items: center; }
+.legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--arrow); vertical-align: middle; margin-right: 6px; }
+.legend i.b { border-color: var(--branch); }
+.toc { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 14px; }
+.chart { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 70px; }
+.stage { overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); max-height: 86vh; }
+.sizer { position: relative; }
+.canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.canvas svg { position: absolute; inset: 0; overflow: visible; }
+.cluster rect { fill: var(--cluster); stroke: var(--line); }
+.cluster text { fill: var(--muted); font: 600 15px var(--display); letter-spacing: .04em; text-transform: uppercase; }
+.edge path { fill: none; stroke: var(--arrow); stroke-width: 2; }
+.edge.branch path { stroke: var(--branch); }
+.elabel { position: absolute; transform: translate(-50%, -50%); font-size: 12px; line-height: 1.25; padding: 3px 8px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--arrow); color: var(--fg); white-space: nowrap; }
+.elabel.branch { border-color: var(--branch); }
+.node { position: absolute; display: flex; flex-direction: column; gap: 4px; }
+.node .cap { font-size: 12px; font-weight: 600; display: flex; gap: 6px; align-items: baseline; justify-content: space-between; }
+.node .split { font-size: 11px; font-weight: 500; color: var(--branch); white-space: nowrap; }
+.node .note { font-size: 11px; color: var(--muted); }
+.node a { display: block; }
+.node img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.node .miss { border: 1px dashed var(--branch); border-radius: 6px; color: var(--branch); font-size: 12px; display: grid; place-items: center; text-align: center; padding: 8px; }
+details.checks { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
+details.checks summary { cursor: pointer; font-weight: 500; }
+details.checks h3 { font: 600 13px var(--body); margin: 10px 0 4px; }
+details.checks ul { margin: 0; padding-left: 18px; color: var(--muted); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) { .canvas { transition: transform .15s ease-out; } }
+</style>
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:10px">
+    <h1>__TITLE__</h1>
+    <p class="sub">__INTRO__ Each box is a screen exactly as the run saw it, and each arrow names the interaction that leads to the next screen, so every interaction has its screen before and after. Orange arrows leave a screen that branches. Select a screen to open it full size.</p>
+    <nav class="toc" aria-label="Charts" id="toc"></nav>
+  </header>
+  <div class="bar">
+    <div class="seg" role="group" aria-label="View" id="views"></div>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button type="button" id="zout" aria-label="Zoom out">−</button><output id="zval">100%</output><button type="button" id="zin" aria-label="Zoom in">+</button><button type="button" id="zfit">Fit width</button>
+    </div>
+    <div class="legend"><span><i></i>Next screen</span><span><i class="b"></i>One of several ways from a screen</span></div>
+  </div>
+  <div id="charts" style="display:flex;flex-direction:column;gap:40px"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dagre/0.8.5/dagre.min.js"></script>
+<script>
+const DATA = /*__DATA__*/null;
+const VIEWS = [['phone-light', 'Phone light'], ['phone-dark', 'Phone dark'], ['desktop-light', 'Desktop light'], ['desktop-dark', 'Desktop dark']];
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+let view = VIEWS.some(([v]) => v === store.get('view')) ? store.get('view') : 'phone-light';
+let zoom = null;
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const viewsEl = document.getElementById('views');
+viewsEl.innerHTML = VIEWS.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === view}">${l}</button>`).join('');
+viewsEl.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  view = b.dataset.v; store.set('view', view);
+  viewsEl.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.v === view)));
+  renderAll();
+});
+document.getElementById('toc').innerHTML = DATA.charts.map((c) => `<a href="#${c.id}">${esc(c.title)}</a>`).join('');
+
+// A view-only screen (one that exists in some views and not others) is left out where it has no screenshot,
+// and its arrows are joined so the path stays whole.
+function graphFor(chart) {
+  const present = new Set(chart.nodes.filter((nd) => nd.img[view] || !nd.optional).map((nd) => nd.id));
+  let edges = chart.edges.slice();
+  for (const nd of chart.nodes) {
+    if (present.has(nd.id)) continue;
+    const ins = edges.filter((x) => x.to === nd.id), outs = edges.filter((x) => x.from === nd.id);
+    edges = edges.filter((x) => x.to !== nd.id && x.from !== nd.id);
+    for (const i of ins) for (const o of outs) edges.push({ from: i.from, to: o.to, label: i.label === o.label ? o.label : `${i.label}, then ${o.label.toLowerCase()}` });
+  }
+  edges = edges.filter((x) => present.has(x.from) && present.has(x.to));
+  return { nodes: chart.nodes.filter((nd) => present.has(nd.id)), edges };
+}
+
+function render(chart, host) {
+  const phone = view.startsWith('phone');
+  const W = phone ? 200 : 380, IMG_H = phone ? Math.round(W * 844 / 390) : Math.round(W * 800 / 1280), H = IMG_H + 40;
+  const { nodes, edges } = graphFor(chart);
+  const g = new dagre.graphlib.Graph({ compound: true, multigraph: true });
+  g.setGraph({ rankdir: 'TB', nodesep: 60, ranksep: 70, edgesep: 30, marginx: 30, marginy: 30 });
+  g.setDefaultEdgeLabel(() => ({}));
+  for (const [id, label] of Object.entries(chart.clusters)) g.setNode(`c:${id}`, { label, clusterLabelPos: 'top', paddingTop: 30 });
+  for (const nd of nodes) { g.setNode(nd.id, { width: W, height: H + (nd.note ? 16 : 0) }); if (nd.c) g.setParent(nd.id, `c:${nd.c}`); }
+  const outCount = {};
+  edges.forEach((x) => { outCount[x.from] = (outCount[x.from] ?? 0) + 1; });
+  edges.forEach((x, i) => g.setEdge(x.from, x.to, { label: x.label, width: x.label.length * 6.6 + 20, height: 24, labelpos: 'c' }, `e${i}`));
+  dagre.layout(g);
+  const gw = g.graph().width, gh = g.graph().height;
+
+  let svg = `<svg width="${gw}" height="${gh}" viewBox="0 0 ${gw} ${gh}" aria-hidden="true"><defs>
+    <marker id="ah-${chart.id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--arrow)"/></marker>
+    <marker id="ahb-${chart.id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--branch)"/></marker></defs>`;
+  for (const id of Object.keys(chart.clusters)) {
+    const c = g.node(`c:${id}`); if (!c || !c.width) continue;
+    svg += `<g class="cluster"><rect x="${c.x - c.width / 2 - 14}" y="${c.y - c.height / 2 - 34}" width="${c.width + 28}" height="${c.height + 48}" rx="14"/><text x="${c.x - c.width / 2}" y="${c.y - c.height / 2 - 12}">${esc(c.label)}</text></g>`;
+  }
+  let labels = '';
+  g.edges().forEach((ref) => {
+    const ed = g.edge(ref), branch = outCount[ref.v] > 1;
+    const pts = ed.points;
+    let d = `M${pts[0].x},${pts[0].y}`;
+    for (let i = 1; i < pts.length - 1; i++) { const p = pts[i], q = pts[i + 1]; d += ` Q${p.x},${p.y} ${(p.x + q.x) / 2},${(p.y + q.y) / 2}`; }
+    d += ` L${pts[pts.length - 1].x},${pts[pts.length - 1].y}`;
+    svg += `<g class="edge${branch ? ' branch' : ''}"><path d="${d}" marker-end="url(#${branch ? 'ahb' : 'ah'}-${chart.id})"/></g>`;
+    labels += `<div class="elabel${branch ? ' branch' : ''}" style="left:${ed.x}px;top:${ed.y}px">${esc(ed.label)}</div>`;
+  });
+  svg += '</svg>';
+  let boxes = '';
+  for (const nd of nodes) {
+    const p = g.node(nd.id), src = nd.img[view];
+    const split = outCount[nd.id] > 1 ? `<span class="split">${outCount[nd.id]} ways on</span>` : '';
+    const body = src
+      ? `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${esc(nd.label)}, ${esc(view.replace('-', ' '))}" width="${W}" height="${IMG_H}" loading="lazy"></a>`
+      : `<div class="miss" style="height:${IMG_H}px">Not reached at this view</div>`;
+    boxes += `<div class="node" style="left:${p.x - W / 2}px;top:${p.y - p.height / 2}px;width:${W}px"><div class="cap"><span>${esc(nd.label)}</span>${split}</div>${nd.note ? `<div class="note">${esc(nd.note)}</div>` : ''}${body}</div>`;
+  }
+  host.innerHTML = `<div class="sizer"><div class="canvas" style="width:${gw}px;height:${gh}px">${svg}${labels}${boxes}</div></div>`;
+  host.dataset.w = gw; host.dataset.h = gh;
+}
+
+function applyZoom() {
+  document.querySelectorAll('.stage').forEach((st) => {
+    const w = Number(st.dataset.w), h = Number(st.dataset.h);
+    const z = zoom ?? Math.min(1, (st.clientWidth - 2) / w);
+    st.querySelector('.canvas').style.transform = `scale(${z})`;
+    const s = st.querySelector('.sizer'); s.style.width = `${w * z}px`; s.style.height = `${h * z}px`;
+  });
+  const first = document.querySelector('.stage');
+  document.getElementById('zval').textContent = zoom === null ? 'Fit' : `${Math.round(zoom * 100)}%`;
+  void first;
+}
+function renderAll() {
+  const charts = document.getElementById('charts');
+  if (!charts.children.length) {
+    charts.innerHTML = DATA.charts.map((c) => {
+      const flows = [...new Set(c.nodes.map((nd) => nd.flow).filter(Boolean))];
+      const checks = flows.filter((f) => DATA.checks[f]?.length).map((f) => `<h3>${esc(f)}</h3><ul>${DATA.checks[f].map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`).join('');
+      return `<section class="chart" id="${c.id}"><h2>${esc(c.title)}</h2><p class="about">${esc(c.about)}</p>
+        <div class="stage" data-chart="${c.id}" tabindex="0" aria-label="${esc(c.title)} flowchart"></div>
+        ${checks ? `<details class="checks"><summary>What the run checked</summary>${checks}</details>` : ''}</section>`;
+    }).join('');
+  }
+  for (const c of DATA.charts) render(c, document.querySelector(`.stage[data-chart="${c.id}"]`));
+  applyZoom();
+}
+document.getElementById('zin').onclick = () => { zoom = Math.min(1.5, (zoom ?? 0.5) + 0.1); applyZoom(); };
+document.getElementById('zout').onclick = () => { zoom = Math.max(0.2, (zoom ?? 0.5) - 0.1); applyZoom(); };
+document.getElementById('zfit').onclick = () => { zoom = null; applyZoom(); };
+addEventListener('resize', () => { if (zoom === null) applyZoom(); });
+renderAll();
+</script>
+

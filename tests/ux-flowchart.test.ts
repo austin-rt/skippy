@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  build, esc, fillPage, indexShots, missingScreens, parseChecks, pickShot, planCharts, shotRef,
+  type BuiltChart, type Chart, type Shots,
+} from '../skills/ux-flowchart/build.ts';
+
+const BUILD = fileURLToPath(new URL('../skills/ux-flowchart/build.ts', import.meta.url));
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-ux-flowchart-')));
+after(() => {
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// magick stands in as a script that logs its arguments and writes the output file it is given last.
+const bin = path.join(base, 'bin');
+const magickLog = path.join(base, 'magick.log');
+fs.mkdirSync(bin);
+fs.writeFileSync(path.join(bin, 'magick'), '#!/bin/sh\necho "$@" >> "$MAGICK_LOG"\nfor last; do :; done\n: > "$last"\n', { mode: 0o755 });
+process.env['PATH'] = `${bin}${path.delimiter}${process.env['PATH'] ?? ''}`;
+process.env['MAGICK_LOG'] = magickLog;
+const magickCalls = (): string[] => (fs.existsSync(magickLog) ? fs.readFileSync(magickLog, 'utf8').trim().split('\n') : []);
+
+const EMPTY = new Map<string, string>();
+const noShots: Shots = { 'phone-light': EMPTY, 'phone-dark': EMPTY, 'desktop-light': EMPTY, 'desktop-dark': EMPTY };
+const chart = (nodes: Chart['nodes']): Chart => ({ id: 'main', title: 'Main', about: 'About', clusters: {}, nodes, edges: [] });
+const builtChart = (label: string): BuiltChart => ({ ...chart([]), nodes: [{ id: 'n', label, img: {} }] });
+
+let runs = 0;
+interface RunFiles { run: string; charts: string }
+/** A made-up run folder with one empty PNG per given `<view>/<file>`, a charts module and the given logs. */
+function makeRun(shots: string[], charts: string, logs: Record<string, string> = {}): RunFiles {
+  runs += 1;
+  const run = path.join(base, `run-${String(runs)}`);
+  for (const shot of shots) {
+    fs.mkdirSync(path.join(run, path.dirname(shot)), { recursive: true });
+    fs.writeFileSync(path.join(run, shot), '');
+  }
+  for (const [name, text] of Object.entries(logs)) fs.writeFileSync(path.join(run, 'phone-light', name), text);
+  const chartsFile = path.join(base, `charts-${String(runs)}.ts`);
+  fs.writeFileSync(chartsFile, charts);
+  return { run, charts: chartsFile };
+}
+const ONE_CHART = "export const CHARTS = [{ id: 'main', title: 'Main', about: 'About', clusters: {}, edges: [], "
+  + "nodes: [{ id: 'open', refs: 'start/open', label: 'Open' }] }];\n";
+
+void describe('esc', () => {
+  void it('escapes the four characters that break HTML text and attributes', () => {
+    assert.equal(esc('a & <b> "c"'), 'a &amp; &lt;b&gt; &quot;c&quot;');
+  });
+});
+
+void describe('shotRef', () => {
+  void it('reads flow and step from <flow>--<NN>-<step>.png', () => {
+    assert.equal(shotRef('code-wrong--03-wrong-code.png'), 'code-wrong/wrong-code');
+  });
+
+  void it('gives null for a file that is not a screenshot', () => {
+    assert.equal(shotRef('log.txt'), null);
+  });
+});
+
+void describe('indexShots', () => {
+  void it('maps each screenshot to its file and leaves other files out', () => {
+    assert.deepEqual([...indexShots(['start--01-open.png', 'log.txt'])], [['start/open', 'start--01-open.png']]);
+  });
+});
+
+void describe('pickShot', () => {
+  void it('takes the first ref that has a screenshot', () => {
+    const shots = new Map([['b/two', 'b--02-two.png']]);
+    assert.deepEqual(pickShot(['a/one', 'b/two'], shots), ['b/two', 'b--02-two.png']);
+  });
+
+  void it('gives null when no ref has a screenshot', () => {
+    assert.equal(pickShot('a/one', EMPTY), null);
+  });
+
+  void it('does not count a ref named like an Object key as present', () => {
+    assert.equal(pickShot('constructor', EMPTY), null);
+  });
+});
+
+void describe('planCharts', () => {
+  const shots: Shots = { ...noShots, 'phone-light': new Map([['start/open', 'start--01-open.png']]) };
+
+  void it('gives a node the image of each view that has its screenshot, and no other', () => {
+    const { charts } = planCharts([chart([{ id: 'open', refs: 'start/open', label: 'Open' }])], 'run', shots);
+    assert.deepEqual(charts[0]?.nodes[0]?.img, { 'phone-light': 'img/start--open--phone-light.webp' });
+  });
+
+  void it("sets a node's flow from its screenshot's ref", () => {
+    const { charts } = planCharts([chart([{ id: 'open', refs: 'start/open', label: 'Open' }])], 'run', shots);
+    assert.equal(charts[0]?.nodes[0]?.flow, 'start');
+  });
+
+  void it('leaves flow off a node with no screenshot', () => {
+    const { charts } = planCharts([chart([{ id: 'gone', refs: 'start/gone', label: 'Gone' }])], 'run', shots);
+    assert.equal('flow' in (charts[0]?.nodes[0] ?? {}), false);
+  });
+
+  void it('lists an image two nodes share once, with the screenshot it comes from', () => {
+    const nodes = [{ id: 'a', refs: 'start/open', label: 'A' }, { id: 'b', refs: 'start/open', label: 'B' }];
+    const { images } = planCharts([chart(nodes)], 'run', shots);
+    assert.deepEqual([...images], [['img/start--open--phone-light.webp', 'run/phone-light/start--01-open.png']]);
+  });
+});
+
+void describe('parseChecks', () => {
+  void it("files each line under the flow named above it, with the time prefix taken off", () => {
+    assert.deepEqual(parseChecks(['== start\n1.25s saw the form\nsent it']), { start: ['saw the form', 'sent it'] });
+  });
+
+  void it('drops lines before the first flow mark and blank lines', () => {
+    assert.deepEqual(parseChecks(['before\n== start\n\n  \nsaw it']), { start: ['saw it'] });
+  });
+
+  void it("starts each log with no flow, so a log's opening lines do not join the last log's flow", () => {
+    assert.deepEqual(parseChecks(['== start\none', 'orphan\n== start\ntwo']), { start: ['one', 'two'] });
+  });
+});
+
+void describe('missingScreens', () => {
+  void it('names each view a screen has no screenshot at', () => {
+    const charts: BuiltChart[] = [{ ...chart([]), nodes: [{ id: 'n', label: 'N', img: { 'phone-light': 'a', 'phone-dark': 'b', 'desktop-light': 'c' } }] }];
+    assert.deepEqual(missingScreens(charts), ['main/n@desktop-dark']);
+  });
+
+  void it('leaves out a screen marked optional', () => {
+    const charts: BuiltChart[] = [{ ...chart([]), nodes: [{ id: 'n', label: 'N', img: {}, optional: true }] }];
+    assert.deepEqual(missingScreens(charts), []);
+  });
+});
+
+void describe('fillPage', () => {
+  const template = '<title>__TITLE__</title><h1>__TITLE__</h1><p>__INTRO__</p><script>const DATA = /*__DATA__*/null;</script>';
+
+  void it('puts the escaped title in every place the template names it', () => {
+    assert.equal(fillPage(template, 'A & B', '', { charts: [], checks: {} }).split('A &amp; B').length, 3);
+  });
+
+  void it('puts the escaped intro in', () => {
+    assert.match(fillPage(template, '', 'Made-up <data>', { charts: [], checks: {} }), /<p>Made-up &lt;data&gt;<\/p>/);
+  });
+
+  void it('puts the data in as JSON', () => {
+    assert.match(fillPage(template, '', '', { charts: [], checks: { start: ['ok'] } }), /const DATA = \{"charts":\[\],"checks":\{"start":\["ok"\]\}\};/);
+  });
+
+  void it('keeps a $& in the intro as typed', () => {
+    assert.match(fillPage(template, '', 'Costs $& more', { charts: [], checks: {} }), /<p>Costs \$&amp; more<\/p>/);
+  });
+
+  void it('escapes < in the data, so a </script> in a label cannot end the script', () => {
+    const page = fillPage(template, '', '', { charts: [builtChart('</script><b>x')], checks: {} });
+    assert.ok(page.includes('"label":"\\u003c/script>\\u003cb>x"'));
+  });
+});
+
+void describe('build', () => {
+  void it('refuses a run with no RUN', async () => {
+    await assert.rejects(build({ CHARTS: 'charts.ts' }, base), /RUN and CHARTS are required/);
+  });
+
+  void it('refuses a run with no CHARTS', async () => {
+    await assert.rejects(build({ RUN: 'run' }, base), /RUN and CHARTS are required/);
+  });
+
+  void it('refuses a charts module that exports no CHARTS array', async () => {
+    const { run, charts } = makeRun([], 'export const CHARTS = {};\n');
+    await assert.rejects(build({ RUN: run, CHARTS: charts }, path.join(base, 'out-bad')), /must export CHARTS, a Chart\[\]/);
+  });
+
+  void it("says how many images it made and which screens are missing", async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png', 'phone-dark/start--01-open.png'], ONE_CHART);
+    assert.equal(await build({ RUN: run, CHARTS: charts }, path.join(base, 'out-count')),
+      '2 images; missing: main/open@desktop-light, main/open@desktop-dark');
+  });
+
+  void it('says none are missing when every view has its screen', async () => {
+    const views = ['phone-light', 'phone-dark', 'desktop-light', 'desktop-dark'];
+    const { run, charts } = makeRun(views.map((v) => `${v}/start--01-open.png`), ONE_CHART);
+    assert.equal(await build({ RUN: run, CHARTS: charts }, path.join(base, 'out-all')), '4 images; missing: none');
+  });
+
+  void it('lists the images in files.json', async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-files');
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'files.json'), 'utf8')), ['img/start--open--phone-light.webp']);
+  });
+
+  void it('makes each image with magick at half size', async () => {
+    const { run, charts } = makeRun(['desktop-dark/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-magick');
+    fs.rmSync(magickLog, { force: true });
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.deepEqual(magickCalls(), [`${run}/desktop-dark/start--01-open.png -resize 50% -quality 80 ${out}/img/start--open--desktop-dark.webp`]);
+  });
+
+  void it('does not remake an image the out folder already holds', async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-again');
+    await build({ RUN: run, CHARTS: charts }, out);
+    fs.rmSync(magickLog, { force: true });
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.deepEqual(magickCalls(), []);
+  });
+
+  void it("fills the skill's template with the title, the intro and what the logs checked", async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART, { 'log.txt': '== start\nsaw it' });
+    const out = path.join(base, 'out-page');
+    await build({ RUN: run, CHARTS: charts, TITLE: 'Sign-in flow', INTRO: 'Made-up data.' }, out);
+    const page = fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8');
+    assert.deepEqual([page.includes('<title>Sign-in flow</title>'), page.includes('Made-up data. Each box'), page.includes('"checks":{"start":["saw it"]}')], [true, true, true]);
+  });
+
+  void it('reads checks only from the log*.txt files', async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART, { 'notes.txt': '== start\nnot a check' });
+    const out = path.join(base, 'out-notes');
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.ok(fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8').includes('"checks":{}'));
+  });
+
+  void it('titles the page Flowchart and writes to the working folder when neither is given', async () => {
+    const { run, charts } = makeRun([], ONE_CHART);
+    const out = path.join(base, 'out-default');
+    fs.mkdirSync(out);
+    const cwd = process.cwd();
+    process.chdir(out);
+    try {
+      await build({ RUN: run, CHARTS: charts }, undefined);
+    } finally {
+      process.chdir(cwd);
+    }
+    assert.ok(fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8').includes('<title>Flowchart</title>'));
+  });
+});
+
+void describe('build.ts run as a script', () => {
+  void it('prints what it built', () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+    const done = spawnSync(process.execPath, [BUILD, path.join(base, 'out-script')], { env: { ...process.env, RUN: run, CHARTS: charts }, encoding: 'utf8' });
+    assert.equal(done.stdout, '1 images; missing: main/open@phone-dark, main/open@desktop-light, main/open@desktop-dark\n');
+  });
+});
