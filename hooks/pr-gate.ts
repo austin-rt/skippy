@@ -1,5 +1,4 @@
-// Holds a pull request into develop until the QA agent passed on its head commit (AGENTS.md, How changes get in). The
-// pull request's checks hold the coverage floor, so coverage-analyst is not a lens.
+// Holds a pull request into develop until the QA agent passed on its head commit (AGENTS.md, How changes get in).
 //
 // SubagentStop, for qa-tester: reads the report's last `tested: <checkout> <sha>` and
 // `verdict: <...>` lines and records the verdict for that commit, only when the checkout's HEAD is that commit and git
@@ -86,7 +85,7 @@ const refusal = (quoted: string, sha: string, gaps: string): PreToolUseOutput =>
   `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the QA agent passed on its `
   + `head commit ${sha.slice(0, 12)}, and ${gaps}. Commit everything, then run it on the checkout at that commit: `
   + `Agent(subagent_type: "${named('qa-tester')}", model: "sonnet"), ` + 'and fix what it finds. A fix is a new commit, so it runs '
-  + "again on it. The pull request's checks run the suite and the coverage floor, so neither runs here first.");
+  + 'again on it.');
 
 /** A gh pr command's options, with the long names standing for the short ones, and the pull request it names. */
 export function ghOptions(args: Words, valueOptions: ReadonlySet<string> = VALUE_OPTIONS,

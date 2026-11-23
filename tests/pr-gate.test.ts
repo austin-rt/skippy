@@ -122,12 +122,6 @@ void describe('what a commit still needs', () => {
     assert.equal(missing(FIRST, records), null);
   });
 
-  void it('needs no coverage-analyst verdict, since the pull request checks hold the coverage floor', () => {
-    record(stop('skippy:coverage-analyst', report(FIRST, 'FAIL')), records);
-    passQa(FIRST);
-    assert.equal(missing(FIRST, records), null);
-  });
-
   void it('counts BLOCKED as not passed', () => {
     record(stop('skippy:qa-tester', report(FIRST, 'BLOCKED')), records);
     assert.equal(missing(FIRST, records), 'qa-tester answered BLOCKED');

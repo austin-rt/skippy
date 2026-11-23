@@ -6,8 +6,8 @@ description: >-
   Measures test coverage by running the repository's own coverage command, maps
   each uncovered line and branch in the code in scope to owned logic, and
   reports every gap with the production bug a test there would catch, ranked
-  by risk, against the repository's coverage floor. Delegate when a pull
-  request's coverage check fails, or with `all` for a whole repository. It measures
+  by risk, against the repository's coverage floor. Delegate with `all` for
+  a whole repository. It measures
   and never edits: audit-tests judges the tests that exist and /refine-tests
   writes the missing ones.
 claudecode:
@@ -28,7 +28,7 @@ Default: the code changed on the current branch, `git diff <base>...HEAD` plus u
 
 ## Measure
 
-1. When the caller names a pull request, read the coverage output of its latest checks run (`gh run view <run id> --log`) in place of steps 2 and 3, since those checks already ran the command. Otherwise find the repository's own coverage command: its `README.md`, the `test` or coverage target in its `Makefile` or `package.json`, and the coverage step in `.github/workflows/`. Use that command and its floors, never one of your own.
+1. Find the repository's own coverage command: its `README.md`, the `test` or coverage target in its `Makefile` or `package.json`, and the coverage step in `.github/workflows/`. Use that command and its floors, never one of your own.
 2. Before running it, check what it starts. When it starts Docker, a browser, a simulator or Metro, or takes longer than a minute, do not run it, since the machine is shared. Report the command and what it starts, and stop. The caller runs it or names a narrower command, and you read its output.
 3. Run it. It may write coverage output the repository ignores. Write nothing else, and when the output lands somewhere `git status` shows, report that.
 4. Read the result per file: the line, branch and function counts and the uncovered lines (`coverage-summary.json`, `lcov.info`, `coverage.json` or the runner's text table).
