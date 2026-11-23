@@ -59,6 +59,8 @@ void describe('an Agent call', () => {
     definition(path.join(home, '.claude', 'agents'), 'home-agent', '---\nname: home-agent\nmodel:\n  sonnet\n---\n');
     assert.equal(agent({ subagent_type: 'repo-agent' }), undefined);
     assert.equal(agent({ subagent_type: 'home-agent' }), undefined);
+    definition(path.join(repo, '.claude', 'agents'), 'crlf-agent', '---\r\nname: crlf-agent\r\nmodel: haiku\r\n---\r\n');
+    assert.equal(agent({ subagent_type: 'crlf-agent' }), undefined);
   });
 
   void it('is refused when the definition sets no model, has no frontmatter, or is missing', () => {

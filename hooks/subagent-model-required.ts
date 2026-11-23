@@ -32,7 +32,9 @@ export function definitionHasModel(agentType: string, cwd: string): boolean {
   const file = definitionFolders(agentType, cwd).map((d) => path.join(d, `${name}.md`))
     .find((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile());
   if (file === undefined) return false;
-  const frontmatter = FRONTMATTER.exec(fs.readFileSync(file, 'utf8').slice(0, DEFINITION_CHARACTERS))?.[1];
+  // A CRLF reads as one line break, as Python's text mode reads it.
+  const head = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n').slice(0, DEFINITION_CHARACTERS);
+  const frontmatter = FRONTMATTER.exec(head)?.[1];
   return frontmatter !== undefined && MODEL_LINE.test(frontmatter);
 }
 
