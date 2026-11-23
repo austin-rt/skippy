@@ -216,6 +216,10 @@ void describe('start', () => {
     assert.deepEqual(all(dom, '.node img').map((i) => i.getAttribute('src')), ['img/open-id.webp']);
   });
 
+  void it("lays each screen out at the run's ASPECT", () => {
+    assert.equal(one(open('kept', undefined, IOS_DATA), '.canvas').style.height, '922px');
+  });
+
   void it("draws each screen at the run's ASPECT", () => {
     const img = one(open('kept', undefined, IOS_DATA), '.node img');
     assert.deepEqual([img.getAttribute('width'), img.getAttribute('height')], ['380', '822']);
