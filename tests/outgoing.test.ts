@@ -29,6 +29,12 @@ void describe('bashOutgoing', () => {
     assert.equal(bashOutgoing('git -c a=b -C /s commit -m x', '/r').commits[0]?.folder, '/s');
   });
 
+  void it("reads a commit past each of git's global options that take a value", () => {
+    for (const option of ['--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B']) {
+      assert.equal(bashOutgoing(`git ${option} commit -m x`, '/r').commits[0]?.message, '-m x', option);
+    }
+  });
+
   void it('reads no commit from a -C with no folder', () => {
     assert.deepEqual(bashOutgoing('git -C', '/r').commits, []);
   });

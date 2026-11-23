@@ -2,12 +2,11 @@
 // outgoing text (no-secrets.ts, writing-style.ts) share this reading. Not a hook itself.
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
+import { commandIndex, fullPath, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
 import { isObject, settings, text, type HookInput } from './workspace.ts';
 
 /** Whether a tool posts to a chat, by the names the settings give. */
 export const chatPost = (tool: string): boolean => settings.chatPosts?.test(tool) ?? false;
-const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
 export const MESSAGE_FILE = new Set(['-F', '--file']);
 // gh's own way to set a pipeline secret, where a secret belongs.
 const SETS_SECRET = /^(?:secret|variable) set\b/u;
@@ -46,7 +45,7 @@ function commitOf(words: Words, at: number, cwd: string): Commit | null {
       break;
     }
     if (word === '-C') folder = fullPath(rest[k + 1] ?? '.', folder);
-    valueNext = GIT_OPTIONS_WITH_VALUE.has(word);
+    valueNext = GIT_VALUE_OPTIONS.has(word);
   }
   if (rest[subcommand] !== 'commit') return null;
   const options = rest.slice(subcommand + 1);

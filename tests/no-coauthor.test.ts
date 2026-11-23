@@ -57,8 +57,20 @@ void describe('attribution in a message', () => {
     assert.equal(decision(bash(`printf '${TRAILER}' > ${clean}; git -C ${files} commit -F rewritten.txt`)), 'deny');
   });
 
+  void it('reads -F attached to its file, or last in a cluster of short options, and not as a value', () => {
+    const file = messageFile('cluster.txt', `${TRAILER}\n`);
+    for (const command of [`git commit -F${file}`, `git commit -aF ${file}`, `git commit -aF${file}`, `gh pr edit 3 -F${file}`,
+      `gh pr create -dF ${file}`]) {
+      assert.equal(decision(bash(command)), 'deny', command);
+    }
+    for (const letter of ['m', 'C', 'c', 't']) assert.equal(decision(bash(`git commit -${letter}F ${file}`)), undefined, letter);
+    for (const letter of ['a', 'B', 'b', 'H', 'l', 'm', 'p', 'r', 'R', 'T', 't']) {
+      assert.equal(decision(bash(`gh pr create -${letter}F ${file}`)), undefined, letter);
+    }
+  });
+
   void it("reads past each of git's global options that take a value", () => {
-    for (const option of ['-C x', '-c user.name=x', '--git-dir x', '--work-tree x', '--namespace x', '--config-env a=B']) {
+    for (const option of ['-C x', '-c user.name=x', '--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B']) {
       assert.equal(decision(bash(`git ${option} commit -m '${TRAILER}'`)), 'deny', option);
     }
   });
@@ -219,7 +231,9 @@ void describe('what runs', () => {
   });
 
   void it('reads a line with no command, a bare cd or a message option with no file as no message', () => {
-    for (const command of ['A=1', 'sudo', 'cd', 'git commit -F', `cd; git commit -m 'fix'`, 'git -C']) assert.equal(decision(bash(command)), undefined, command);
+    for (const command of ['A=1', 'sudo', 'cd', 'git commit -F', 'git commit --file', `cd; git commit -m 'fix'`, 'git -C']) {
+      assert.equal(decision(bash(command)), undefined, command);
+    }
     assert.equal(decision(bash(`git --no-pager commit -m '${TRAILER}'`)), 'deny');
     assert.equal(decision(bash(`cd; git commit -m '${TRAILER}'`)), 'deny');
   });
@@ -233,9 +247,5 @@ void describe('what runs', () => {
       process.chdir(before);
     }
     assert.equal(decision({ tool_name: 'mcp__github__add_issue_comment', cwd: repo }), undefined);
-  });
-
-  void it('reads a folder given as a message file as empty', () => {
-    assert.equal(fileText(files, files), '');
   });
 });

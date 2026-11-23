@@ -5,13 +5,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BODY_FILE, MESSAGE_FILE, strings } from './outgoing.ts';
-import { commandIndex, fullPath, inFolders, SPACE, type Words } from './shell-words.ts';
+import { commandIndex, COMMIT_VALUE_LETTERS, fullPath, GIT_VALUE_OPTIONS, inFolders, SPACE, type Words } from './shell-words.ts';
 import { output, root, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // The i of with and anthropic also matches the dotted İ and the dotless ı, which the u flag's case folding leaves apart.
 const ATTRIBUTION = new RegExp(String.raw`co-authored-by${SPACE}*:|generated w[i\u{130}\u{131}]th \[?claude|noreply@anthrop[i\u{130}\u{131}]c\.com`, 'iu');
-const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env']);
 const FILE_OPTIONS = new Set([...MESSAGE_FILE, ...BODY_FILE]);
+// gh pr create's and gh pr edit's short options that take a value (gh help pr create, gh help pr edit).
+const GH_PR_VALUE_LETTERS = 'aBbFHlmprRTt';
 // GitHub MCP tools that only read.
 const GITHUB_READS = /^mcp__github__(?:get_|list_|search_|issue_read$|pull_request_read$)/u;
 // The most of a message file read, in characters, as a commit or pull request message is never longer, and the bytes
@@ -75,9 +76,9 @@ export function attributionLine(texts: string[]): string | null {
   return null;
 }
 
-// The arguments of a git commit, gh pr create or gh pr edit, with the folder it reads a relative message file from,
-// or null for any other command.
-function messageCommand(words: Words, cwd: string): [args: Words, folder: string] | null {
+// The arguments of a git commit, gh pr create or gh pr edit, with the folder it reads a relative message file from and
+// its short options that take a value, or null for any other command.
+function messageCommand(words: Words, cwd: string): [args: Words, folder: string, valueLetters: string] | null {
   const i = commandIndex(words, new Set(['git', 'gh']));
   const first = words[i];
   if (first === undefined) return null;
@@ -91,27 +92,35 @@ function messageCommand(words: Words, cwd: string): [args: Words, folder: string
       if (word === '-C') folder = fullPath(words[k + 1] ?? '.', folder);
       j = k + (GIT_VALUE_OPTIONS.has(word) ? 2 : 1);
     }
-    return words[j] === 'commit' ? [words.slice(j + 1), folder] : null;
+    return words[j] === 'commit' ? [words.slice(j + 1), folder, COMMIT_VALUE_LETTERS] : null;
   }
   const sub = words.slice(i + 1, i + 3).join(' ');
-  return name === 'gh' && (sub === 'pr create' || sub === 'pr edit') ? [words.slice(i + 3), cwd] : null;
+  return name === 'gh' && (sub === 'pr create' || sub === 'pr edit') ? [words.slice(i + 3), cwd, GH_PR_VALUE_LETTERS] : null;
 }
 
-// The message files a commit or pull request command reads, each as its option names it.
-function messageFiles(args: Words): string[] {
+// The message files a commit or pull request command reads, each as its option names it: a long option with its value
+// after = or in the next word, or -F in a cluster of short options, where the first letter that takes a value takes the
+// rest of the word or the next one.
+function messageFiles(args: Words, valueLetters: string): string[] {
   const files: string[] = [];
   args.forEach((word, i) => {
-    const [option = '', ...value] = word.split('=');
-    if (FILE_OPTIONS.has(option)) files.push(value.join('=') || (args[i + 1] ?? ''));
+    if (word.startsWith('--')) {
+      const [option = '', ...value] = word.split('=');
+      if (FILE_OPTIONS.has(option)) files.push(value.join('=') || (args[i + 1] ?? ''));
+    } else if (word.startsWith('-')) {
+      let at = 1;
+      while (at < word.length && !valueLetters.includes(word.charAt(at))) at += 1;
+      if (word.charAt(at) === 'F') files.push(word.slice(at + 1) || (args[i + 1] ?? ''));
+    }
   });
   return files.filter((f) => f !== '');
 }
 
 // The message's text, and whether part of it comes from standard input, which a pipe or a heredoc fills.
-function messageTexts(args: Words, cwd: string): [texts: string[], fromLine: boolean] {
+function messageTexts(args: Words, cwd: string, valueLetters: string): [texts: string[], fromLine: boolean] {
   const texts = [...args];
   let fromLine = false;
-  for (const name of messageFiles(args)) {
+  for (const name of messageFiles(args, valueLetters)) {
     const found = fileText(name, cwd);
     if (found === null) fromLine = true;
     else texts.push(found);
@@ -129,9 +138,9 @@ export function bashTexts(line: string, start: string): string[] {
   for (const [words, cwd] of inFolders(line, start)) {
     const command = messageCommand(words, cwd);
     if (command !== null) {
-      const [args, folder] = command;
-      const [found, elsewhere] = messageTexts(args, folder);
-      const files = new Set(messageFiles(args).map((f) => fullPath(f, folder)));
+      const [args, folder, valueLetters] = command;
+      const [found, elsewhere] = messageTexts(args, folder, valueLetters);
+      const files = new Set(messageFiles(args, valueLetters).map((f) => fullPath(f, folder)));
       const namedBefore = lines.some(([earlier, where]) => earlier.some((w) => files.has(fullPath(w.replace(/^>+/u, ''), where))));
       texts.push(...found);
       fromLine = fromLine || elsewhere || namedBefore;

@@ -3,16 +3,12 @@
 // command run. It reads the line like a shell, command by command, so a force push behind another command is refused
 // and a commit message that mentions one is not.
 import path from 'node:path';
-import { commandIndex, commands, type Words } from './shell-words.ts';
+import { commandIndex, commands, COMMIT_VALUE_LETTERS, GIT_VALUE_OPTIONS, type Words } from './shell-words.ts';
 import { output, root, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
-// git's global options that take the next word as their value, so that word is not the subcommand.
-const VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
 // [^\n] where a regex elsewhere has `.`: a word can hold a carriage return, and only a newline ends it.
 const FORCE = /^(?:--force(?:=[^\n]*)?|-[a-zA-Z]*f[a-zA-Z]*|\+[^\n]+)$/u;
 const HOOKS_PATH = /^core\.hookspath=/iu;
-// git commit's short options that take a value, the rest of their word or the next one (git help commit).
-const COMMIT_VALUE_LETTERS = 'mFCct';
 // Short options whose value can only be attached, such as -uno and -S<keyid>.
 const COMMIT_ATTACHED_LETTERS = 'uS';
 const COMMIT_VALUE_OPTIONS = new Set(['--message', '--file', '--author', '--date', '--reuse-message', '--reedit-message',
@@ -43,7 +39,7 @@ function gitCommands(line: string): GitCommand[] {
     for (const [k, word] of words.entries()) {
       if (k < j) continue;
       if (!word.startsWith('-')) break;
-      j = k + (VALUE_OPTIONS.has(word) ? 2 : 1);
+      j = k + (GIT_VALUE_OPTIONS.has(word) ? 2 : 1);
     }
     found.push({ words, options: words.slice(1, j), subcommand: j });
   }
