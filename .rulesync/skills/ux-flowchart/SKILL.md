@@ -43,7 +43,7 @@ Iterate locally until each flow gets a full clean pass, then merge it all once a
 
 ## How to build it
 
-The build script is `build.ts` in this skill's own folder, written `<skill>/build.ts` below, wherever the agent installed the skill. It reads `template.html` from the same folder. Node 24 or newer runs it as it is.
+The build script is `build.ts` in this skill's own folder, written `<skill>/build.ts` below, wherever the agent installed the skill. It reads `template.html` from the same folder. Node 24.2 or newer runs it as it is.
 
 1. **List the flows from the feature, not from memory.** Read the diff and the screens it touches. Write down every path to every ending and every branch on the way, the error and the recovery paths included.
 2. **Drive the real app.** A script may drive the browser or device (Playwright on web, the `ui-testing` skill on iOS and Android), with real input only: clicks, taps, typing, keys. It saves one screenshot per screen at each of the four views as `<RUN>/<view>/<flow>--<NN>-<step>.png`, for example `phone-light/code-wrong-and-resend--03-wrong-code.png`. It also writes `<RUN>/phone-light/log.txt` with a `== <flow>` line before each flow's checks.
@@ -57,5 +57,5 @@ One flowchart per environment: the local one for approval, then dev's, then prod
 ## Prod
 
 - A full flow and regression run on prod may send messages, where the flow needs it. Each message a prod run sends needs the developer's go first, and goes only to the fixed test addresses.
-- It ends with a cleanup step. Check that every conversation the run opened behaved right in the desk app, then clear them so nobody else sees them.
+- It ends with a cleanup step. Check that every record the run opened behaved right, then close them so the staff who work that queue never see them. Deleting one needs the developer's go.
 - Test traffic uses fixed test addresses, made as aliases of one address the team owns, so it can be routed apart from real customers. That routing must exist before a prod pass. These addresses are the one exception to made-up emails.
