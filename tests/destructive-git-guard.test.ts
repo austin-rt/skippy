@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { commitSkipsHooks, decide, FORCE_REASON, refusal, SKIP_REASON } from '../hooks/destructive-git-guard.ts';
+import { commitSkipsHooks, decide, refusal } from '../hooks/destructive-git-guard.ts';
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-git-guard-')));
 fs.writeFileSync(path.join(base, '.agent-workspace'), '');
@@ -23,10 +23,19 @@ void describe('force pushes', () => {
     for (const command of ['git push -f', 'git push --force origin main', 'git push origin +main', 'git push -uf origin x',
       'git status; git push --force', 'git --git-dir x push --force', 'git -C "work tree" push -f',
       "git -c 'user.name=A B' push --force", 'git -C "repo\\" dir" push -f', 'sudo git push -f',
-      'GIT_TRACE=1 git push --force=main', 'git push -f "unclosed', 'git status # check\ngit push -f', '! git push -f']) {
+      'GIT_TRACE=1 git push --force=main', 'git push -f "unclosed', 'git status # check\ngit push -f', '! git push -f',
+      'git push -fu origin x', 'git push -qf', '/usr/bin/git push -f', "git push --force='a\rb'"]) {
       assert.equal(decision(command), 'deny', command);
     }
-    assert.equal(refusal('git status && git push -f origin x'), FORCE_REASON('git push -f origin x'));
+    assert.equal(refusal('git status && git push -f origin x'), 'skippy/hooks/destructive-git-guard.ts denied the force push ' +
+      '`git push -f origin x`. Use git push --force-with-lease if history must change. If this is not a force push, fix the ' +
+      'hook at its source, hooks/destructive-git-guard.ts in austin-rt/skippy.');
+  });
+
+  void it("reads past each of git's global options that take a value", () => {
+    for (const option of ['-C x', '-c a=b', '--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B']) {
+      assert.equal(decision(`git ${option} push -f`), 'deny', option);
+    }
   });
 
   void it('refuses a force push after a shell keyword', () => {
@@ -52,7 +61,8 @@ void describe('force pushes', () => {
   });
 
   void it('reads an option of a later command as not git\'s', () => {
-    for (const command of ['git push -q; gh api x -f body=y', 'git push origin main && rm -f x', 'git push | grep -f x y']) {
+    for (const command of ['git push -q; gh api x -f body=y', 'git push origin main && rm -f x', 'git push | grep -f x y',
+      'git push origin fix/311-unreadable-file', 'cf push -f manifest.yml']) {
       assert.equal(decision(command), undefined, command);
     }
   });
@@ -62,16 +72,27 @@ void describe('skipped git hooks', () => {
   void it('refuses a commit or push that skips the hooks, and quotes it', () => {
     for (const command of ['git commit --no-verify -m x', 'git commit -n -m x', 'git commit -anm x', 'git commit -am x -n',
       'git commit -nuno -m x', 'git push --no-verify', 'git push origin main --no-verify', 'cd repo && git commit -qn -m x',
-      'git -c core.hooksPath=/dev/null commit -m x', 'git -c core.hookspath=x push']) {
+      'git -c core.hooksPath=/dev/null commit -m x', 'git -c core.hookspath=x push', 'git commit -mfix -n',
+      "git -c 'core.hooksPath=a\nb' commit -m x"]) {
       assert.equal(decision(command), 'deny', command);
     }
-    assert.equal(refusal('git commit -n -m x'), SKIP_REASON('git commit -n -m x'));
+    assert.equal(refusal('git commit -n -m x'), "skippy/hooks/destructive-git-guard.ts denied `git commit -n -m x`: it skips the " +
+      "repository's git hooks. Run it without that and fix what the hook reports. If it does not skip them, fix the hook at " +
+      'its source, hooks/destructive-git-guard.ts in austin-rt/skippy.');
+  });
+
+  void it('reads the value of each commit option that takes one as no option', () => {
+    for (const option of ['-m', '-F', '-C', '-c', '-t', '--message', '--file', '--author', '--date', '--reuse-message',
+      '--reedit-message', '--fixup', '--squash', '--template', '--cleanup', '--trailer', '--pathspec-from-file']) {
+      assert.equal(decision(`git commit ${option} -n`), undefined, option);
+    }
+    assert.equal(decision('git commit -Fnotes.txt'), undefined);
   });
 
   void it('lets a value or another command that only holds --no-verify run', () => {
     for (const command of ['git commit -m "--no-verify"', 'git commit -m -n', 'git commit -mn', 'git commit --author -n',
       'git commit -- -n', 'git push -n', 'git commit -uno -m x', 'git commit -unormal -m x', 'git commit -Snkey -m x',
-      'git -c core.hooksPath=x status', 'git commit -m x', 'echo "git commit --no-verify"', 'git commit index.ts -m x',
+      'git -c core.hooksPath=x status', 'git -c alias.core.hooksPath=x commit -m x', 'git commit -m x', 'echo "git commit --no-verify"', 'git commit index.ts -m x',
       'git commit --no-edit', 'git commit --signoff -m x']) {
       assert.equal(decision(command), undefined, command);
     }
@@ -102,7 +123,6 @@ void describe('what the guard reads', () => {
     assert.equal(decision('git --no-pager push --force'), 'deny');
     assert.equal(decision('A=1; git push -f'), 'deny');
     assert.equal(decision("git push origin '+a\rb'"), 'deny');
-    assert.equal(decision("git -c 'core.hooksPath=a\rb' commit -m x"), 'deny');
     assert.equal(decision('time make && git push -f'), 'deny');
   });
 });

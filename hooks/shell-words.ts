@@ -6,6 +6,9 @@ import path from 'node:path';
 const OPERATORS = new Set(';&|()\n');
 const WHITESPACE = new Set(' \t\r');
 export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
+// One character a hook reads as a space in text it checks, for a RegExp with the u flag: what Python's str.isspace()
+// takes, which is JavaScript's \s without U+FEFF and with the separators U+001C to U+001F and U+0085.
+export const SPACE = String.raw`(?:[^\S\u{FEFF}]|[\x1c-\x1f\x85])`;
 // Words that open a command position, so the command after one is the one a hook is after.
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
 const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(word);

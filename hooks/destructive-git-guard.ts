@@ -10,17 +10,17 @@ import { output, root, text, type HookInput, type PreToolUseOutput } from './wor
 const VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
 // [^\n] where a regex elsewhere has `.`: a word can hold a carriage return, and only a newline ends it.
 const FORCE = /^(?:--force(?:=[^\n]*)?|-[a-zA-Z]*f[a-zA-Z]*|\+[^\n]+)$/u;
-const HOOKS_PATH = /^core\.hookspath=[^\n]*$/iu;
+const HOOKS_PATH = /^core\.hookspath=/iu;
 // git commit's short options that take a value, the rest of their word or the next one (git help commit).
 const COMMIT_VALUE_LETTERS = 'mFCct';
 // Short options whose value can only be attached, such as -uno and -S<keyid>.
 const COMMIT_ATTACHED_LETTERS = 'uS';
 const COMMIT_VALUE_OPTIONS = new Set(['--message', '--file', '--author', '--date', '--reuse-message', '--reedit-message',
   '--fixup', '--squash', '--template', '--cleanup', '--trailer', '--pathspec-from-file']);
-export const FORCE_REASON = (quoted: string): string =>
+const FORCE_REASON = (quoted: string): string =>
   `skippy/hooks/destructive-git-guard.ts denied the force push \`${quoted}\`. Use git push --force-with-lease if history ` +
   'must change. If this is not a force push, fix the hook at its source, hooks/destructive-git-guard.ts in austin-rt/skippy.';
-export const SKIP_REASON = (quoted: string): string =>
+const SKIP_REASON = (quoted: string): string =>
   `skippy/hooks/destructive-git-guard.ts denied \`${quoted}\`: it skips the repository's git hooks. Run it without that and ` +
   'fix what the hook reports. If it does not skip them, fix the hook at its source, hooks/destructive-git-guard.ts in austin-rt/skippy.';
 
@@ -45,7 +45,7 @@ function gitCommands(line: string): GitCommand[] {
       if (!word.startsWith('-')) break;
       j = k + (VALUE_OPTIONS.has(word) ? 2 : 1);
     }
-    if (j < words.length) found.push({ words, options: words.slice(1, j), subcommand: j });
+    found.push({ words, options: words.slice(1, j), subcommand: j });
   }
   return found;
 }

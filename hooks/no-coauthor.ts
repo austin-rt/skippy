@@ -4,39 +4,51 @@
 // text holds one.
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, expanded, fullPath, type Words } from './shell-words.ts';
+import { BODY_FILE, MESSAGE_FILE, strings } from './outgoing.ts';
+import { commandIndex, fullPath, inFolders, SPACE, type Words } from './shell-words.ts';
 import { output, root, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
-const ATTRIBUTION = /co-authored-by\s*:|generated with \[?claude|noreply@anthropic\.com/iu;
+// The i of with and anthropic also matches the dotted İ and the dotless ı, which the u flag's case folding leaves apart.
+const ATTRIBUTION = new RegExp(String.raw`co-authored-by${SPACE}*:|generated w[i\u{130}\u{131}]th \[?claude|noreply@anthrop[i\u{130}\u{131}]c\.com`, 'iu');
 const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env']);
-const FILE_OPTIONS = new Set(['-F', '--file', '--body-file']);
+const FILE_OPTIONS = new Set([...MESSAGE_FILE, ...BODY_FILE]);
 // GitHub MCP tools that only read.
 const GITHUB_READS = /^mcp__github__(?:get_|list_|search_|issue_read$|pull_request_read$)/u;
-// The most of a message file read, in characters, as a commit or pull request message is never longer.
+// The most of a message file read, in characters, as a commit or pull request message is never longer, and the bytes
+// that hold that many characters at four bytes each.
 const MESSAGE_FILE_CHARACTERS = 20000;
-// Every line break a message can hold, so an attribution line is matched on its own, and the spaces around it.
-const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\p{Zl}\p{Zp}]/u;
-const EDGE_SPACE = /^[\s\x1c-\x1f\x85]+|[\s\x1c-\x1f\x85]+$/gu;
-export const REASON = (tool: string, line: string): string =>
+const MESSAGE_FILE_BYTES = MESSAGE_FILE_CHARACTERS * 4;
+// Every line break a message can hold, so an attribution line is matched on its own.
+const LINE_BREAK = /[\n\r\v\f\x1c-\x1e\x85\p{Zl}\p{Zp}]/u;
+const EDGE_SPACE = new RegExp(`^${SPACE}+|${SPACE}+$`, 'gu');
+const REASON = (tool: string, line: string): string =>
   `skippy/hooks/no-coauthor.ts denied this ${tool} call: its message carries AI attribution in the line \`${line}\`. Commits ` +
   "and pull requests carry none. Remove every 'Co-Authored-By' trailer and 'Generated with " +
   "Claude Code' line and run it again with the plain message. Its source is hooks/no-coauthor.ts in austin-rt/skippy.";
 
-// A message file's text, empty when it cannot be read, or null when the message comes from standard input.
-export function fileText(name: string, cwd: string): string | null {
-  if (name === '-' || name === '/dev/stdin') return null;
+// The first bytes of a file, as many as MESSAGE_FILE_CHARACTERS can take.
+function head(full: string): Buffer {
+  const fd = fs.openSync(full, 'r');
   try {
-    return Array.from(fs.readFileSync(fullPath(name, cwd), 'utf8')).slice(0, MESSAGE_FILE_CHARACTERS).join('');
-  } catch {
-    return '';
+    const bytes = Buffer.alloc(MESSAGE_FILE_BYTES);
+    return bytes.subarray(0, fs.readSync(fd, bytes, 0, bytes.length, 0));
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
-export function strings(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.flatMap(strings);
-  if (value !== null && typeof value === 'object') return Object.values(value).flatMap(strings);
-  return [];
+// A message file's text, empty when it is no regular file or cannot be read, or null when the message comes from
+// standard input. A CRLF reads as one line break and a byte that is not UTF-8 as nothing.
+export function fileText(name: string, cwd: string): string | null {
+  if (name === '-' || name === '/dev/stdin') return null;
+  const full = fullPath(name, cwd);
+  try {
+    if (!fs.statSync(full, { throwIfNoEntry: false })?.isFile()) return '';
+    const read = head(full).toString('utf8').replace(/\u{FFFD}/gu, '').replaceAll('\r\n', '\n');
+    return Array.from(read).slice(0, MESSAGE_FILE_CHARACTERS).join('');
+  } catch {
+    return '';
+  }
 }
 
 // The first line that carries AI attribution, or null.
@@ -48,23 +60,26 @@ export function attributionLine(texts: string[]): string | null {
   return null;
 }
 
-// The arguments of a git commit, gh pr create or gh pr edit, or null for any other command.
-export function messageCommand(words: Words): Words | null {
+// The arguments of a git commit, gh pr create or gh pr edit, with the folder it reads a relative message file from,
+// or null for any other command.
+function messageCommand(words: Words, cwd: string): [args: Words, folder: string] | null {
   const i = commandIndex(words, new Set(['git', 'gh']));
   const first = words[i];
   if (first === undefined) return null;
   const name = path.basename(first);
   if (name === 'git') {
+    let folder = cwd;
     let j = i + 1;
     for (const [k, word] of words.entries()) {
       if (k < j) continue;
       if (!word.startsWith('-')) break;
+      if (word === '-C') folder = fullPath(words[k + 1] ?? '.', folder);
       j = k + (GIT_VALUE_OPTIONS.has(word) ? 2 : 1);
     }
-    return words[j] === 'commit' ? words.slice(j + 1) : null;
+    return words[j] === 'commit' ? [words.slice(j + 1), folder] : null;
   }
   const sub = words.slice(i + 1, i + 3).join(' ');
-  return name === 'gh' && (sub === 'pr create' || sub === 'pr edit') ? words.slice(i + 3) : null;
+  return name === 'gh' && (sub === 'pr create' || sub === 'pr edit') ? [words.slice(i + 3), cwd] : null;
 }
 
 // The message files a commit or pull request command reads, each as its option names it.
@@ -95,18 +110,13 @@ function messageTexts(args: Words, cwd: string): [texts: string[], fromLine: boo
 export function bashTexts(line: string, start: string): string[] {
   const texts: string[] = [];
   const lines: [Words, string][] = [];
-  let cwd = start;
   let fromLine = false;
-  for (const words of expanded(line)) {
-    const [first, target] = words;
-    if (first === 'cd' && target !== undefined) {
-      cwd = fullPath(target, cwd);
-      continue;
-    }
-    const args = messageCommand(words);
-    if (args !== null) {
-      const [found, elsewhere] = messageTexts(args, cwd);
-      const files = new Set(messageFiles(args).map((f) => fullPath(f, cwd)));
+  for (const [words, cwd] of inFolders(line, start)) {
+    const command = messageCommand(words, cwd);
+    if (command !== null) {
+      const [args, folder] = command;
+      const [found, elsewhere] = messageTexts(args, folder);
+      const files = new Set(messageFiles(args).map((f) => fullPath(f, folder)));
       const namedBefore = lines.some(([earlier, where]) => earlier.some((w) => files.has(fullPath(w.replace(/^>+/u, ''), where))));
       texts.push(...found);
       fromLine = fromLine || elsewhere || namedBefore;

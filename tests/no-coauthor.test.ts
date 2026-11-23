@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { decide, fileText, REASON, strings } from '../hooks/no-coauthor.ts';
+import { decide, fileText } from '../hooks/no-coauthor.ts';
 import type { HookInput } from '../hooks/lib.ts';
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-coauthor-')));
@@ -17,6 +17,10 @@ after(() => {
 });
 
 const TRAILER = 'Co-Authored-' + 'By: A <noreply@anthropic.com>';
+const refused = (tool: string, line: string): string =>
+  `skippy/hooks/no-coauthor.ts denied this ${tool} call: its message carries AI attribution in the line \`${line}\`. Commits and ` +
+  "pull requests in acme repositories carry none. Remove every 'Co-Authored-By' trailer and 'Generated with Claude Code' " +
+  'line and run it again with the plain message. Its source is hooks/no-coauthor.ts in austin-rt/skippy.';
 const bash = (command: string, cwd = repo): HookInput => ({ tool_name: 'Bash', tool_input: { command }, cwd });
 const github = (tool: string, toolInput: Record<string, unknown>): HookInput => ({ tool_name: tool, tool_input: toolInput, cwd: repo });
 const decision = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecision;
@@ -28,9 +32,9 @@ const messageFile = (name: string, body: string): string => {
 
 void describe('attribution in a message', () => {
   void it('is refused, quoting the line, in a commit and in a GitHub write', () => {
-    assert.equal(decide(bash(`git status && git commit -m 'fix\n\n${TRAILER}'`))?.hookSpecificOutput.permissionDecisionReason, REASON('Bash', TRAILER));
+    assert.equal(decide(bash(`git status && git commit -m 'fix\n\n${TRAILER}'`))?.hookSpecificOutput.permissionDecisionReason, refused('Bash', TRAILER));
     const push = github('mcp__github__push_files', { message: 'fix', files: [{ path: 'a', content: 'x' }, { path: 'b', content: `y\n${TRAILER}` }] });
-    assert.equal(decide(push)?.hookSpecificOutput.permissionDecisionReason, REASON('mcp__github__push_files', TRAILER));
+    assert.equal(decide(push)?.hookSpecificOutput.permissionDecisionReason, refused('mcp__github__push_files', TRAILER));
   });
 
   void it('is read however the message arrives', () => {
@@ -40,8 +44,22 @@ void describe('attribution in a message', () => {
     }
   });
 
+  void it('reads a message file from the folder git -C names, and from a name that holds =', () => {
+    const file = messageFile('only-in-c.txt', `${TRAILER}\n`);
+    assert.equal(decision(bash(`git -C ${files} commit -F only-in-c.txt`)), 'deny');
+    const equals = messageFile('a=b.txt', `${TRAILER}\n`);
+    assert.equal(decision(bash(`git commit --file=${equals}`)), 'deny');
+    assert.equal(decision(bash(`git commit -F ${path.basename(file)}`)), undefined);
+  });
+
+  void it('reads a message file from the folder the commit runs in, past a cd that only moves a subshell', () => {
+    fs.writeFileSync(path.join(repo, 'subshell.txt'), `${TRAILER}\n`);
+    assert.equal(decision(bash(`(cd ${outside} && true); git commit -F subshell.txt`)), 'deny');
+  });
+
   void it('is read in a commit behind a runner, a loop keyword, a bash -c string or a substitution', () => {
     for (const command of [`env GIT_AUTHOR_NAME=x git commit -m 'fix\n\n${TRAILER}'`, `time git commit -m '${TRAILER}'`,
+      `env X=1 gh pr create --body '${TRAILER}'`, `/usr/bin/git commit -m '${TRAILER}'`,
       `for f in a; do git commit -m '${TRAILER}'; done`, `echo it's\ngit commit -m "fix ${TRAILER}"`,
       `bash -c "git commit -m 'x\n\n${TRAILER}'"`, `git commit -m "$(cat <<'EOF'\nfix\n\n${TRAILER}\nEOF\n)"`]) {
       assert.equal(decision(bash(command)), 'deny', command);
@@ -67,6 +85,7 @@ void describe('attribution in a message', () => {
       `printf 'fix\\n\\n${TRAILER}\\n' >${file}; git commit --file= ${file}`]) {
       assert.equal(decision(bash(command)), 'deny', command);
     }
+    assert.equal(decision(bash(`printf '${TRAILER}\\n' >>${file}; git commit -F ${file}`)), 'deny');
     assert.equal(decision(bash(`echo '${TRAILER}' > other.txt; git commit -F ${file}`)), undefined);
     assert.equal(decision(bash(`grep -rn '${TRAILER}' .; git commit -F missing.txt`)), undefined);
   });
@@ -82,29 +101,52 @@ void describe('each kind of attribution', () => {
   });
 
   void it('matches an attribution on its own line, whatever character ends the line before it', () => {
-    for (const end of ['\v', '\f', '\x1c', '\x85', '\u{2028}', '\u{2029}', '\r']) {
-      assert.equal(decide(bash(`git commit -m 'x${end}${TRAILER}'`))?.hookSpecificOutput.permissionDecisionReason, REASON('Bash', TRAILER), JSON.stringify(end));
+    for (const end of ['\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', '\u{2028}', '\u{2029}', '\r']) {
+      assert.equal(decide(bash(`git commit -m 'x${end}${TRAILER}'`))?.hookSpecificOutput.permissionDecisionReason, refused('Bash', TRAILER), JSON.stringify(end));
     }
     assert.equal(decision(bash("git commit -m 'Co-Authored-By\u{2028}: x'")), undefined);
   });
 
-  void it('quotes the attribution line without the control spaces around it', () => {
-    assert.equal(decide(bash(`git commit -m 'x\n\x1f${TRAILER}\x1f'`))?.hookSpecificOutput.permissionDecisionReason, REASON('Bash', TRAILER));
+  void it('quotes the attribution line without the spaces around it', () => {
+    assert.equal(decide(bash(`git commit -m 'x\n\x1f${TRAILER}\x1f'`))?.hookSpecificOutput.permissionDecisionReason, refused('Bash', TRAILER));
+    assert.equal(decide(bash(`git commit -m 'x\n \t${TRAILER}  '`))?.hookSpecificOutput.permissionDecisionReason, refused('Bash', TRAILER));
+  });
+
+  void it('reads a co-author trailer with spaces before its colon, and a byte order mark there as no space', () => {
+    assert.equal(decision(bash("git commit -m 'Co-Authored-By : x'")), 'deny');
+    assert.equal(decision(bash("git commit -m 'Co-Authored-By\x1f: x'")), 'deny');
+    assert.equal(decision(bash("git commit -m 'Co-Authored-By\u{feff}: x'")), undefined);
+  });
+
+  void it('reads Generated with Claude with or without its link, and the dotted and dotless i as i', () => {
+    for (const line of ['Generated with Claude Code', 'Generated w\u{131}th Claude Code', 'GENERATED W\u{130}TH CLAUDE CODE',
+      'Reviewed-by: noreply@anthrop\u{131}c.com']) {
+      assert.equal(decision(bash(`git commit -m 'fix\n\n${line}'`)), 'deny', line);
+    }
   });
 
   void it('reads a message file by characters, so a trailer after multibyte text is still read', () => {
     const file = messageFile('multibyte.txt', `${'é'.repeat(15000)}\n${TRAILER}\n`);
     assert.equal(decision(bash(`git commit -F ${file}`)), 'deny');
-    const emoji = messageFile('emoji.txt', `${'😀'.repeat(19990)}\n${TRAILER}\n`);
-    assert.equal(decision(bash(`git commit -F ${emoji}`)), undefined);
+    const emoji = messageFile('emoji.txt', `${'😀'.repeat(10000)}\n${TRAILER}\n`);
+    assert.equal(decision(bash(`git commit -F ${emoji}`)), 'deny');
+  });
+
+  void it('reads a CRLF in a message file as one character and a byte that is not UTF-8 as none', () => {
+    const crlf = messageFile('crlf.txt', `${'a\r\n'.repeat(8000)}${TRAILER}\n`);
+    assert.equal(decision(bash(`git commit -F ${crlf}`)), 'deny');
+    const invalid = path.join(files, 'invalid.txt');
+    fs.writeFileSync(invalid, Buffer.concat([Buffer.alloc(100, 0xff), Buffer.from(`${'x'.repeat(19900)}\n${TRAILER}\n`)]));
+    assert.equal(decision(bash(`git commit -F ${invalid}`)), 'deny');
   });
 
   void it('keeps reading the whole line once a message came from standard input', () => {
     assert.equal(decision(bash(`printf 'fix\\n\\n${TRAILER}\\n' | git commit -F - && git commit -m ok`)), 'deny');
   });
 
-  void it('reads only gh pr create and gh pr edit among gh commands', () => {
+  void it('reads only gh pr create and gh pr edit among gh commands, and only commit among git commands', () => {
     assert.equal(decision(bash(`gh pr list --search '${TRAILER}'`)), undefined);
+    assert.equal(decision(bash("git log --grep='Co-Authored-By: x'")), undefined);
   });
 });
 
@@ -134,15 +176,19 @@ void describe('what runs', () => {
     assert.equal(decision(bash(`git commit -m '${TRAILER}'`, base)), 'deny');
   });
 
-  void it('reads standard input as no file, an unreadable file as empty, and at most the first 20,000 bytes', () => {
+  void it('reads standard input as no file, a missing, unreadable or special file as empty, and at most 20,000 characters', () => {
     assert.equal(fileText('-', files), null);
     assert.equal(fileText('/dev/stdin', files), null);
     assert.equal(fileText('missing.txt', files), '');
+    assert.equal(fileText('/dev/zero', files), '');
+    const locked = messageFile('locked.txt', TRAILER);
+    fs.chmodSync(locked, 0o000);
+    assert.equal(fileText(locked, files), '');
     assert.equal(fileText(messageFile('long.txt', 'a'.repeat(30000)), files)?.length, 20000);
   });
 
   void it('reads a line with no command, a bare cd or a message option with no file as no message', () => {
-    for (const command of ['A=1', 'sudo', 'cd', 'git commit -F', `cd; git commit -m 'fix'`]) assert.equal(decision(bash(command)), undefined, command);
+    for (const command of ['A=1', 'sudo', 'cd', 'git commit -F', `cd; git commit -m 'fix'`, 'git -C']) assert.equal(decision(bash(command)), undefined, command);
     assert.equal(decision(bash(`git --no-pager commit -m '${TRAILER}'`)), 'deny');
     assert.equal(decision(bash(`cd; git commit -m '${TRAILER}'`)), 'deny');
   });
@@ -160,9 +206,5 @@ void describe('what runs', () => {
 
   void it('reads a folder given as a message file as empty', () => {
     assert.equal(fileText(files, files), '');
-  });
-
-  void it('reads every string in a GitHub tool input, nested ones included', () => {
-    assert.deepEqual(strings({ a: 'x', b: [1, { c: 'y' }, null], d: true }), ['x', 'y']);
   });
 });
