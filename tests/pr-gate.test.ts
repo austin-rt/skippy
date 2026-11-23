@@ -31,8 +31,7 @@ const report = (sha: string, verdict: string, where = checkout): string =>
   `check | PASS | expected: x | observed: x | evidence: y\nconsole: none\ntested: ${where} ${sha}\nverdict: ${verdict}`;
 const stop = (agent: string, message: string): StopInput =>
   ({ hook_event_name: 'SubagentStop', agent_type: agent, last_assistant_message: message, cwd: base });
-const passBoth = (sha: string): void => {
-  record(stop('skippy:coverage-analyst', report(sha, 'PASS')), records);
+const passQa = (sha: string): void => {
   record(stop('skippy:qa-tester', report(sha, 'PASS')), records);
 };
 const bash = (command: string): StopInput => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: checkout });
@@ -56,15 +55,17 @@ void describe('recording a verdict', () => {
 
   void it('takes the last tested and verdict lines when the report quotes earlier ones', () => {
     const earlier = `quoted from the brief:\ntested: ${checkout} ${'0'.repeat(40)}\nverdict: PASS\n\n`;
-    record(stop('skippy:coverage-analyst', earlier + report(FIRST, 'FAIL')), records);
-    assert.equal(fs.readFileSync(path.join(records, `${FIRST}.coverage-analyst`), 'utf8'), 'FAIL\n');
+    record(stop('skippy:qa-tester', earlier + report(FIRST, 'FAIL')), records);
+    assert.equal(fs.readFileSync(path.join(records, `${FIRST}.qa-tester`), 'utf8'), 'FAIL\n');
   });
 
   void it('records the two lines when the report numbers them or lists them as backticked bullets', () => {
-    record(stop('skippy:coverage-analyst', `4. counts\n5. tested: ${checkout} ${FIRST}\n6. verdict: PASS`), records);
-    record(stop('skippy:qa-tester', `- \`tested: ${checkout} ${FIRST}\`\n- \`verdict: NOTHING TO TEST\``), records);
-    assert.deepEqual(['coverage-analyst', 'qa-tester'].map((agent) => fs.readFileSync(path.join(records, `${FIRST}.${agent}`), 'utf8')),
-      ['PASS\n', 'NOTHING TO TEST\n']);
+    const read = (message: string): string => {
+      record(stop('skippy:qa-tester', message), records);
+      return fs.readFileSync(path.join(records, `${FIRST}.qa-tester`), 'utf8');
+    };
+    assert.deepEqual([read(`4. counts\n5. tested: ${checkout} ${FIRST}\n6. verdict: PASS`),
+      read(`- \`tested: ${checkout} ${FIRST}\`\n- \`verdict: NOTHING TO TEST\``)], ['PASS\n', 'NOTHING TO TEST\n']);
   });
 
   void it('records nothing for a commit that is not the checkout\'s head', () => {
@@ -112,42 +113,46 @@ void describe('recording a verdict', () => {
 });
 
 void describe('what a commit still needs', () => {
-  void it('names each agent with no verdict for it', () => {
-    assert.equal(missing(FIRST, records), 'coverage-analyst has no verdict for it, and qa-tester has no verdict for it');
+  void it('names qa-tester when it has no verdict for it', () => {
+    assert.equal(missing(FIRST, records), 'qa-tester has no verdict for it');
   });
 
-  void it('accepts NOTHING TO TEST from either agent, for a change it has nothing to check in', () => {
+  void it('accepts NOTHING TO TEST from qa-tester, for a change that runs nowhere a person or a caller sees it', () => {
     record(stop('skippy:qa-tester', report(FIRST, 'NOTHING TO TEST')), records);
-    record(stop('skippy:coverage-analyst', report(FIRST, 'NOTHING TO TEST')), records);
+    assert.equal(missing(FIRST, records), null);
+  });
+
+  void it('needs no coverage-analyst verdict, since the pull request checks hold the coverage floor', () => {
+    record(stop('skippy:coverage-analyst', report(FIRST, 'FAIL')), records);
+    passQa(FIRST);
     assert.equal(missing(FIRST, records), null);
   });
 
   void it('counts BLOCKED as not passed', () => {
-    record(stop('skippy:coverage-analyst', report(FIRST, 'PASS')), records);
     record(stop('skippy:qa-tester', report(FIRST, 'BLOCKED')), records);
     assert.equal(missing(FIRST, records), 'qa-tester answered BLOCKED');
   });
 
   void it('is nothing once both passed', () => {
-    passBoth(FIRST);
+    passQa(FIRST);
     assert.equal(missing(FIRST, records), null);
   });
 });
 
 void describe('a gh pr create', () => {
-  void it('into develop is refused without both passes, naming the commit and what it lacks', () => {
-    record(stop('skippy:coverage-analyst', report(FIRST, 'FAIL')), records);
+  void it('into develop is refused without a qa-tester pass, naming the commit and what it lacks', () => {
+    record(stop('skippy:qa-tester', report(FIRST, 'FAIL')), records);
     assert.match(reason(bash('gh pr create --base develop --title t --body-file b.md')) ?? '',
-      new RegExp(`head commit ${FIRST.slice(0, 12)}, and coverage-analyst answered FAIL, and qa-tester has no verdict for it\\.`, 'u'));
+      new RegExp(`head commit ${FIRST.slice(0, 12)}, and qa-tester answered FAIL\\.`, 'u'));
   });
 
-  void it('into develop runs once both passed on its head commit', () => {
-    passBoth(FIRST);
+  void it('into develop runs once qa-tester passed on its head commit', () => {
+    passQa(FIRST);
     assert.equal(reason(bash('gh pr create --base develop --title t --body-file b.md')), null);
   });
 
   void it('is refused again after a new commit, whose head the passes do not name', () => {
-    passBoth(FIRST);
+    passQa(FIRST);
     const second = commit('b.ts');
     try {
       assert.match(reason(bash('gh pr create -B develop')) ?? '', new RegExp(second.slice(0, 12), 'u'));
@@ -158,7 +163,7 @@ void describe('a gh pr create', () => {
 
   void it('reads the head commit of the branch --head names', () => {
     git('branch', 'other', FIRST);
-    passBoth(FIRST);
+    passQa(FIRST);
     const second = commit('c.ts');
     try {
       assert.deepEqual([reason(bash('gh pr create --base=develop --head other')), reason(bash('gh pr create --base develop')) !== null],
@@ -191,7 +196,7 @@ void describe('a pull request marked ready', () => {
   });
 
   void it('by gh pr ready runs once both passed, and gh pr ready --undo is not held', () => {
-    passBoth(FIRST);
+    passQa(FIRST);
     assert.deepEqual([reason(bash('gh pr ready 5'), lookups({ base: 'develop', sha: FIRST })),
       reason(bash('gh pr ready 5 --undo'), lookups({ base: 'develop', sha: '2'.repeat(40) }))], [null, null]);
   });
@@ -211,7 +216,7 @@ void describe('a pull request opened through the GitHub MCP tool', () => {
 
   void it("is held on the head branch's commit on GitHub", () => {
     const refused = reason(create('develop'), remote);
-    passBoth(FIRST);
+    passQa(FIRST);
     assert.deepEqual([refused !== null, reason(create('develop'), remote)], [true, null]);
   });
 
@@ -222,7 +227,7 @@ void describe('a pull request opened through the GitHub MCP tool', () => {
   void it('reads a head in another fork, named owner:branch, by its branch', () => {
     const fork: StopInput = { tool_name: 'mcp__github__create_pull_request', cwd: checkout,
       tool_input: { owner: 'acme', repo: 'app', head: 'ada:feat/x', base: 'develop' } };
-    passBoth(FIRST);
+    passQa(FIRST);
     assert.equal(reason(fork, remote), null);
   });
 });
@@ -312,9 +317,58 @@ void describe('the hook as Claude Code runs it', () => {
 
   void it('records on SubagentStop and then lets the pull request through', () => {
     const refused = run(bash('gh pr create --base develop'));
-    run(stop('skippy:coverage-analyst', report(FIRST, 'PASS')));
     run(stop('skippy:qa-tester', report(FIRST, 'PASS')));
     assert.deepEqual([refused.includes('"permissionDecision":"deny"'), run(bash('gh pr create --base develop'))], [true, '']);
+  });
+
+  void it('names in the refusal of the commit it gets to why the hook wrote no verdict', () => {
+    const gaps = (message: string): string | null => {
+      fs.rmSync(records, { recursive: true, force: true });
+      run(stop('skippy:qa-tester', message));
+      return missing(FIRST, records);
+    };
+    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
+    let dirty: string | null;
+    try {
+      dirty = gaps(report(FIRST, 'PASS'));
+    } finally {
+      git('checkout', '--', 'a.ts');
+    }
+    const lead = 'qa-tester has no verdict for it; its last report was not recorded because';
+    assert.deepEqual([gaps(report('1'.repeat(40), 'PASS')), dirty, gaps(report(FIRST, 'PASS', os.tmpdir()))], [
+      `${lead} ${checkout} is at ${FIRST.slice(0, 12)}, not the reported 111111111111`,
+      `${lead} ${checkout} has uncommitted changes, which the commit does not hold`,
+      `${lead} git cannot read ${os.tmpdir()} as a checkout`,
+    ]);
+  });
+
+  void it('keeps a reason to the commit it was about', () => {
+    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
+    try {
+      record(stop('skippy:qa-tester', report(FIRST, 'PASS')), records);
+    } finally {
+      git('checkout', '--', 'a.ts');
+    }
+    assert.equal(missing('2'.repeat(40), records), 'qa-tester has no verdict for it');
+  });
+
+  void it('names git as unable to read a checkout whose status fails after its HEAD reads', () => {
+    const outside = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-index-'))), 'wt');
+    git('worktree', 'add', '-q', '--detach', outside, FIRST);
+    try {
+      fs.writeFileSync(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: outside, encoding: 'utf8' }).trim(), 'not an index');
+      record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records);
+      assert.equal(missing(FIRST, records),
+        `qa-tester has no verdict for it; its last report was not recorded because git cannot read ${outside} as a checkout`);
+    } finally {
+      git('worktree', 'remove', '--force', outside);
+      fs.rmSync(path.dirname(outside), { recursive: true, force: true });
+    }
+  });
+
+  void it('records nothing for a session outside an acme workspace', () => {
+    run({ ...stop('skippy:qa-tester', report(FIRST, 'PASS')), cwd: os.tmpdir() });
+    assert.equal(fs.existsSync(path.join(records, `${FIRST}.qa-tester`)), false);
   });
 
   void it('gives no decision in Codex, which marks its input with turn_id and records no verdict', () => {

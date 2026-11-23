@@ -1,11 +1,11 @@
-// Holds a pull request into develop until the QA and coverage agents passed on its head commit (AGENTS.md, How changes
-// get in).
+// Holds a pull request into develop until the QA agent passed on its head commit (AGENTS.md, How changes get in). The
+// pull request's checks hold the coverage floor, so coverage-analyst is not a lens.
 //
-// SubagentStop, for skippy:qa-tester and skippy:coverage-analyst: reads the report's last `tested: <checkout> <sha>` and
+// SubagentStop, for qa-tester: reads the report's last `tested: <checkout> <sha>` and
 // `verdict: <...>` lines and records the verdict for that commit, only when the checkout's HEAD is that commit and git
 // shows no change in it, so a record names exactly what was tested.
 // PreToolUse: refuses gh pr create and gh pr ready, and the GitHub MCP tools that open a pull request or mark one ready,
-// unless both passed on the pull request's head commit. Only a pull request into develop is held, so a release into main
+// unless it passed on the pull request's head commit. Only a pull request into develop is held, so a release into main
 // needs neither. Outside an acme workspace it gives no decision. Any exception exits 0 with no decision.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -24,11 +24,9 @@ export interface Lens {
   passes: readonly string[];
 }
 
-// What each agent's verdict line may say, and which answers pass. Each answers NOTHING TO TEST for a change it has
-// nothing to check in: qa-tester when it runs nowhere a person or a caller sees it, coverage-analyst when it holds no
-// owned code.
+// What each agent's verdict line may say, and which answers pass. qa-tester answers NOTHING TO TEST for a change that
+// runs nowhere a person or a caller sees it.
 export const LENSES: ReadonlyMap<string, Lens> = new Map([
-  ['skippy:coverage-analyst', { agent: 'coverage-analyst', passes: ['PASS', 'NOTHING TO TEST'] }],
   ['qa-tester', { agent: 'qa-tester', passes: ['PASS', 'NOTHING TO TEST'] }],
 ]);
 // An agent may print the two lines as its report lays them out: numbered, as bullets, or in backticks.
@@ -73,7 +71,7 @@ export function record(data: StopInput, dir: string): string | null {
   return file;
 }
 
-/** Why the commit may not open as a pull request yet, or null when both agents passed on it. */
+/** Why the commit may not open as a pull request yet, or null when every lens passed on it. */
 export function missing(sha: string, dir: string): string | null {
   const gaps = [...LENSES.values()].flatMap(({ agent, passes }) => {
     const file = recordPath(dir, sha, agent);
@@ -85,10 +83,10 @@ export function missing(sha: string, dir: string): string | null {
 }
 
 const refusal = (quoted: string, sha: string, gaps: string): PreToolUseOutput => output('deny',
-  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the coverage and QA agents `
-  + `passed on its head commit ${sha.slice(0, 12)}, and ${gaps}. Commit everything, then run each on the checkout at `
-  + 'that commit: Agent(subagent_type: "skippy:coverage-analyst", model: "sonnet") and Agent(subagent_type: '
-  + '"skippy:qa-tester", model: "sonnet"), and fix what they find. A fix is a new commit, so both run again on it.');
+  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the QA agent passed on its `
+  + `head commit ${sha.slice(0, 12)}, and ${gaps}. Commit everything, then run it on the checkout at that commit: `
+  + `Agent(subagent_type: "${named('qa-tester')}", model: "sonnet"), ` + 'and fix what it finds. A fix is a new commit, so it runs '
+  + "again on it. The pull request's checks run the suite and the coverage floor, so neither runs here first.");
 
 /** A gh pr command's options, with the long names standing for the short ones, and the pull request it names. */
 export function ghOptions(args: Words, valueOptions: ReadonlySet<string> = VALUE_OPTIONS,
