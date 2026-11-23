@@ -164,6 +164,10 @@ void describe('each kind of attribution', () => {
     assert.equal(decision(bash(`git commit -F ${kept}`)), undefined);
     const quoted = messageFile('replacement-line.txt', `Co-Authored-By: x\u{FFFD}y`);
     assert.equal(decide(bash(`git commit -F ${quoted}`))?.hookSpecificOutput.permissionDecisionReason, refused('Bash', 'Co-Authored-By: x\u{FFFD}y'));
+    for (const line of ['Co-Authored-By: Jos\u{e9}\u{FFFD}', '\u{FFFD}Co-Authored-By: x', 'Co-Authored-By: \u{FFE5}\u{5FFD}\u{FFFC}']) {
+      const file = messageFile('replacement-each.txt', line);
+      assert.equal(decide(bash(`git commit -F ${file}`))?.hookSpecificOutput.permissionDecisionReason, refused('Bash', line), line);
+    }
   });
 
   void it('keeps reading the whole line once a message came from standard input', () => {

@@ -92,7 +92,7 @@ void describe('skipped git hooks', () => {
   void it('lets a value or another command that only holds --no-verify run', () => {
     for (const command of ['git commit -m "--no-verify"', 'git commit -m -n', 'git commit -mn', 'git commit --author -n',
       'git commit -- -n', 'git push -n', 'git commit -uno -m x', 'git commit -unormal -m x', 'git commit -Snkey -m x',
-      'git -c core.hooksPath=x status', 'git -c alias.core.hooksPath=x commit -m x', 'git commit -m x', 'echo "git commit --no-verify"', 'git commit index.ts -m x',
+      'git -c core.hooksPath=x status', 'git -c alias.core.hooksPath=x commit -m x', "git commit -m 'core.hooksPath=x'", 'git commit -m x', 'echo "git commit --no-verify"', 'git commit index.ts -m x',
       'git commit --no-edit', 'git commit --signoff -m x']) {
       assert.equal(decision(command), undefined, command);
     }
