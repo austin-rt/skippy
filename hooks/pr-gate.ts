@@ -91,7 +91,8 @@ const refusal = (quoted: string, sha: string, gaps: string): PreToolUseOutput =>
   + '"skippy:qa-tester", model: "sonnet"), and fix what they find. A fix is a new commit, so both run again on it.');
 
 /** A gh pr command's options, with the long names standing for the short ones, and the pull request it names. */
-export function ghOptions(args: Words): [Map<string, string>, string | undefined] {
+export function ghOptions(args: Words, valueOptions: ReadonlySet<string> = VALUE_OPTIONS,
+  longNames: ReadonlyMap<string, string> = LONG_NAMES): [Map<string, string>, string | undefined] {
   const found = new Map<string, string>();
   const rest = [...args];
   let target: string | undefined;
@@ -99,9 +100,9 @@ export function ghOptions(args: Words): [Map<string, string>, string | undefined
     const eq = word.indexOf('=');
     if (word.startsWith('-') && eq > 0) {
       const name = word.slice(0, eq);
-      found.set(LONG_NAMES.get(name) ?? name, word.slice(eq + 1));
-    } else if (VALUE_OPTIONS.has(word)) {
-      found.set(LONG_NAMES.get(word) ?? word, rest.shift() ?? '');
+      found.set(longNames.get(name) ?? name, word.slice(eq + 1));
+    } else if (valueOptions.has(word)) {
+      found.set(longNames.get(word) ?? word, rest.shift() ?? '');
     } else if (!word.startsWith('-')) {
       target ??= word;
     }
