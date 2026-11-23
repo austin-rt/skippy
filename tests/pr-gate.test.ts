@@ -127,7 +127,7 @@ void describe('what a commit still needs', () => {
     assert.equal(missing(FIRST, records), 'qa-tester answered BLOCKED');
   });
 
-  void it('is nothing once both passed', () => {
+  void it('is nothing once qa-tester passed', () => {
     passQa(FIRST);
     assert.equal(missing(FIRST, records), null);
   });
@@ -185,11 +185,11 @@ void describe('a gh pr create', () => {
 void describe('a pull request marked ready', () => {
   const lookups = (pr: PullRequest): Lookups => ({ ...NO_LOOKUPS, pullRequest: () => pr });
 
-  void it('by gh pr ready is refused without both passes on its head commit', () => {
+  void it('by gh pr ready is refused without a qa-tester pass on its head commit', () => {
     assert.notEqual(reason(bash('gh pr ready 5'), lookups({ base: 'develop', sha: FIRST })), null);
   });
 
-  void it('by gh pr ready runs once both passed, and gh pr ready --undo is not held', () => {
+  void it('by gh pr ready runs once qa-tester passed, and gh pr ready --undo is not held', () => {
     passQa(FIRST);
     assert.deepEqual([reason(bash('gh pr ready 5'), lookups({ base: 'develop', sha: FIRST })),
       reason(bash('gh pr ready 5 --undo'), lookups({ base: 'develop', sha: '2'.repeat(40) }))], [null, null]);
