@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BuiltChart, BuiltNode, ChartEdge } from '../skills/ux-flowchart/build.ts';
+import type { BuiltChart, BuiltNode, ChartEdge, Views } from '../skills/ux-flowchart/build.ts';
 import {
   chartMarkup, edgePath, graphFor, layoutInput, nodeBox, outCounts, pickView, scaleFor, sectionHtml, tocLinks, viewButtons,
   zoomIn, zoomLabel, zoomOut, type Layout, type Placed,
@@ -13,23 +13,26 @@ const place = (x: number, y: number, width: number, height: number): Placed => (
 const layout = (parts: Partial<Layout> = {}): Layout =>
   ({ width: 400, height: 300, clusters: new Map(), nodes: new Map(), edges: [], ...parts });
 
+const IOS: Views = [['ios-light', 'iOS light'], ['ios-dark', 'iOS dark']];
+
 void describe('pickView', () => {
   void it('opens at the view stored from the last visit', () => {
-    assert.equal(pickView('desktop-dark'), 'desktop-dark');
+    assert.equal(pickView('ios-dark', IOS), 'ios-dark');
   });
 
-  void it('opens at phone light when nothing valid is stored', () => {
-    assert.equal(pickView('tablet'), 'phone-light');
+  void it("opens at the run's first view when the stored one is not among its views", () => {
+    assert.equal(pickView('phone-light', IOS), 'ios-light');
   });
 });
 
 void describe('viewButtons', () => {
-  void it('presses the current view', () => {
-    assert.ok(viewButtons('desktop-dark').includes('data-v="desktop-dark" aria-pressed="true">Desktop dark</button>'));
+  void it('gives each view a button with its label, pressing the current one', () => {
+    assert.equal(viewButtons('ios-dark', IOS),
+      '<button type="button" data-v="ios-light" aria-pressed="false">iOS light</button><button type="button" data-v="ios-dark" aria-pressed="true">iOS dark</button>');
   });
 
-  void it('presses no other view', () => {
-    assert.equal(viewButtons('desktop-dark').split('aria-pressed="true"').length, 2);
+  void it("escapes a view's id and label", () => {
+    assert.equal(viewButtons('x', [['a"b', 'A & <B>']]), '<button type="button" data-v="a&quot;b" aria-pressed="false">A &amp; &lt;B&gt;</button>');
   });
 });
 
@@ -85,6 +88,14 @@ void describe('nodeBox', () => {
   void it('sizes a desktop screen 380 wide at the 1280x800 shape, with 40 for its caption', () => {
     assert.deepEqual(nodeBox('desktop-light'), { width: 380, imgHeight: 238, height: 278 });
   });
+
+  void it('sizes a screen at a view not named phone 380 wide at ASPECT', () => {
+    assert.deepEqual(nodeBox('ios-light', 2.1641), { width: 380, imgHeight: 822, height: 862 });
+  });
+
+  void it('keeps a phone screen at the 390x844 shape whatever ASPECT is', () => {
+    assert.deepEqual(nodeBox('phone-dark', 1), { width: 200, imgHeight: 433, height: 473 });
+  });
 });
 
 void describe('outCounts', () => {
@@ -109,6 +120,11 @@ void describe('layoutInput', () => {
   void it('makes room for a note under the caption', () => {
     const input = layoutInput(chart(nodes), 'phone-light', { nodes, edges: [] });
     assert.deepEqual(input.nodes.map((nd) => nd.height), [473, 489]);
+  });
+
+  void it("sizes each screen at the run's ASPECT", () => {
+    const input = layoutInput(chart(nodes), 'ios-light', { nodes, edges: [] }, 2.1641);
+    assert.deepEqual(input.nodes.map((nd) => [nd.width, nd.height]), [[380, 862], [380, 878]]);
   });
 
   void it("sizes an arrow's label box from its text", () => {
@@ -179,6 +195,12 @@ void describe('chartMarkup', () => {
   void it("shows a screen's screenshot, linked full size", () => {
     const markup = chartMarkup(chart([a]), 'phone-light', { nodes: [a], edges: [] }, layout({ nodes: new Map([['a', place(200, 300, 200, 473)]]) }));
     assert.ok(markup.includes('<a href="img/a.webp" target="_blank" rel="noopener"><img src="img/a.webp" alt="a, phone light" width="200" height="433" loading="lazy"></a>'));
+  });
+
+  void it("draws a screenshot at the run's ASPECT", () => {
+    const ios: BuiltNode = { id: 'a', label: 'a', img: { 'ios-light': 'img/a.webp' } };
+    const markup = chartMarkup(chart([ios]), 'ios-light', { nodes: [ios], edges: [] }, layout({ nodes: new Map([['a', place(200, 300, 380, 862)]]) }), 2.1641);
+    assert.ok(markup.includes('alt="a, ios light" width="380" height="822"'));
   });
 
   void it('says a screen with no screenshot at the view was not reached', () => {

@@ -27,7 +27,14 @@ const CHART: BuiltChart = {
     { from: 'hint', to: 'done', label: 'Type the code' }, { from: 'sent', to: 'done', label: 'Skip' },
   ],
 };
-const DATA: PageData = { charts: [CHART], checks: { signin: ['saw it'] } };
+const DATA: PageData = {
+  charts: [CHART], checks: { signin: ['saw it'] },
+  views: [['phone-light', 'Phone light'], ['phone-dark', 'Phone dark'], ['desktop-light', 'Desktop light'], ['desktop-dark', 'Desktop dark']],
+};
+const IOS_DATA: PageData = {
+  charts: [{ ...CHART, nodes: [{ id: 'open', label: 'Form', img: { 'ios-light': 'img/open-il.webp', 'ios-dark': 'img/open-id.webp' } }], edges: [] }],
+  checks: {}, views: [['ios-light', 'iOS light'], ['ios-dark', 'iOS dark']], aspect: 2.1641,
+};
 
 function setGlobal(name: string, descriptor: PropertyDescriptor): void {
   Object.defineProperty(globalThis, name, { configurable: true, ...descriptor });
@@ -35,11 +42,11 @@ function setGlobal(name: string, descriptor: PropertyDescriptor): void {
 
 /** A fresh page with start() run on it. `stored` is the view kept from a last visit, and a `refused` storage throws on
  * every use, the way a private window can. */
-function open(storage: 'kept' | 'refused' = 'kept', stored?: string): JSDOM {
+function open(storage: 'kept' | 'refused' = 'kept', stored?: string, data: PageData = DATA): JSDOM {
   const dom = new JSDOM(TEMPLATE, { url: 'http://127.0.0.1/' });
   if (stored !== undefined) dom.window.localStorage.setItem('view', stored);
   useWindow(dom, storage);
-  start(DATA);
+  start(data);
   return dom;
 }
 /** Points the globals page.ts reads at a jsdom window. */
@@ -193,6 +200,25 @@ void describe('start', () => {
     const dom = open('refused');
     pick(dom, 'phone-dark');
     assert.deepEqual(pressed(dom), ['phone-dark']);
+  });
+
+  void it("shows one button per view the run names, with the run's labels", () => {
+    assert.deepEqual(all(open('kept', undefined, IOS_DATA), '#views button').map((b) => b.textContent), ['iOS light', 'iOS dark']);
+  });
+
+  void it("opens at the run's first view when the stored view is not among its views", () => {
+    assert.deepEqual(pressed(open('kept', 'phone-light', IOS_DATA)), ['ios-light']);
+  });
+
+  void it("draws the screenshots of the run's view clicked", () => {
+    const dom = open('kept', undefined, IOS_DATA);
+    pick(dom, 'ios-dark');
+    assert.deepEqual(all(dom, '.node img').map((i) => i.getAttribute('src')), ['img/open-id.webp']);
+  });
+
+  void it("draws each screen at the run's ASPECT", () => {
+    const img = one(open('kept', undefined, IOS_DATA), '.node img');
+    assert.deepEqual([img.getAttribute('width'), img.getAttribute('height')], ['380', '822']);
   });
 
   void it('names the element the page is missing', () => {

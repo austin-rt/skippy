@@ -6,8 +6,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  build, fillPage, indexShots, logFiles, missingScreens, pageScript, parseChecks, pickShot, planCharts, shotRef,
-  type BuiltChart, type Chart, type Shots,
+  build, fillPage, indexShots, logFiles, missingScreens, pageScript, parseAspect, parseChecks, parseViews, pickShot, planCharts, shotRef,
+  type BuiltChart, type Chart, type PageData, type Shots, type Views,
 } from '../skills/ux-flowchart/build.ts';
 import { esc } from '../skills/ux-flowchart/page.ts';
 
@@ -30,6 +30,9 @@ const EMPTY = new Map<string, string>();
 const noShots: Shots = { 'phone-light': EMPTY, 'phone-dark': EMPTY, 'desktop-light': EMPTY, 'desktop-dark': EMPTY };
 const chart = (nodes: Chart['nodes']): Chart => ({ id: 'main', title: 'Main', about: 'About', clusters: {}, nodes, edges: [] });
 const builtChart = (label: string): BuiltChart => ({ ...chart([]), nodes: [{ id: 'n', label, img: {} }] });
+const FOUR_VIEWS: Views = [['phone-light', 'Phone light'], ['phone-dark', 'Phone dark'], ['desktop-light', 'Desktop light'], ['desktop-dark', 'Desktop dark']];
+const IOS_VIEWS: Views = [['ios-light', 'iOS light'], ['ios-dark', 'iOS dark']];
+const pageData = (parts: Partial<PageData> = {}): PageData => ({ charts: [], checks: {}, views: [['v', 'V']], ...parts });
 
 let runs = 0;
 interface RunFiles { run: string; charts: string }
@@ -41,7 +44,10 @@ function makeRun(shots: string[], charts: string, logs: Record<string, string> =
     fs.mkdirSync(path.join(run, path.dirname(shot)), { recursive: true });
     fs.writeFileSync(path.join(run, shot), '');
   }
-  for (const [name, text] of Object.entries(logs)) fs.writeFileSync(path.join(run, 'phone-light', name), text);
+  for (const [name, text] of Object.entries(logs)) {
+    fs.mkdirSync(path.join(run, 'phone-light'), { recursive: true });
+    fs.writeFileSync(path.join(run, 'phone-light', name), text);
+  }
   const chartsFile = path.join(base, `charts-${String(runs)}.ts`);
   fs.writeFileSync(chartsFile, charts);
   return { run, charts: chartsFile };
@@ -52,6 +58,58 @@ const ONE_CHART = "export const CHARTS = [{ id: 'main', title: 'Main', about: 'A
 void describe('esc', () => {
   void it('escapes the four characters that break HTML text and attributes', () => {
     assert.equal(esc('a & <b> "c"'), 'a &amp; &lt;b&gt; &quot;c&quot;');
+  });
+});
+
+void describe('parseViews', () => {
+  void it('is the four phone and desktop views when VIEWS is unset', () => {
+    assert.deepEqual(parseViews(undefined), FOUR_VIEWS);
+  });
+
+  void it('reads each id:Label pair in order', () => {
+    assert.deepEqual(parseViews('ios-light:iOS light,ios-dark:iOS dark'), IOS_VIEWS);
+  });
+
+  void it('takes an id alone as its own label', () => {
+    assert.deepEqual(parseViews('terminal'), [['terminal', 'terminal']]);
+  });
+
+  void it('keeps a colon inside a label', () => {
+    assert.deepEqual(parseViews('terminal:Terminal: dark'), [['terminal', 'Terminal: dark']]);
+  });
+
+  void it('refuses an entry with no id, naming it', () => {
+    assert.throws(() => parseViews('ios-light:iOS light,:iOS dark'), /^Error: VIEWS entry ":iOS dark" needs an id and a label, as id:Label$/);
+  });
+
+  void it('refuses an entry with no label, naming it', () => {
+    assert.throws(() => parseViews('ios-light:'), /^Error: VIEWS entry "ios-light:" needs an id and a label/);
+  });
+
+  void it('refuses an empty entry', () => {
+    assert.throws(() => parseViews('ios-light,'), /^Error: VIEWS entry "" needs an id and a label/);
+  });
+
+  void it('refuses an id named twice', () => {
+    assert.throws(() => parseViews('ios-light:iOS light,ios-light:Light'), /^Error: VIEWS names "ios-light" twice$/);
+  });
+});
+
+void describe('parseAspect', () => {
+  void it('is unset when ASPECT is unset', () => {
+    assert.equal(parseAspect(undefined), undefined);
+  });
+
+  void it('reads a height over width', () => {
+    assert.equal(parseAspect('2.1641'), 2.1641);
+  });
+
+  void it('refuses a value that is not a number', () => {
+    assert.throws(() => parseAspect('tall'), /^Error: ASPECT must be a positive number, got "tall"$/);
+  });
+
+  void it('refuses zero', () => {
+    assert.throws(() => parseAspect('0'), /^Error: ASPECT must be a positive number, got "0"$/);
   });
 });
 
@@ -119,6 +177,12 @@ void describe('planCharts', () => {
     assert.equal('flow' in (charts[0]?.nodes[0] ?? {}), false);
   });
 
+  void it('names images after the views the run has', () => {
+    const iosShots: Shots = { 'ios-light': EMPTY, 'ios-dark': new Map([['start/open', 'start--01-open.png']]) };
+    const { images } = planCharts([chart([{ id: 'open', refs: 'start/open', label: 'Open' }])], 'run', iosShots);
+    assert.deepEqual([...images], [['img/start--open--ios-dark.webp', 'run/ios-dark/start--01-open.png']]);
+  });
+
   void it('lists an image two nodes share once, with the screenshot it comes from', () => {
     const nodes = [{ id: 'a', refs: 'start/open', label: 'A' }, { id: 'b', refs: 'start/open', label: 'B' }];
     const { images } = planCharts([chart(nodes)], 'run', shots);
@@ -165,12 +229,17 @@ void describe('logFiles', () => {
 void describe('missingScreens', () => {
   void it('names each view a screen has no screenshot at', () => {
     const charts: BuiltChart[] = [{ ...chart([]), nodes: [{ id: 'n', label: 'N', img: { 'phone-light': 'a', 'phone-dark': 'b', 'desktop-light': 'c' } }] }];
-    assert.deepEqual(missingScreens(charts), ['main/n@desktop-dark']);
+    assert.deepEqual(missingScreens(charts, FOUR_VIEWS), ['main/n@desktop-dark']);
+  });
+
+  void it('checks only the views the run has', () => {
+    const charts: BuiltChart[] = [{ ...chart([]), nodes: [{ id: 'n', label: 'N', img: { 'ios-light': 'a' } }] }];
+    assert.deepEqual(missingScreens(charts, IOS_VIEWS), ['main/n@ios-dark']);
   });
 
   void it('leaves out a screen marked optional', () => {
     const charts: BuiltChart[] = [{ ...chart([]), nodes: [{ id: 'n', label: 'N', img: {}, optional: true }] }];
-    assert.deepEqual(missingScreens(charts), []);
+    assert.deepEqual(missingScreens(charts, FOUR_VIEWS), []);
   });
 });
 
@@ -179,39 +248,39 @@ void describe('fillPage', () => {
     + '<script type="module">/*__PAGE__*/</script>';
 
   void it("puts the page's script in", () => {
-    assert.ok(fillPage(template, '', '', { charts: [], checks: {} }, 'start(DATA);').includes('<script type="module">start(DATA);</script>'));
+    assert.ok(fillPage(template, '', '', pageData(), 'start(DATA);').includes('<script type="module">start(DATA);</script>'));
   });
 
   void it("keeps a $& in the page's script as written", () => {
-    assert.ok(fillPage(template, '', '', { charts: [], checks: {} }, "s.replace(x, '$&')").includes("<script type=\"module\">s.replace(x, '$&')</script>"));
+    assert.ok(fillPage(template, '', '', pageData(), "s.replace(x, '$&')").includes("<script type=\"module\">s.replace(x, '$&')</script>"));
   });
 
   void it('puts the escaped title in every place the template names it', () => {
-    assert.equal(fillPage(template, 'A & B', '', { charts: [], checks: {} }, '').split('A &amp; B').length, 3);
+    assert.equal(fillPage(template, 'A & B', '', pageData(), '').split('A &amp; B').length, 3);
   });
 
   void it('puts the escaped intro in', () => {
-    assert.match(fillPage(template, '', 'Made-up <data>', { charts: [], checks: {} }, ''), /<p>Made-up &lt;data&gt;<\/p>/);
+    assert.match(fillPage(template, '', 'Made-up <data>', pageData(), ''), /<p>Made-up &lt;data&gt;<\/p>/);
   });
 
   void it('puts the data in as JSON', () => {
-    assert.match(fillPage(template, '', '', { charts: [], checks: { start: ['ok'] } }, ''), /const DATA = \{"charts":\[\],"checks":\{"start":\["ok"\]\}\};/);
+    assert.match(fillPage(template, '', '', pageData({ checks: { start: ['ok'] } }), ''), /const DATA = \{"charts":\[\],"checks":\{"start":\["ok"\]\},"views":\[\["v","V"\]\]\};/);
   });
 
   void it('keeps a $& in the intro as typed', () => {
-    assert.match(fillPage(template, '', 'Costs $& more', { charts: [], checks: {} }, ''), /<p>Costs \$&amp; more<\/p>/);
+    assert.match(fillPage(template, '', 'Costs $& more', pageData(), ''), /<p>Costs \$&amp; more<\/p>/);
   });
 
   void it('keeps a $& in the title as typed, in every place', () => {
-    assert.equal(fillPage(template, 'Costs $& more', '', { charts: [], checks: {} }, '').split('Costs $&amp; more').length, 3);
+    assert.equal(fillPage(template, 'Costs $& more', '', pageData(), '').split('Costs $&amp; more').length, 3);
   });
 
   void it("keeps a $' in the data as typed", () => {
-    assert.ok(fillPage(template, '', '', { charts: [builtChart("it's $' off")], checks: {} }, '').includes(`"label":"it's $' off","img"`));
+    assert.ok(fillPage(template, '', '', pageData({ charts: [builtChart("it's $' off")] }), '').includes(`"label":"it's $' off","img"`));
   });
 
   void it('escapes < in the data, so a </script> in a label cannot end the script', () => {
-    const page = fillPage(template, '', '', { charts: [builtChart('</script><b>x')], checks: {} }, '');
+    const page = fillPage(template, '', '', pageData({ charts: [builtChart('</script><b>x')] }), '');
     assert.ok(page.includes('"label":"\\u003c/script>\\u003cb>x"'));
   });
 });
@@ -320,6 +389,62 @@ void describe('build', () => {
 
     void it('has what the logs checked in its data', () => {
       assert.ok(page.includes('"checks":{"start":["saw it"]}'));
+    });
+
+    void it('has the four phone and desktop views in its data when VIEWS is unset', () => {
+      assert.ok(page.includes(`"views":${JSON.stringify(FOUR_VIEWS)}`));
+    });
+
+    void it('has no aspect in its data when ASPECT is unset', () => {
+      assert.doesNotMatch(page, /"aspect"/);
+    });
+  });
+
+  void describe('a run with its own VIEWS', () => {
+    const ios = { VIEWS: 'ios-light:iOS light,ios-dark:iOS dark' };
+    const pageOf = (out: string): string => fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8');
+
+    void it('reads the screenshots of the views VIEWS names and lists the screens missing at them', async () => {
+      const { run, charts } = makeRun(['ios-light/start--01-open.png', 'desktop-dark/start--01-open.png'], ONE_CHART);
+      const summary = await build({ RUN: run, CHARTS: charts, ...ios }, path.join(base, 'out-ios-count'));
+      assert.equal(summary.split('\n')[0], '1 images; missing: main/open@ios-dark');
+    });
+
+    void it('has the views and their labels in its data', async () => {
+      const { run, charts } = makeRun(['ios-light/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-ios-views');
+      await build({ RUN: run, CHARTS: charts, ...ios }, out);
+      assert.ok(pageOf(out).includes('"views":[["ios-light","iOS light"],["ios-dark","iOS dark"]]'));
+    });
+
+    void it('has ASPECT in its data', async () => {
+      const { run, charts } = makeRun(['ios-light/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-ios-aspect');
+      await build({ RUN: run, CHARTS: charts, ...ios, ASPECT: '2.1641' }, out);
+      assert.ok(pageOf(out).includes('"aspect":2.1641'));
+    });
+
+    void it('reads the log from phone-light, which VIEWS does not name, and says nothing more', async () => {
+      const { run, charts } = makeRun(['ios-light/start--01-open.png'], ONE_CHART, { 'log.txt': '== start\nsaw it' });
+      const out = path.join(base, 'out-ios-log');
+      const summary = await build({ RUN: run, CHARTS: charts, ...ios }, out);
+      assert.deepEqual([summary, pageOf(out).includes('"checks":{"start":["saw it"]}')], ['1 images; missing: main/open@ios-dark', true]);
+    });
+
+    void it('says where the log goes when VIEWS names no phone-light and no log was read', async () => {
+      const { run, charts } = makeRun(['ios-light/start--01-open.png'], ONE_CHART);
+      const summary = await build({ RUN: run, CHARTS: charts, ...ios }, path.join(base, 'out-ios-nolog'));
+      assert.equal(summary.split('\n')[1], `no checks read: the run's log goes in ${run}/phone-light, whichever views VIEWS names`);
+    });
+
+    void it('refuses a VIEWS it cannot read', async () => {
+      const { run, charts } = makeRun([], ONE_CHART);
+      await assert.rejects(build({ RUN: run, CHARTS: charts, VIEWS: 'ios-light,ios-light' }, path.join(base, 'out-bad-views')), /VIEWS names "ios-light" twice/);
+    });
+
+    void it('refuses an ASPECT it cannot read', async () => {
+      const { run, charts } = makeRun([], ONE_CHART);
+      await assert.rejects(build({ RUN: run, CHARTS: charts, ASPECT: 'tall' }, path.join(base, 'out-bad-aspect')), /ASPECT must be a positive number/);
     });
   });
 

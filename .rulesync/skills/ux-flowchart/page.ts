@@ -2,12 +2,7 @@
 /// <reference lib="dom.iterable" />
 // The flowchart page's script. build.ts strips its types and inlines it in template.html as a module that calls
 // start(DATA). Everything but start() and its dagre adapter is pure, so the tests run it in Node.
-import type { BuiltChart, BuiltNode, ChartEdge, PageData, View } from './build.ts';
-
-export const VIEWS: readonly View[] = ['phone-light', 'phone-dark', 'desktop-light', 'desktop-dark'];
-const VIEW_LABELS: Readonly<Record<View, string>> = {
-  'phone-light': 'Phone light', 'phone-dark': 'Phone dark', 'desktop-light': 'Desktop light', 'desktop-dark': 'Desktop dark',
-};
+import type { BuiltChart, BuiltNode, ChartEdge, PageData, View, Views } from './build.ts';
 
 export interface ViewGraph { nodes: BuiltNode[]; edges: ChartEdge[] }
 export interface Box { width: number; imgHeight: number; height: number }
@@ -23,11 +18,11 @@ export interface Layout { width: number; height: number; clusters: Map<string, P
 
 export const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** The view the page opens at: the one stored from the last visit, or phone light. */
-export const pickView = (stored: string | null): View => VIEWS.find((v) => v === stored) ?? 'phone-light';
+/** The view the page opens at: the one stored from the last visit, or the run's first view. */
+export const pickView = (stored: string | null, views: Views): View => views.find(([v]) => v === stored)?.[0] ?? views[0][0];
 
-export const viewButtons = (view: View): string =>
-  VIEWS.map((v) => `<button type="button" data-v="${v}" aria-pressed="${String(v === view)}">${VIEW_LABELS[v]}</button>`).join('');
+export const viewButtons = (view: View, views: Views): string =>
+  views.map(([v, label]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${String(v === view)}">${esc(label)}</button>`).join('');
 
 export const tocLinks = (charts: readonly BuiltChart[]): string => charts.map((c) => `<a href="#${c.id}">${esc(c.title)}</a>`).join('');
 
@@ -49,11 +44,12 @@ export function graphFor(chart: BuiltChart, view: View): ViewGraph {
   return { nodes: chart.nodes.filter((nd) => present.has(nd.id)), edges };
 }
 
-/** A screen's box at a view: phone screenshots are 390x844 and desktop ones 1280x800, with 40px for the caption. */
-export function nodeBox(view: View): Box {
+/** A screen's box at a view: phone screenshots are 390x844, and any other view's are 1280x800 or the run's ASPECT,
+ * with 40px for the caption. */
+export function nodeBox(view: View, aspect?: number): Box {
   const phone = view.startsWith('phone');
   const width = phone ? 200 : 380;
-  const imgHeight = phone ? Math.round(width * 844 / 390) : Math.round(width * 800 / 1280);
+  const imgHeight = phone ? Math.round(width * 844 / 390) : Math.round(width * (aspect ?? 800 / 1280));
   return { width, imgHeight, height: imgHeight + 40 };
 }
 
@@ -64,8 +60,8 @@ export function outCounts(edges: readonly ChartEdge[]): Map<string, number> {
   return counts;
 }
 
-export function layoutInput(chart: BuiltChart, view: View, graph: ViewGraph): LayoutInput {
-  const box = nodeBox(view);
+export function layoutInput(chart: BuiltChart, view: View, graph: ViewGraph, aspect?: number): LayoutInput {
+  const box = nodeBox(view, aspect);
   return {
     clusters: Object.entries(chart.clusters).map(([key, label]) => [`c:${key}`, label]),
     nodes: graph.nodes.map((nd) => ({
@@ -89,8 +85,8 @@ function arrowMarker(id: string, color: string): string {
 }
 
 /** One chart's canvas at a view, from where dagre placed everything. */
-export function chartMarkup(chart: BuiltChart, view: View, graph: ViewGraph, layout: Layout): string {
-  const box = nodeBox(view);
+export function chartMarkup(chart: BuiltChart, view: View, graph: ViewGraph, layout: Layout, aspect?: number): string {
+  const box = nodeBox(view, aspect);
   const counts = outCounts(graph.edges);
   const ways = (id: string): number => counts.get(id) ?? 0;
   const { width: gw, height: gh } = layout;
@@ -191,7 +187,7 @@ function find(root: ParentNode, selector: string): HTMLElement {
 export function start(data: PageData): void {
   const read = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
   const write = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch { /* a private window keeps nothing */ } };
-  let view = pickView(read('view'));
+  let view = pickView(read('view'), data.views);
   let zoom: number | null = null;
 
   const applyZoom = (): void => {
@@ -212,8 +208,8 @@ export function start(data: PageData): void {
     for (const chart of data.charts) {
       const stage = find(document, `.stage[data-chart="${chart.id}"]`);
       const graph = graphFor(chart, view);
-      const layout = layOut(layoutInput(chart, view, graph));
-      stage.innerHTML = chartMarkup(chart, view, graph, layout);
+      const layout = layOut(layoutInput(chart, view, graph, data.aspect));
+      stage.innerHTML = chartMarkup(chart, view, graph, layout, data.aspect);
       stage.dataset['w'] = String(layout.width);
       stage.dataset['h'] = String(layout.height);
     }
@@ -221,12 +217,12 @@ export function start(data: PageData): void {
   };
 
   const views = find(document, '#views');
-  views.innerHTML = viewButtons(view);
+  views.innerHTML = viewButtons(view, data.views);
   views.addEventListener('click', (ev) => {
     const button = ev.target instanceof Element ? ev.target.closest<HTMLElement>('button') : null;
-    const picked = VIEWS.find((v) => v === button?.dataset['v']);
+    const picked = data.views.find(([v]) => v === button?.dataset['v']);
     if (picked === undefined) return;
-    view = picked;
+    [view] = picked;
     write('view', view);
     views.querySelectorAll<HTMLElement>('button').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset['v'] === view)); });
     renderAll();
