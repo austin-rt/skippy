@@ -8,8 +8,9 @@ import { output, root, text, type HookInput, type PreToolUseOutput } from './wor
 
 // git's global options that take the next word as their value, so that word is not the subcommand.
 const VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
-const FORCE = /^(?:--force(?:=.*)?|-[a-zA-Z]*f[a-zA-Z]*|\+.+)$/u;
-const HOOKS_PATH = /^core\.hookspath=.*$/iu;
+// [^\n] where a regex elsewhere has `.`: a word can hold a carriage return, and only a newline ends it.
+const FORCE = /^(?:--force(?:=[^\n]*)?|-[a-zA-Z]*f[a-zA-Z]*|\+[^\n]+)$/u;
+const HOOKS_PATH = /^core\.hookspath=[^\n]*$/iu;
 // git commit's short options that take a value, the rest of their word or the next one (git help commit).
 const COMMIT_VALUE_LETTERS = 'mFCct';
 // Short options whose value can only be attached, such as -uno and -S<keyid>.

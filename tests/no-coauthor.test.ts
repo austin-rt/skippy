@@ -81,6 +81,24 @@ void describe('each kind of attribution', () => {
     }
   });
 
+  void it('matches an attribution on its own line, whatever character ends the line before it', () => {
+    for (const end of ['\v', '\f', '\x1c', '\x85', '\u{2028}', '\u{2029}', '\r']) {
+      assert.equal(decide(bash(`git commit -m 'x${end}${TRAILER}'`))?.hookSpecificOutput.permissionDecisionReason, REASON('Bash', TRAILER), JSON.stringify(end));
+    }
+    assert.equal(decision(bash("git commit -m 'Co-Authored-By\u{2028}: x'")), undefined);
+  });
+
+  void it('quotes the attribution line without the control spaces around it', () => {
+    assert.equal(decide(bash(`git commit -m 'x\n\x1f${TRAILER}\x1f'`))?.hookSpecificOutput.permissionDecisionReason, REASON('Bash', TRAILER));
+  });
+
+  void it('reads a message file by characters, so a trailer after multibyte text is still read', () => {
+    const file = messageFile('multibyte.txt', `${'é'.repeat(15000)}\n${TRAILER}\n`);
+    assert.equal(decision(bash(`git commit -F ${file}`)), 'deny');
+    const emoji = messageFile('emoji.txt', `${'😀'.repeat(19990)}\n${TRAILER}\n`);
+    assert.equal(decision(bash(`git commit -F ${emoji}`)), undefined);
+  });
+
   void it('keeps reading the whole line once a message came from standard input', () => {
     assert.equal(decision(bash(`printf 'fix\\n\\n${TRAILER}\\n' | git commit -F - && git commit -m ok`)), 'deny');
   });

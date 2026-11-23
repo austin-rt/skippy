@@ -101,6 +101,8 @@ void describe('what the guard reads', () => {
     assert.equal(decision('git -C'), undefined);
     assert.equal(decision('git --no-pager push --force'), 'deny');
     assert.equal(decision('A=1; git push -f'), 'deny');
+    assert.equal(decision("git push origin '+a\rb'"), 'deny');
+    assert.equal(decision("git -c 'core.hooksPath=a\rb' commit -m x"), 'deny');
     assert.equal(decision('time make && git push -f'), 'deny');
   });
 });

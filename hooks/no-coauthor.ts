@@ -12,8 +12,11 @@ const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--na
 const FILE_OPTIONS = new Set(['-F', '--file', '--body-file']);
 // GitHub MCP tools that only read.
 const GITHUB_READS = /^mcp__github__(?:get_|list_|search_|issue_read$|pull_request_read$)/u;
-// The most of a message file read, as a commit or pull request message is never longer.
-const MESSAGE_FILE_BYTES = 20000;
+// The most of a message file read, in characters, as a commit or pull request message is never longer.
+const MESSAGE_FILE_CHARACTERS = 20000;
+// Every line break a message can hold, so an attribution line is matched on its own, and the spaces around it.
+const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\p{Zl}\p{Zp}]/u;
+const EDGE_SPACE = /^[\s\x1c-\x1f\x85]+|[\s\x1c-\x1f\x85]+$/gu;
 export const REASON = (tool: string, line: string): string =>
   `skippy/hooks/no-coauthor.ts denied this ${tool} call: its message carries AI attribution in the line \`${line}\`. Commits ` +
   "and pull requests carry none. Remove every 'Co-Authored-By' trailer and 'Generated with " +
@@ -23,7 +26,7 @@ export const REASON = (tool: string, line: string): string =>
 export function fileText(name: string, cwd: string): string | null {
   if (name === '-' || name === '/dev/stdin') return null;
   try {
-    return fs.readFileSync(fullPath(name, cwd)).subarray(0, MESSAGE_FILE_BYTES).toString('utf8');
+    return Array.from(fs.readFileSync(fullPath(name, cwd), 'utf8')).slice(0, MESSAGE_FILE_CHARACTERS).join('');
   } catch {
     return '';
   }
@@ -39,8 +42,8 @@ export function strings(value: unknown): string[] {
 // The first line that carries AI attribution, or null.
 export function attributionLine(texts: string[]): string | null {
   for (const piece of texts) {
-    const line = piece.split(/\r?\n/u).find((l) => ATTRIBUTION.test(l));
-    if (line !== undefined) return line.trim();
+    const line = piece.split(LINE_BREAK).find((l) => ATTRIBUTION.test(l));
+    if (line !== undefined) return line.replace(EDGE_SPACE, '');
   }
   return null;
 }
