@@ -26,6 +26,21 @@ const REASON = (tool: string, line: string): string =>
   "and pull requests carry none. Remove every 'Co-Authored-By' trailer and 'Generated with " +
   "Claude Code' line and run it again with the plain message. Its source is hooks/no-coauthor.ts in austin-rt/skippy.";
 
+// U+FFFD as a file's own bytes, which stays, unlike the U+FFFD a byte that is not UTF-8 decodes to.
+const REPLACEMENT = Buffer.from([0xef, 0xbf, 0xbd]);
+
+// Bytes as UTF-8, a byte that is not UTF-8 read as nothing.
+function decoded(bytes: Buffer): string {
+  const parts: string[] = [];
+  let at = 0;
+  for (let next = bytes.indexOf(REPLACEMENT); next >= 0; next = bytes.indexOf(REPLACEMENT, at)) {
+    parts.push(bytes.subarray(at, next).toString('utf8'));
+    at = next + REPLACEMENT.length;
+  }
+  parts.push(bytes.subarray(at).toString('utf8'));
+  return parts.map((part) => part.replace(/\u{FFFD}/gu, '')).join('\u{FFFD}');
+}
+
 // The first bytes of a file, as many as MESSAGE_FILE_CHARACTERS can take.
 function head(full: string): Buffer {
   const fd = fs.openSync(full, 'r');
@@ -44,7 +59,7 @@ export function fileText(name: string, cwd: string): string | null {
   const full = fullPath(name, cwd);
   try {
     if (!fs.statSync(full, { throwIfNoEntry: false })?.isFile()) return '';
-    const read = head(full).toString('utf8').replace(/\u{FFFD}/gu, '').replaceAll('\r\n', '\n');
+    const read = decoded(head(full)).replaceAll('\r\n', '\n');
     return Array.from(read).slice(0, MESSAGE_FILE_CHARACTERS).join('');
   } catch {
     return '';

@@ -50,6 +50,17 @@ void describe('attribution in a message', () => {
     const equals = messageFile('a=b.txt', `${TRAILER}\n`);
     assert.equal(decision(bash(`git commit --file=${equals}`)), 'deny');
     assert.equal(decision(bash(`git commit -F ${path.basename(file)}`)), undefined);
+    fs.mkdirSync(path.join(files, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(files, 'sub', 'nested.txt'), `${TRAILER}\n`);
+    assert.equal(decision(bash(`git -C ${files} -C sub commit -F nested.txt`)), 'deny');
+    const clean = messageFile('rewritten.txt', 'fix\n');
+    assert.equal(decision(bash(`printf '${TRAILER}' > ${clean}; git -C ${files} commit -F rewritten.txt`)), 'deny');
+  });
+
+  void it("reads past each of git's global options that take a value", () => {
+    for (const option of ['-C x', '-c user.name=x', '--git-dir x', '--work-tree x', '--namespace x', '--config-env a=B']) {
+      assert.equal(decision(bash(`git ${option} commit -m '${TRAILER}'`)), 'deny', option);
+    }
   });
 
   void it('reads a message file from the folder the commit runs in, past a cd that only moves a subshell', () => {
@@ -120,7 +131,7 @@ void describe('each kind of attribution', () => {
 
   void it('reads Generated with Claude with or without its link, and the dotted and dotless i as i', () => {
     for (const line of ['Generated with Claude Code', 'Generated w\u{131}th Claude Code', 'GENERATED W\u{130}TH CLAUDE CODE',
-      'Reviewed-by: noreply@anthrop\u{131}c.com']) {
+      'Reviewed-by: noreply@anthrop\u{131}c.com', 'Reviewed-by: noreply@anthrop\u{130}c.com']) {
       assert.equal(decision(bash(`git commit -m 'fix\n\n${line}'`)), 'deny', line);
     }
   });
@@ -128,8 +139,19 @@ void describe('each kind of attribution', () => {
   void it('reads a message file by characters, so a trailer after multibyte text is still read', () => {
     const file = messageFile('multibyte.txt', `${'é'.repeat(15000)}\n${TRAILER}\n`);
     assert.equal(decision(bash(`git commit -F ${file}`)), 'deny');
-    const emoji = messageFile('emoji.txt', `${'😀'.repeat(10000)}\n${TRAILER}\n`);
+    const emoji = messageFile('emoji.txt', `${'😀'.repeat(15001)}\n${TRAILER}\n`);
     assert.equal(decision(bash(`git commit -F ${emoji}`)), 'deny');
+  });
+
+  void it('reads a message file from its first byte, and quotes a line with no newline after it as it is', () => {
+    const file = messageFile('bare.txt', 'Co-Authored-By: x');
+    assert.equal(decide(bash(`git commit -F ${file}`))?.hookSpecificOutput.permissionDecisionReason, refused('Bash', 'Co-Authored-By: x'));
+  });
+
+  void it('reads the start of a message file too large to read whole', () => {
+    const file = messageFile('huge.txt', `${TRAILER}\n`);
+    fs.truncateSync(file, 600 * 1024 * 1024);
+    assert.equal(decision(bash(`git commit -F ${file}`)), 'deny');
   });
 
   void it('reads a CRLF in a message file as one character and a byte that is not UTF-8 as none', () => {
@@ -138,6 +160,10 @@ void describe('each kind of attribution', () => {
     const invalid = path.join(files, 'invalid.txt');
     fs.writeFileSync(invalid, Buffer.concat([Buffer.alloc(100, 0xff), Buffer.from(`${'x'.repeat(19900)}\n${TRAILER}\n`)]));
     assert.equal(decision(bash(`git commit -F ${invalid}`)), 'deny');
+    const kept = messageFile('replacement.txt', `${'\u{FFFD}'.repeat(100)}${'x'.repeat(19899)}\n${TRAILER}\n`);
+    assert.equal(decision(bash(`git commit -F ${kept}`)), undefined);
+    const quoted = messageFile('replacement-line.txt', `Co-Authored-By: x\u{FFFD}y`);
+    assert.equal(decide(bash(`git commit -F ${quoted}`))?.hookSpecificOutput.permissionDecisionReason, refused('Bash', 'Co-Authored-By: x\u{FFFD}y'));
   });
 
   void it('keeps reading the whole line once a message came from standard input', () => {
@@ -147,6 +173,7 @@ void describe('each kind of attribution', () => {
   void it('reads only gh pr create and gh pr edit among gh commands, and only commit among git commands', () => {
     assert.equal(decision(bash(`gh pr list --search '${TRAILER}'`)), undefined);
     assert.equal(decision(bash("git log --grep='Co-Authored-By: x'")), undefined);
+    assert.equal(decision(bash(`echo pr create '${TRAILER}'`)), undefined);
   });
 });
 
