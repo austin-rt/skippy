@@ -131,6 +131,26 @@ void describe('start', () => {
     assert.deepEqual(all(open(), '.elabel').map((l) => l.textContent).sort(), ['Send', 'Skip', 'Type the code', 'Wait']);
   });
 
+  void it('keeps both arrows between two screens, including one joined across a screen the view leaves out', () => {
+    const dom = open();
+    pick(dom, 'desktop-dark');
+    assert.deepEqual(all(dom, '.elabel').map((l) => l.textContent).sort(), ['Send', 'Skip', 'Wait, then type the code']);
+  });
+
+  void it('colours the arrows that leave a screen with several ways on', () => {
+    assert.deepEqual(all(open(), '.elabel.branch').map((l) => l.textContent).sort(), ['Skip', 'Wait']);
+  });
+
+  void it("fits the chart to the stage's width at Fit", () => {
+    const dom = open();
+    const canvas = one(dom, '.canvas');
+    const [gw, gh] = [parseFloat(canvas.style.width), parseFloat(canvas.style.height)];
+    Object.defineProperty(one(dom, '.stage'), 'clientWidth', { value: gw / 2 + 2 });
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    const sizer = one(dom, '.sizer');
+    assert.deepEqual([canvas.style.transform, sizer.style.width, sizer.style.height], ['scale(0.5)', `${String(gw / 2)}px`, `${String(gh / 2)}px`]);
+  });
+
   void it('zooms in to 60 percent', () => {
     const dom = open();
     one(dom, '#zin').click();
