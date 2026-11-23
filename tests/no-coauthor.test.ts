@@ -72,6 +72,24 @@ void describe('attribution in a message', () => {
   });
 });
 
+void describe('each kind of attribution', () => {
+  void it('refuses a Generated with Claude Code line, a co-author of any address, and the Anthropic address alone', () => {
+    for (const line of ['Generated with [Claude Code](https://claude.com/claude-code)',
+      'Co-Authored-' + 'By: Someone <someone@example.com>',
+      'Reviewed-by: Claude <noreply@anthropic.com>']) {
+      assert.equal(decision(bash(`git commit -m 'fix\n\n${line}'`)), 'deny', line);
+    }
+  });
+
+  void it('keeps reading the whole line once a message came from standard input', () => {
+    assert.equal(decision(bash(`printf 'fix\\n\\n${TRAILER}\\n' | git commit -F - && git commit -m ok`)), 'deny');
+  });
+
+  void it('reads only gh pr create and gh pr edit among gh commands', () => {
+    assert.equal(decision(bash(`gh pr list --search '${TRAILER}'`)), undefined);
+  });
+});
+
 void describe('what runs', () => {
   void it('lets a plain message run', () => {
     assert.equal(decision(bash("git commit -m 'fix the guard'")), undefined);

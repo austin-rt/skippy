@@ -71,7 +71,8 @@ void describe('skipped git hooks', () => {
   void it('lets a value or another command that only holds --no-verify run', () => {
     for (const command of ['git commit -m "--no-verify"', 'git commit -m -n', 'git commit -mn', 'git commit --author -n',
       'git commit -- -n', 'git push -n', 'git commit -uno -m x', 'git commit -unormal -m x', 'git commit -Snkey -m x',
-      'git -c core.hooksPath=x status', 'git commit -m x', 'echo "git commit --no-verify"']) {
+      'git -c core.hooksPath=x status', 'git commit -m x', 'echo "git commit --no-verify"', 'git commit index.ts -m x',
+      'git commit --no-edit', 'git commit --signoff -m x']) {
       assert.equal(decision(command), undefined, command);
     }
   });
@@ -99,5 +100,7 @@ void describe('what the guard reads', () => {
     }
     assert.equal(decision('git -C'), undefined);
     assert.equal(decision('git --no-pager push --force'), 'deny');
+    assert.equal(decision('A=1; git push -f'), 'deny');
+    assert.equal(decision('time make && git push -f'), 'deny');
   });
 });
