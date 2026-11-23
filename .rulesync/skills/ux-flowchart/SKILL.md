@@ -13,7 +13,7 @@ description: >-
 targets:
   - '*'
 ---
-Version 2026-11-22.
+Version 2026-11-23.
 
 ## The order new features are built in
 
@@ -46,7 +46,7 @@ Iterate locally until each flow gets a full clean pass, then merge it all once a
 The build script is `build.ts` in this skill's own folder, written `<skill>/build.ts` below, wherever the agent installed the skill. It reads `template.html` from the same folder. Node 24.2 or newer runs it as it is.
 
 1. **List the flows from the feature, not from memory.** Read the diff and the screens it touches. Write down every path to every ending and every branch on the way, the error and the recovery paths included.
-2. **Drive the real app.** A script may drive the browser or device (Playwright on web, the `ui-testing` skill on iOS and Android), with real input only: clicks, taps, typing, keys. It saves one screenshot per screen at each view as `<RUN>/<view>/<flow>--<NN>-<step>.png`, for example `phone-light/code-wrong-and-resend--03-wrong-code.png`. It also writes `<RUN>/phone-light/log.txt` with a `== <flow>` line before each flow's checks. The log goes in `phone-light` whichever views the run has, and the build says so when it reads no log from there.
+2. **Drive the real app.** A script may drive the browser or device (Playwright on web, the `ui-testing` skill on iOS and Android), with real input only: clicks, taps, typing, keys. It saves one screenshot per screen at each view as `<RUN>/<view>/<flow>--<NN>-<step>.png`, for example `phone-light/code-wrong-and-resend--03-wrong-code.png`. It also writes `<RUN>/phone-light/log.txt` with a `== <flow>` line before each flow's checks. The log goes in `phone-light` whichever views the run has, and the build says so when `VIEWS` has no `phone-light` and it reads no log.
 3. **Look at every screenshot yourself before publishing.** A script takes the shots, and a script can miss what is wrong in them. You read each one, and anything wrong goes back to the code, not into the chart.
 4. **Describe the charts** in a `charts.ts` that exports `CHARTS`, typed with the `Chart` type `<skill>/build.ts` exports, imported as `import type { Chart } from '<skill>/build.ts'`, since Node drops only imports marked `type`: nodes (id, the `flow/step` screenshots, the label, its cluster) and edges (from, to, the interaction).
 5. **Build the page:** `RUN=<run folder> CHARTS=<charts.ts> TITLE='<name>' INTRO='<one paragraph>' node "<skill>/build.ts" <out folder>`. It turns the screenshots into half-size WebP images with ImageMagick's `magick` (`brew install imagemagick` gives it), lays the charts out in the browser with dagre for whichever view is picked, writes `<out>/flowchart.html` and `<out>/files.json`, and lists every screen missing at a view. A screen that exists only at some views is marked `optional: true`, and its arrows join across it where it's missing. Every other missing screen is a gap in the run: fix the run, not the chart.
