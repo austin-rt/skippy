@@ -36,3 +36,5 @@ When an agent wrote or changed the code:
 - "The agent made a mistake" is not a root cause. Ask what it believed and why: a stale summary or memory, an assumption it did not check, a doc that is wrong, a rule or skill that did not cover the case, a test that passed without testing it.
 - An agent's account of what it did is a claim, not evidence. Check it against the diff, the run and the live system.
 - Fix it at the layer that stops it every time. A test or check beats a hook, a hook beats a rule or skill, and a rule beats a memory. A gap in the agent layer gets its issue in the repository that holds the layer.
+- A behaviour an agent should stop comes from something it was told: a rule, a skill, a hook's message or a prompt. Remove or reword that text. A new rule against the behaviour leaves both in place.
+- A behaviour a hook or a check already enforces gets no rule, step or subagent that checks for it first. The failure names the fix, and fixing it then costs less than heading it off.
