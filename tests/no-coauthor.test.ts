@@ -60,17 +60,24 @@ void describe('attribution in a message', () => {
   void it('reads -F attached to its file, or last in a cluster of short options, and not as a value', () => {
     const file = messageFile('cluster.txt', `${TRAILER}\n`);
     for (const command of [`git commit -F${file}`, `git commit -aF ${file}`, `git commit -aF${file}`, `gh pr edit 3 -F${file}`,
-      `gh pr create -dF ${file}`]) {
+      `gh pr create -dF ${file}`, `gh pr create -F=${file}`, `gh pr edit 3 -F=${file}`, `gh pr create -dF=${file}`]) {
       assert.equal(decision(bash(command)), 'deny', command);
     }
-    for (const letter of ['m', 'C', 'c', 't']) assert.equal(decision(bash(`git commit -${letter}F ${file}`)), undefined, letter);
+    assert.equal(decision(bash(`git commit -F=${file}`)), undefined);
+    for (const letter of ['m', 'C', 'c', 't', 'S', 'u']) assert.equal(decision(bash(`git commit -${letter}F ${file}`)), undefined, letter);
+    assert.equal(decision(bash(`git commit -m ${file}`)), undefined);
+    fs.writeFileSync(path.join(repo, 'oo'), `${TRAILER}\n`);
+    assert.equal(decision(bash("git commit -m 'Add Foo'")), undefined);
+    const clean = messageFile('cluster-rewritten.txt', 'fix\n');
+    assert.equal(decision(bash(`printf '${TRAILER}' > ${clean}; git commit -aF ${clean}`)), 'deny');
     for (const letter of ['a', 'B', 'b', 'H', 'l', 'm', 'p', 'r', 'R', 'T', 't']) {
       assert.equal(decision(bash(`gh pr create -${letter}F ${file}`)), undefined, letter);
     }
   });
 
   void it("reads past each of git's global options that take a value", () => {
-    for (const option of ['-C x', '-c user.name=x', '--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B']) {
+    for (const option of ['-C x', '-c user.name=x', '--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B',
+      '--attr-source x']) {
       assert.equal(decision(bash(`git ${option} commit -m '${TRAILER}'`)), 'deny', option);
     }
   });

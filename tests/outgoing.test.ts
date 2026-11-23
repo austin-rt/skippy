@@ -30,9 +30,14 @@ void describe('bashOutgoing', () => {
   });
 
   void it("reads a commit past each of git's global options that take a value", () => {
-    for (const option of ['--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B']) {
+    for (const option of ['--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B', '--attr-source x']) {
       assert.equal(bashOutgoing(`git ${option} commit -m x`, '/r').commits[0]?.message, '-m x', option);
     }
+    assert.equal(bashOutgoing('git --no-pager commit -m x', '/r').commits[0]?.message, '-m x');
+  });
+
+  void it('reads a second git -C from the folder the first names', () => {
+    assert.equal(bashOutgoing('git -C a -C b commit -m x', '/r').commits[0]?.folder, '/r/a/b');
   });
 
   void it('reads no commit from a -C with no folder', () => {

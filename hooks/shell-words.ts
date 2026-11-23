@@ -10,9 +10,12 @@ export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 // takes, which is JavaScript's \s without U+FEFF and with the separators U+001C to U+001F and U+0085.
 export const SPACE = String.raw`(?:[^\S\u{FEFF}]|[\x1c-\x1f\x85])`;
 // git's global options that take the next word as their value, so that word is not the subcommand (git help git).
-export const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
+export const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env',
+  '--attr-source']);
 // git commit's short options that take a value, the rest of their word or the next one (git help commit).
 export const COMMIT_VALUE_LETTERS = 'mFCct';
+// git commit's short options whose value can only be attached, such as -uno and -S<keyid>.
+export const COMMIT_ATTACHED_LETTERS = 'uS';
 // Words that open a command position, so the command after one is the one a hook is after.
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
 const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(word);

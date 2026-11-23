@@ -33,7 +33,8 @@ void describe('force pushes', () => {
   });
 
   void it("reads past each of git's global options that take a value", () => {
-    for (const option of ['-C x', '-c a=b', '--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B']) {
+    for (const option of ['-C x', '-c a=b', '--git-dir x', '--work-tree x', '--namespace x', '--super-prefix x', '--config-env a=B',
+      '--attr-source x']) {
       assert.equal(decision(`git ${option} push -f`), 'deny', option);
     }
   });

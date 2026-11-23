@@ -3,14 +3,12 @@
 // command run. It reads the line like a shell, command by command, so a force push behind another command is refused
 // and a commit message that mentions one is not.
 import path from 'node:path';
-import { commandIndex, commands, COMMIT_VALUE_LETTERS, GIT_VALUE_OPTIONS, type Words } from './shell-words.ts';
+import { commandIndex, commands, COMMIT_ATTACHED_LETTERS, COMMIT_VALUE_LETTERS, GIT_VALUE_OPTIONS, type Words } from './shell-words.ts';
 import { output, root, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // [^\n] where a regex elsewhere has `.`: a word can hold a carriage return, and only a newline ends it.
 const FORCE = /^(?:--force(?:=[^\n]*)?|-[a-zA-Z]*f[a-zA-Z]*|\+[^\n]+)$/u;
 const HOOKS_PATH = /^core\.hookspath=/iu;
-// Short options whose value can only be attached, such as -uno and -S<keyid>.
-const COMMIT_ATTACHED_LETTERS = 'uS';
 const COMMIT_VALUE_OPTIONS = new Set(['--message', '--file', '--author', '--date', '--reuse-message', '--reedit-message',
   '--fixup', '--squash', '--template', '--cleanup', '--trailer', '--pathspec-from-file']);
 const FORCE_REASON = (quoted: string): string =>
