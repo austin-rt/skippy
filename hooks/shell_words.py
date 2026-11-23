@@ -194,8 +194,3 @@ def expanded(line, depth=0, values=None):
                 yield from expanded(words[k + 1], depth + 1, values)
                 continue
         yield words
-
-
-def full_path(path, cwd):
-    """A path a command names, as seen from the folder the command runs in, so ./m.txt and m.txt compare equal."""
-    return os.path.normpath(os.path.join(cwd, os.path.expanduser(path)))
