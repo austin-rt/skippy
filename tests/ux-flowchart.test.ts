@@ -131,6 +131,14 @@ void describe('parseChecks', () => {
     assert.deepEqual(parseChecks(['== start\n1.25s saw the form\nsent it']), { start: ['saw the form', 'sent it'] });
   });
 
+  void it('keeps a time inside a check line that has no time prefix', () => {
+    assert.deepEqual(parseChecks(['== start\nwaited 2s for the code']), { start: ['waited 2s for the code'] });
+  });
+
+  void it('reads an == inside a check line as part of the check, not as a new flow', () => {
+    assert.deepEqual(parseChecks(['== start\nstatus == 200']), { start: ['status == 200'] });
+  });
+
   void it('reads a mark that carries a time prefix', () => {
     assert.deepEqual(parseChecks(['0.10s == start\n1.25s saw it']), { start: ['saw it'] });
   });
