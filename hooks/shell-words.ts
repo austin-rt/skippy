@@ -1,5 +1,4 @@
 // Reads a shell line the way the TypeScript hooks beside it need: command by command, word by word. Not a hook itself.
-// The same reading as shell_words.py, which the Python hooks use.
 import os from 'node:os';
 import path from 'node:path';
 

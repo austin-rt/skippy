@@ -10,14 +10,13 @@ interface ShellCase {
   commands: Words[];
 }
 
-// One table for this reader and shell_words.py's, so a case fixed in one fails the other until it is ported.
 const isCases = (value: unknown): value is ShellCase[] =>
   Array.isArray(value) && value.every((c: unknown) => typeof c === 'object' && c !== null && 'line' in c && 'commands' in c);
 const table: unknown = JSON.parse(fs.readFileSync(new URL('shell-words-cases.json', import.meta.url), 'utf8'));
 if (!isCases(table) || table.length === 0) throw new Error('shell-words-cases.json holds no cases');
 const CASES = table;
 
-void describe('expanded, on the cases shell_words.py shares', () => {
+void describe('expanded, on the shared table of shell lines', () => {
   for (const { line, commands } of CASES) {
     void it(`reads ${JSON.stringify(line)}`, () => {
       assert.deepEqual(expanded(line), commands);
