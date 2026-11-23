@@ -23,6 +23,8 @@ const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(wor
 const RUNNERS = new Set<string | undefined>(['sudo', 'env', 'time', 'command', 'exec', 'nohup', 'timeout', 'xargs', 'nice']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
 export const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl']);
+// Command-line HTTP clients: curl, wget, and httpie's http and https and xh.
+export const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'https', 'xh']);
 const DECLARATIONS = new Set<string | undefined>(['export', 'declare', 'local', 'readonly', 'typeset']);
 // A shell's -c, or a cluster of its short options that ends in c (-lc, -ec), takes the code to run as the next word.
 const SHELL_CODE_OPTION = /^-[a-zA-Z]*c$/u;
