@@ -261,6 +261,29 @@ void describe('build', () => {
     assert.deepEqual(magickCalls(), [`${run}/desktop-dark/start--01-open.png -resize 50% -quality 80 ${out}/img/start--open--desktop-dark.webp`]);
   });
 
+  void it('remakes an image whose screenshot was retaken since', async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-retaken');
+    await build({ RUN: run, CHARTS: charts }, out);
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(path.join(run, 'phone-light/start--01-open.png'), later, later);
+    fs.rmSync(magickLog, { force: true });
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.equal(magickCalls().length, 1);
+  });
+
+  void it('does not remake an image exactly as new as its screenshot', async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-same-time');
+    await build({ RUN: run, CHARTS: charts }, out);
+    const now = new Date();
+    fs.utimesSync(path.join(run, 'phone-light/start--01-open.png'), now, now);
+    fs.utimesSync(path.join(out, 'img/start--open--phone-light.webp'), now, now);
+    fs.rmSync(magickLog, { force: true });
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.deepEqual(magickCalls(), []);
+  });
+
   void it('does not remake an image the out folder already holds', async () => {
     const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
     const out = path.join(base, 'out-again');

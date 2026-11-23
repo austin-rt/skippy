@@ -10,7 +10,7 @@
 //            c: cluster key, note: a line under the label, optional: true for a screen some views don't have }
 //   edge = { from, to, label: the interaction in the user's words }
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -133,7 +133,8 @@ export async function build(env: NodeJS.ProcessEnv, outArg: string | undefined):
   const { charts, images } = planCharts(mod.CHARTS, run, readShots(run));
   mkdirSync(`${out}/img`, { recursive: true });
   for (const [img, source] of images) {
-    if (!existsSync(`${out}/${img}`)) execFileSync('magick', [source, '-resize', '50%', '-quality', '80', `${out}/${img}`]);
+    const dest = `${out}/${img}`;
+    if (!existsSync(dest) || statSync(source).mtimeMs > statSync(dest).mtimeMs) execFileSync('magick', [source, '-resize', '50%', '-quality', '80', dest]);
   }
   const template = readFileSync(new URL('template.html', import.meta.url), 'utf8');
   writeFileSync(`${out}/flowchart.html`, fillPage(template, title, intro, { charts, checks: parseChecks(readLogs(run)) }, pageScript()));
