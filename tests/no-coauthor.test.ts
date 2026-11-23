@@ -64,6 +64,10 @@ void describe('attribution in a message', () => {
       assert.equal(decision(bash(command)), 'deny', command);
     }
     assert.equal(decision(bash(`git commit -F=${file}`)), undefined);
+    const equals = messageFile('gh=body.md', `${TRAILER}\n`);
+    for (const command of [`gh pr create -F${equals}`, `gh pr create -F=${equals}`]) assert.equal(decision(bash(command)), 'deny', command);
+    fs.writeFileSync(path.join(repo, '='), `${TRAILER}\n`);
+    assert.equal(decision(bash('gh pr create --title t -F=')), 'deny');
     for (const letter of ['m', 'C', 'c', 't', 'S', 'u']) assert.equal(decision(bash(`git commit -${letter}F ${file}`)), undefined, letter);
     assert.equal(decision(bash(`git commit -m ${file}`)), undefined);
     fs.writeFileSync(path.join(repo, 'oo'), `${TRAILER}\n`);

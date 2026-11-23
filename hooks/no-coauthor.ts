@@ -12,7 +12,8 @@ import { output, root, text, type HookInput, type PreToolUseOutput } from './wor
 const ATTRIBUTION = new RegExp(String.raw`co-authored-by${SPACE}*:|generated w[i\u{130}\u{131}]th \[?claude|noreply@anthrop[i\u{130}\u{131}]c\.com`, 'iu');
 const FILE_OPTIONS = new Set([...MESSAGE_FILE, ...BODY_FILE]);
 // How a command's short options take a value: the letters that take one, and whether an = after the letter is left
-// out of the value, as gh does and git does not (git reads -F=x as the file =x).
+// out of the value when something follows it, as gh's pflag does and git does not (git reads -F=x as the file =x, and
+// gh reads -F= as the file =).
 interface ShortOptions {
   valueLetters: string;
   equalsSeparates: boolean;
@@ -118,7 +119,7 @@ function messageFiles(args: Words, short: ShortOptions): string[] {
       let at = 1;
       while (at < word.length && !short.valueLetters.includes(word.charAt(at))) at += 1;
       const attached = word.slice(at + 1);
-      const value = short.equalsSeparates && attached.startsWith('=') ? attached.slice(1) : attached;
+      const value = short.equalsSeparates && attached.length > 1 && attached.startsWith('=') ? attached.slice(1) : attached;
       if (word.charAt(at) === 'F') files.push(value || (args[i + 1] ?? ''));
     }
   });
