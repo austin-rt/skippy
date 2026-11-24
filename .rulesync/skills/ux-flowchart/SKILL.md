@@ -38,7 +38,7 @@ Iterate locally until each flow gets a full clean pass, then merge it all once a
   - Related screens are grouped into labeled clusters (Opening, Email step, Code step).
   - Paths that are plain chains with no branch go on their own charts, so the main chart stays readable.
 - Every ending is reached: each path runs until it stops, whether that's a success, an error the user can't get past, a close or a hand-off to another tab.
-- A "What the run checked" list under each chart, taken from the run's log.
+- A "What the run checked" list under each chart, taken from the run's log. A check line may cite the pull request it covers as `[repo#N](https://github.com/...)`, and the page draws it as a link.
 - Made-up names, emails and lines only. Say so in the page's opening line.
 
 ## How to build it

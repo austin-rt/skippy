@@ -225,6 +225,13 @@ void describe('start', () => {
     assert.deepEqual([img.getAttribute('width'), img.getAttribute('height')], ['380', '822']);
   });
 
+  void it('draws a link in a checked line as the one element the line makes', () => {
+    const dom = open('kept', undefined, { ...DATA, checks: { signin: ['covered by [#1](https://github.com/acme/x/pull/1) <b>on dev</b>'] } });
+    const made = [...one(dom, '.checks li').querySelectorAll('*')]
+      .map((el) => [el.tagName, el.getAttribute('href'), el.getAttribute('target'), el.getAttribute('rel'), el.textContent]);
+    assert.deepEqual(made, [['A', 'https://github.com/acme/x/pull/1', '_blank', 'noopener noreferrer', '#1']]);
+  });
+
   void it('names the element the page is missing', () => {
     const dom = new JSDOM(TEMPLATE.replace('id="views"', 'id="gone"'), { url: 'http://127.0.0.1/' });
     setGlobal('document', { value: dom.window.document, writable: true });

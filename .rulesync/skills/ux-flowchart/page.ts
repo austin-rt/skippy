@@ -18,6 +18,21 @@ export interface Layout { width: number; height: number; clusters: Map<string, P
 
 export const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// Only an https URL with no double quote, space, parenthesis or angle bracket, since a run's log is text from outside the page.
+const CHECK_LINK = /\[([^\]\n]+)\]\((https:\/\/[^\s()<>"]+)\)/g;
+
+/** A checked line as HTML: each markdown link to an https URL drawn as a link opening a new tab, everything else escaped. */
+export function checkLineHtml(line: string): string {
+  let html = '';
+  let from = 0;
+  for (const m of line.matchAll(CHECK_LINK)) {
+    const [whole, text = '', url = ''] = m;
+    html += `${esc(line.slice(from, m.index))}<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+    from = m.index + whole.length;
+  }
+  return html + esc(line.slice(from));
+}
+
 /** The view the page opens at: the one stored from the last visit, or the run's first view. */
 export const pickView = (stored: string | null, views: Views): View => views.find(([v]) => v === stored)?.[0] ?? views[0][0];
 
@@ -125,7 +140,7 @@ export function sectionHtml(chart: BuiltChart, checks: PageData['checks']): stri
   const flows = [...new Set(chart.nodes.flatMap((nd) => (nd.flow ? [nd.flow] : [])))];
   const checked = flows.map((f) => {
     const lines = checks[f] ?? [];
-    return lines.length ? `<h3>${esc(f)}</h3><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '';
+    return lines.length ? `<h3>${esc(f)}</h3><ul>${lines.map((l) => `<li>${checkLineHtml(l)}</li>`).join('')}</ul>` : '';
   }).join('');
   return `<section class="chart" id="${chart.id}"><h2>${esc(chart.title)}</h2><p class="about">${esc(chart.about)}</p>
         <div class="stage" data-chart="${chart.id}" tabindex="0" aria-label="${esc(chart.title)} flowchart"></div>

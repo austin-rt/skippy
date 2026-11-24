@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BuiltChart, BuiltNode, ChartEdge, Views } from '../skills/ux-flowchart/build.ts';
 import {
-  chartMarkup, edgePath, graphFor, layoutInput, nodeBox, outCounts, pickView, scaleFor, sectionHtml, tocLinks, viewButtons,
+  chartMarkup, checkLineHtml, edgePath, graphFor, layoutInput, nodeBox, outCounts, pickView, scaleFor, sectionHtml, tocLinks, viewButtons,
   zoomIn, zoomLabel, zoomOut, type Layout, type Placed,
 } from '../skills/ux-flowchart/page.ts';
 
@@ -237,6 +237,51 @@ void describe('sectionHtml', () => {
 
   void it('holds a stage for the canvas, named after the chart', () => {
     assert.ok(sectionHtml(chart([]), {}).includes('<div class="stage" data-chart="main" tabindex="0" aria-label="Main flowchart"></div>'));
+  });
+});
+
+void describe('checkLineHtml', () => {
+  const link = (url: string, text: string): string => `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+
+  void it('draws a markdown link, keeping the text around it', () => {
+    assert.equal(checkLineHtml('covered by [web-app#12](https://github.com/acme/web-app/pull/12) on dev'),
+      `covered by ${link('https://github.com/acme/web-app/pull/12', 'web-app#12')} on dev`);
+  });
+
+  void it('draws each link in a line', () => {
+    assert.equal(checkLineHtml('[a](https://x.test/1) and [b](https://x.test/2)'), `${link('https://x.test/1', 'a')} and ${link('https://x.test/2', 'b')}`);
+  });
+
+  void it('escapes markup outside a link', () => {
+    assert.equal(checkLineHtml('<script>x</script> [a](https://x.test/)'), `&lt;script&gt;x&lt;/script&gt; ${link('https://x.test/', 'a')}`);
+  });
+
+  void it("escapes markup in a link's text", () => {
+    assert.equal(checkLineHtml('[<b>x</b>](https://x.test/)'), link('https://x.test/', '&lt;b&gt;x&lt;/b&gt;'));
+  });
+
+  void it("escapes an & in a link's URL", () => {
+    assert.equal(checkLineHtml('[a](https://x.test/?a=1&b=2)'), link('https://x.test/?a=1&amp;b=2', 'a'));
+  });
+
+  void it('leaves a javascript: link as text', () => {
+    assert.equal(checkLineHtml('[x](javascript:alert%281%29)'), '[x](javascript:alert%281%29)');
+  });
+
+  void it('leaves an http: link as text', () => {
+    assert.equal(checkLineHtml('[x](http://x.test/)'), '[x](http://x.test/)');
+  });
+
+  void it('leaves a link whose URL holds a quote as escaped text', () => {
+    assert.equal(checkLineHtml('[x](https://x.test/"onmouseover="a)'), '[x](https://x.test/&quot;onmouseover=&quot;a)');
+  });
+
+  void it('escapes a line with no link as before', () => {
+    assert.equal(checkLineHtml('status == 200 & <ok>'), 'status == 200 &amp; &lt;ok&gt;');
+  });
+
+  void it('leaves brackets with no URL as text', () => {
+    assert.equal(checkLineHtml('[x] then (y)'), '[x] then (y)');
   });
 });
 
