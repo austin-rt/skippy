@@ -196,11 +196,10 @@ below. A repository's own test suites keep their own runner.
 ### Install where it is missing
 
 The pair is pinned here and nowhere else: `camoufox@0.5.9` and
-`playwright-core@1.62.1`, the newest below the package's `playwright-core <1.63`
-ceiling. It needs Node 22.18 or later: the package needs 22.15, and `node`
+`playwright-core@1.62.1`, below the package's `playwright-core <1.63` ceiling. It needs Node 22.18 or later: the package needs 22.15, and `node`
 runs a `.ts` script with no flag from 22.18.
 
-1. On a Linux box or a GitHub Actions runner, install the libraries the
+1. On the dev box or a GitHub Actions runner, install the libraries the
    maintainers' own CI installs on `ubuntu-24.04` first:
 
        sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0 \
@@ -216,8 +215,7 @@ runs a `.ts` script with no flag from 22.18.
 
 3. Check for the browser with `npx camoufox active`. It prints the build paired
    with this release, and ends the line with `(not fetched)` when that build is
-   missing. Only then run `npx camoufox fetch`. The browser is about 1.3 GB and
-   goes to the user cache that `npx camoufox path` prints
+   missing. Only then run `npx camoufox fetch`. The browser goes to the user cache that `npx camoufox path` prints
    (`~/Library/Caches/camoufox` on macOS, `~/.cache/camoufox` on Linux), which
    the Python package shares, so a machine downloads it once. On a shared CI
    runner, set `GITHUB_TOKEN` before `fetch`: it reads the release with one
@@ -267,6 +265,10 @@ with `node <script>.ts`:
 Use the Playwright MCP tools (`mcp__playwright__browser_*`) only for what
 Camoufox cannot do, and say in the report what that was and why. Camoufox claims
 desktop identities only, so touch input and a mobile user agent are tested here.
+A page behind Cloudflare Access, such as a dev website, is tested here too,
+since a Camoufox run starts with an empty profile and the Playwright MCP's
+profile keeps a sign-in. With no session in that profile, the check is BLOCKED.
+Local runs stay in Camoufox.
 The Playwright MCP has no supported route to drive Camoufox
 ([playwright-mcp#1380](https://github.com/microsoft/playwright-mcp/issues/1380)).
 Open a new tab, never disturb the others, and close the browser with
