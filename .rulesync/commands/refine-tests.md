@@ -41,4 +41,4 @@ A test that still passes under its mutation does not cover what it claims. Fix i
 
 ## Finish
 
-End on a green run of the whole suite and, where the project has a coverage tool, 100 percent branch coverage on each file under test, measured with `NODE_DISABLE_COMPILE_CACHE=1` since a Node compile cache set in the environment makes coverage less precise ([Node docs](https://nodejs.org/api/cli.html#node_disable_compile_cache1)). Output nothing beyond one line with the counts (deleted, rewritten, added, mutations run). Speak up only when a fix needs a human decision. Test names and comments follow the Writing style rules.
+End on a green run of the whole suite and, where the project has a coverage tool, 100 percent branch coverage on each file under test, measured with `NODE_DISABLE_COMPILE_CACHE=1` since a Node compile cache set in the environment makes coverage less precise ([Node docs](https://nodejs.org/api/module.html#module-compile-cache)). Output nothing beyond one line with the counts (deleted, rewritten, added, mutations run). Speak up only when a fix needs a human decision. Test names and comments follow the Writing style rules.

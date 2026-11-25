@@ -47,7 +47,7 @@ Each mutation fails exactly one test in the layer that owns the mutated code. A 
 ## When a suite is complete
 
 1. High-value tests written per these rules, and green.
-2. 100 percent branch coverage on the file under test with the project's runner scoped to that file, run with `NODE_DISABLE_COMPILE_CACHE=1` since a Node compile cache set in the environment makes coverage less precise ([Node docs](https://nodejs.org/api/cli.html#node_disable_compile_cache1)).
+2. 100 percent branch coverage on the file under test with the project's runner scoped to that file, run with `NODE_DISABLE_COMPILE_CACHE=1` since a Node compile cache set in the environment makes coverage less precise ([Node docs](https://nodejs.org/api/module.html#module-compile-cache)).
 3. A mutation sweep over every branch and boundary, each failing exactly one test, then reverted.
 4. The full suite green on the pull request's checks, never run whole on a shared machine, plus one run through a real entry point that exercises the touched code.
 5. The repository's coverage run covers all of its owned code with the runner it has: Vitest's or jest's thresholds, `node --test --experimental-test-coverage` with its `--test-coverage-*` floors, or coverage.py for Python. It fails below a floor set at today's figure and named in the README, and a change that raises a figure raises the floor. The target is 100 percent. A file excluded from coverage names, beside the exclusion, the test that covers it.

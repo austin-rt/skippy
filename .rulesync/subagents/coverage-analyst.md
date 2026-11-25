@@ -30,7 +30,7 @@ Default: the code changed on the current branch, `git diff <base>...HEAD` plus u
 
 1. Find the repository's own coverage command: its `README.md`, the `test` or coverage target in its `Makefile` or `package.json`, and the coverage step in `.github/workflows/`. Use that command and its floors, never one of your own.
 2. Before running it, check what it starts. When it starts Docker, a browser, a simulator or Metro, or takes longer than a minute, do not run it, since the machine is shared. Report the command and what it starts, and stop. The caller runs it or names a narrower command, and you read its output.
-3. Run it with `NODE_DISABLE_COMPILE_CACHE=1` in front of the command, since a Node compile cache set in the environment makes coverage less precise ([Node docs](https://nodejs.org/api/cli.html#node_disable_compile_cache1)). It may write coverage output the repository ignores. Write nothing else, and when the output lands somewhere `git status` shows, report that.
+3. Run it with `NODE_DISABLE_COMPILE_CACHE=1` in front of the command, since a Node compile cache set in the environment makes coverage less precise ([Node docs](https://nodejs.org/api/module.html#module-compile-cache)). It may write coverage output the repository ignores. Write nothing else, and when the output lands somewhere `git status` shows, report that.
 4. Read the result per file: the line, branch and function counts and the uncovered lines (`coverage-summary.json`, `lcov.info`, `coverage.json` or the runner's text table).
 
 ## Map each gap
