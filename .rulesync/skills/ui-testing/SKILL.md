@@ -197,7 +197,8 @@ below. A repository's own test suites keep their own runner.
 
 The pair is pinned here and nowhere else: `camoufox@0.5.9` and
 `playwright-core@1.62.1`, the newest below the package's `playwright-core <1.63`
-ceiling. It needs Node 22.15 or later.
+ceiling. It needs Node 22.18 or later: the package needs 22.15, and `node`
+runs a `.ts` script with no flag from 22.18.
 
 1. On a Linux box or a GitHub Actions runner, install the libraries the
    maintainers' own CI installs on `ubuntu-24.04` first:
