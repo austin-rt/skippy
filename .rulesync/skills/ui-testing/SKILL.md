@@ -8,8 +8,8 @@ description: >-
   when a checkpoint's verification flows are to be run, before reporting any UI
   change as tested when only lint and typecheck have run, and for capturing App
   Store screenshots or reproducing a reported UI bug. Covers simctl + idb, adb +
-  uiautomator, and Playwright, plus the coordinate math that is the usual source
-  of wrong taps.
+  uiautomator, and Camoufox on web, with the Playwright MCP as its fallback,
+  plus the coordinate math that is the usual source of wrong taps.
 targets:
   - '*'
 ---
@@ -186,21 +186,95 @@ On Apple Silicon this needs an arm64 emulator image. Emulator location:
 
 ---
 
-## Web — Playwright
+## Web — Camoufox
 
-Use the Playwright MCP tools (`mcp__playwright__browser_*`). Prefer
-`browser_snapshot` (accessibility tree) over screenshots — it gives stable refs
-to click instead of coordinates. Open a NEW tab; never disturb existing ones.
+A browser for testing is [Camoufox](https://github.com/daijro/camoufox), a
+Firefox build, driven from a TypeScript script through the maintainers' npm
+package `camoufox` on `playwright-core`. The Playwright MCP is only the fallback
+below. A repository's own test suites keep their own runner.
+
+### Install where it is missing
+
+The pair is pinned here and nowhere else: `camoufox@0.5.9` and
+`playwright-core@1.62.1`, the newest below the package's `playwright-core <1.63`
+ceiling. It needs Node 22.15 or later.
+
+1. On a Linux box or a GitHub Actions runner, install the libraries the
+   maintainers' own CI installs on `ubuntu-24.04` first:
+
+       sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0 \
+         libasound2t64 libdbus-glib-1-2 libx11-xcb1 libxcb-shm0 libxcomposite1 \
+         libxcursor1 libxdamage1 libxfixes3 libxi6 libxrandr2 libxtst6 libpci3 zstd
+
+2. Put the pair in a scratch folder, never in a repository, so no repository
+   gains a dependency:
+
+       mkdir -p <scratch>/camoufox && cd <scratch>/camoufox
+       printf '{"private":true,"type":"module"}\n' > package.json
+       npm install --no-save --no-audit --no-fund camoufox@0.5.9 playwright-core@1.62.1
+
+3. Check for the browser with `npx camoufox active`. It prints the build paired
+   with this release, and ends the line with `(not fetched)` when that build is
+   missing. Only then run `npx camoufox fetch`. The browser is about 1.3 GB and
+   goes to the user cache that `npx camoufox path` prints
+   (`~/Library/Caches/camoufox` on macOS, `~/.cache/camoufox` on Linux), which
+   the Python package shares, so a machine downloads it once. On a shared CI
+   runner, set `GITHUB_TOKEN` before `fetch`: it reads the release with one
+   GitHub API call, and the token raises the API rate limit.
+
+### Drive it
+
+Write the script in the scratch folder, next to its `node_modules`, and run it
+with `node <script>.ts`:
+
+    import { firefox } from 'playwright-core';
+    import { NewBrowser } from 'camoufox';
+
+    // The host's OS keeps canvas readback, scrollbars and keys true to this machine.
+    const HOST_OS = { darwin: 'macos', linux: 'linux', win32: 'windows' }[process.platform as string];
+    const browser = await NewBrowser(firefox, { headless: true, os: HOST_OS });
+    try {
+      // The viewport is set because tests need the phone width, and Camoufox claims desktop identities only.
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      page.on('console', (m) => { if (m.type() === 'error') console.log(`console error: ${m.text()}`); });
+      page.on('requestfailed', (r) => console.log(`request failed: ${r.url()}`));
+      page.on('response', (r) => { if (r.status() >= 400) console.log(`${r.status()} ${r.url()}`); });
+      await page.goto('<url>');
+      console.log(await page.locator('body').ariaSnapshot());
+      await page.getByRole('button', { name: '<name>' }).click();
+      await page.screenshot({ path: '<scratch>/shots/<flow>--01-<step>.png' });
+    } finally {
+      await browser.close();
+    }
+
+- `locator.ariaSnapshot()` gives the accessibility tree. Find controls by role
+  and name (`getByRole`, `getByLabel`), not by coordinates.
+- Real input is `click`, `keyboard.type`, `keyboard.press` and `dragTo`. A
+  `fill`, a `dispatchEvent` or a `page.evaluate` that changes state is not.
+  `page.evaluate` only reads a result.
+- The console and response listeners catch what a screenshot cannot show. Every
+  line they print belongs in the report.
+- Print one compact PASS or FAIL line per check, read only after the request or
+  element it depends on has settled (`page.waitForResponse`, `locator.waitFor`).
+- Desktop width is a second page with `viewport: { width: 1280, height: 800 }`.
+- Save screenshots to disk, read them only for a visual question, and delete
+  them once read. Delete the scratch folder at the end. The browser stays in
+  the cache.
+
+### Fallback: the Playwright MCP
+
+Use the Playwright MCP tools (`mcp__playwright__browser_*`) only for what
+Camoufox cannot do, and say in the report what that was and why. Camoufox claims
+desktop identities only, so touch input and a mobile user agent are tested here.
+The Playwright MCP has no supported route to drive Camoufox
+([playwright-mcp#1380](https://github.com/microsoft/playwright-mcp/issues/1380)).
+Open a new tab, never disturb the others, and close the browser with
+`browser_close` when done, since every session shares it.
 
     browser_navigate → browser_snapshot → browser_click(ref) → browser_take_screenshot
 
-`browser_console_messages` catches errors a screenshot cannot show.
-
-To read a result, prefer `browser_run_code_unsafe` returning one compact
-PASS/FAIL line or small JSON object per check, and read it only after the request
-or element it depends on has settled (`browser_wait_for`, or
-`browser_network_requests` with a URL `filter`). Save screenshots to disk and
-read them only for a visual question. Delete the screenshots once read.
+`browser_console_messages` and `browser_network_requests` give the console and
+the requests.
 
 ---
 

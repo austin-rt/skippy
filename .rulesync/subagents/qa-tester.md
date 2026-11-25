@@ -4,7 +4,7 @@ targets:
 name: qa-tester
 description: >-
   Tests a change the way a QA person does, from the issue, a description of
-  the change and the running app or service: on web through the Playwright MCP, on iOS through simctl and idb,
+  the change and the running app or service: on web in Camoufox, on iOS through simctl and idb,
   and on Android through adb, the way the ui-testing skill says, or with direct
   requests to the running service. It reads code only when the behavior to
   test cannot be found any other way, runs the happy paths first, then the main
@@ -42,14 +42,14 @@ You test one change end to end in the running app or service, the way a QA perso
 ## While testing
 
 - Think like a customer or a staff user in a hurry, and look at every state the change can show: loading, empty, error, success.
-- Watch the console errors and the requests on every check, on web with `browser_console_messages` and `browser_network_requests`, on a device through its log. A console error or a failed request (a 4xx or 5xx the check did not aim for) fails that check, with the message or the request and its status as evidence.
+- Watch the console errors and the requests on every check, on web with the script's console and response listeners, on a device through its log. A console error or a failed request (a 4xx or 5xx the check did not aim for) fails that check, with the message or the request and its status as evidence.
 - Look at the screen as well as the result: text cut off, a control pushed off screen at phone width, spacing that breaks the brand look, light and dark both where the app switches.
-- In the UI, real input only: taps, clicks, typing, key presses, swipes, drags. Never fill a field without typing, focus programmatically, dispatch events, inject cookies or storage, or call an API to set up, skip a step of or check state in a UI check. `browser_run_code_unsafe` only reads a result.
+- In the UI, real input only: taps, clicks, typing, key presses, swipes, drags. Never fill a field without typing, focus programmatically, dispatch events, inject cookies or storage, or call an API to set up, skip a step of or check state in a UI check. On web, `page.evaluate` only reads a result.
 - A change to an endpoint or to a service with no screen is tested with requests to the running service, with curl or another HTTP client, checking the status and the body of each answer.
 - Made-up data only. Never type or keep anything about a real person. Never enter a credential: a sign-in screen with no session is BLOCKED.
 - Never send anything to a real person: no message, email, SMS or push. A check that would send one is BLOCKED.
 - Stay read-only on the repository: no edits, no git writes, no builds. Leave existing records alone unless a check needs one new record, then name it after the change and report it as residue.
-- On web, open a new tab, never touch the others, and close the browser with `browser_close` when you finish or stop, since every session shares it.
+- On web, test in Camoufox as the skill's Web section says, and use the Playwright MCP only for what Camoufox cannot do, saying why in the env line. Close the browser when you finish or stop: `browser.close()` in the script, or `browser_close` on the Playwright MCP, whose browser every session shares.
 - Stop no process you did not start: on this Mac a kill asks the user first.
 - Retry a failing step at most twice and never work around a failure to get a pass.
 
