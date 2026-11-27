@@ -13,7 +13,7 @@ description: >-
 targets:
   - '*'
 ---
-Version 2026-11-24.
+Version 2026-11-27.
 
 ## The order new features are built in
 
@@ -21,7 +21,7 @@ Build every new feature in this order.
 
 1. Plan the UI with artifact mockups, before any code.
 2. Build the UI locally, then make a UX flowchart artifact from the local run that contains every possible ending.
-3. Get the developer's approval on that flowchart. The pull request stays a draft until then.
+3. Have a fresh subagent, given the issue, the list of flows and the flowchart's screenshots and log but none of the builder's conclusions, check that the chart shows every flow and ending the issue implies and that each screen shows what its label says. Fix each valid finding and defend each one that isn't, all in one batch, then check again. The pull request opens ready once the check passes.
 4. Merge, and repeat the run and the flowchart on dev. If dev matches local, it is approved.
 5. Merge the release, and repeat it on prod.
 
@@ -56,7 +56,7 @@ The build script is `build.ts` in this skill's own folder, written `<skill>/buil
    - A malformed `VIEWS` entry, a repeated id or an `ASPECT` that is not a positive number stops the build with an error naming it.
 6. **Publish** with the Artifact tool, following its page contract (load `artifact-design` first): the page is `flowchart.html`, and the images go through `files`, at most 255 a publish. Publish the rest to the same artifact `url` in further publishes until `files.json` is all up. Give the link. An agent without the Artifact tool hands `<out>/flowchart.html` and `<out>/img/` to a person to publish.
 
-One flowchart per environment: the local one for approval, then dev's, then prod's. Each gets its own artifact, so they can be compared side by side.
+One flowchart per environment: the local one for the check, then dev's, then prod's. Each gets its own artifact, so they can be compared side by side.
 
 ## Prod
 
