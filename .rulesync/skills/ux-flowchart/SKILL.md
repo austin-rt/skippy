@@ -13,7 +13,7 @@ description: >-
 targets:
   - '*'
 ---
-Version 2026-11-27.
+Version 2026-11-29.
 
 ## The order new features are built in
 
@@ -21,7 +21,7 @@ Build every new feature in this order.
 
 1. Plan the UI with artifact mockups, before any code.
 2. Build the UI locally, then make a UX flowchart artifact from the local run that contains every possible ending.
-3. Have a fresh subagent, given the issue, the list of flows and the flowchart's screenshots and log but none of the builder's conclusions, check that the chart shows every flow and ending the issue implies and that each screen shows what its label says. Fix each valid finding and defend each one that isn't, all in one batch, then check again. The pull request opens ready once the check passes.
+3. Have a fresh subagent on the largest model (in Claude Code, `Agent(subagent_type: "general-purpose", model: "opus", ...)`), since deciding what the issue implies is reasoning and not a set list of steps, given the issue, the list of flows and the flowchart's screenshots and log but none of the builder's conclusions, check that the chart shows every flow and ending the issue implies and that each screen shows what its label says. Fix each valid finding and defend each one that isn't, all in one batch, then check again. The pull request opens ready once the check passes.
 4. Merge, and repeat the run and the flowchart on dev. If dev matches local, it is approved.
 5. Merge the release, and repeat it on prod.
 
