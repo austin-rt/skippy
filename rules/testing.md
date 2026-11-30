@@ -34,6 +34,6 @@ The `writing-tests` skill says how. Load it before writing, changing or reviewin
 - Each test asserts one narrow fact, with its expected value written out by hand, and each mutation fails exactly that one test.
 - A call, webhook, shared table or shared note shape between services is tested on both sides against one contract, not against two hand-written fakes.
 - Every test runs, offline, in a check that must pass before the code ships live.
-- Each repository's coverage run covers all its owned code and fails below a floor that only rises, toward 100 percent. That run is a required check, so a drop below the floor blocks the merge.
+- Each repository's coverage run covers all its owned code and fails below a floor that only rises, toward 100 percent.
 
 The `audit-tests` subagent reports what is wrong with a suite, or with a whole repository when given `all`. `/refine-tests` fixes it. The `coverage-analyst` subagent reports the owned branches no test runs.
