@@ -2,9 +2,10 @@
 // way commitlint's config-conventional does, and a repository's commitlint.config.ts adds its scope-enum.
 //
 // It reads a Bash git commit's -m and --message text, its -F or --file file, and a heredoc fed to -F - or read by
-// -m "$(cat <<'EOF' ...)", a here-string or a < file. A commit that writes no new message runs: no -m or -F, or -C, -c,
-// --fixup or --squash. A message it cannot read is refused: from a pipe, a process substitution, a file the line writes
-// without a heredoc, or a variable or substitution the line does not set. In a repository the settings leave out (repositories) it gives
+// -m "$(cat <<'EOF' ...)", and a message file a bare cat writes from a heredoc earlier in the line. A commit that
+// writes no new message runs: no -m or -F, or -C, -c, --fixup or --squash. A message it cannot read is refused: from
+// another pipe or redirect, a process substitution, a file the line writes some other way, or a variable or
+// substitution the line does not set. In a repository the settings leave out (repositories) it gives
 // no decision.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,9 +54,11 @@ const SHORT_NAMES = new Map([['m', '--message'], ['F', '--file'], ['C', '--reuse
 const VALUE_LETTER = new RegExp(`[${COMMIT_VALUE_LETTERS}${COMMIT_ATTACHED_LETTERS}]`, 'u');
 // Options that take the message from a commit that exists.
 const REUSED = new Set(['--reuse-message', '--reedit-message', '--fixup', '--squash']);
-// The -F names that read standard input, and the words that feed it from the line itself.
+// The -F names that read standard input.
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0)$/u;
-const INPUT = new Set(['<<', '<<<', '<']);
+// A > that writes a command's output to a file, with the file in the same word or, for a bare one, the next.
+const OUTPUT = /^\d*>(?!>)/u;
+const BARE_OUTPUT = /^\d*>$/u;
 const GIT = new Set(['git']);
 const REASON = (found: string[], scopes: string[]): string =>
   `skippy/hooks/conventional-commits.ts refused this commit: its message is not a Conventional Commit, as ${found.join(', and ')}. `
@@ -67,8 +70,8 @@ const REASON = (found: string[], scopes: string[]): string =>
   + 'A ! before the colon marks a breaking change. The subject starts with a lowercase letter and ends with no full '
   + `stop, and the first line holds at most ${String(HEADER_MAX)} characters. Make the commit again with the message fixed.`;
 const UNREAD =
-  'skippy/hooks/conventional-commits.ts refused this commit: it cannot read the message, which comes from a pipe, a process '
-  + 'substitution, a file this line writes some other way than a heredoc, or from a variable or substitution the line does not set, so '
+  'skippy/hooks/conventional-commits.ts refused this commit: it cannot read the message, which comes from a pipe or redirect, '
+  + 'a process substitution, a file this line writes some other way than cat and a heredoc, or from a variable or substitution the line does not set, so '
   + 'it cannot check that it is a Conventional Commit. Give the message with -m and quoted text, with -F and a file that '
   + "exists, or with -F - or -m \"$(cat <<'EOF' ...)\" and a heredoc.";
 
@@ -137,8 +140,8 @@ function commitOptions(args: Words): [name: string, value: string][] {
     }
     if (word === '--') break;
     const next = args[k + 1] ?? '';
-    // The word after <<, <<< or < feeds standard input, and is never an option.
-    if (INPUT.has(word)) skip = true;
+    // The word after << is the heredoc's body, never an option.
+    if (word === '<<') skip = true;
     else if (word.startsWith('--')) {
       const at = word.indexOf('=');
       skip = at < 0 && LONG_VALUE.has(word);
@@ -156,24 +159,31 @@ function commitOptions(args: Words): [name: string, value: string][] {
   return found;
 }
 
-/** What a command's own words feed its standard input: a heredoc's body, a here-string, or a file's text, read from
- * the folder it runs in. */
-function input(words: Words, folder: string): string | null | undefined {
-  const at = words.findIndex((word) => INPUT.has(word));
-  const source = words[at + 1];
-  if (at < 0 || source === undefined) return undefined;
-  return words[at] === '<' ? fileText(source, folder) : source;
+/** The body of the heredoc in a command's words, if it has one. */
+function heredoc(words: Words): string | undefined {
+  const at = words.indexOf('<<');
+  return at < 0 ? undefined : words[at + 1];
 }
+
+/** Whether a command is cat with nothing but a heredoc and a > of its output, so what it writes is that heredoc's body.
+ * A file operand, a >> that appends or any other command makes its output unknown here. */
+function bareCat(words: Words): boolean {
+  const rest = words.slice(1).filter((word, k, all) => {
+    const previous = all[k - 1] ?? '';
+    return !(word === '<<' || previous === '<<' || OUTPUT.test(word) || BARE_OUTPUT.test(previous));
+  });
+  return words[0] === 'cat' && rest.length === 0;
+}
+
+/** The message a bare cat's heredoc gives, or null when the command is not one. */
+const catHeredoc = (words: Words): string | null => (bareCat(words) ? (heredoc(words) ?? null) : null);
 
 /** The message a -F file gives: standard input's heredoc, a heredoc the line writes the file with, or the file. */
 function fileMessage(file: string, options: Words, folder: string, before: [Words, string][]): string | null | undefined {
-  if (STDIN.test(file)) {
-    const [previous = [], where = folder] = before.at(-1) ?? [];
-    return input(options, folder) ?? (previous[0] === 'cat' ? input(previous, where) : undefined) ?? null;
-  }
+  if (STDIN.test(file)) return heredoc(options) ?? catHeredoc(before.at(-1)?.[0] ?? []);
   const full = fullPath(file, folder);
   const writer = before.findLast(([words, where]) => commandTargets(words, where).includes(full));
-  if (writer !== undefined) return input(...writer) ?? null;
+  if (writer !== undefined) return catHeredoc(writer[0]);
   const found = fs.statSync(full, { throwIfNoEntry: false });
   // A file that is not there fails the commit on its own. One that is no regular file, such as a process substitution's
   // pipe, cannot be read ahead of git.

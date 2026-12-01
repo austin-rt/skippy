@@ -53,8 +53,8 @@ const bash = (command: string, cwd = api): HookInput => ({ tool_name: 'Bash', to
 const reason = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecisionReason;
 const decision = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecision;
 const UNREAD =
-  'skippy/hooks/conventional-commits.ts refused this commit: it cannot read the message, which comes from a pipe, a process '
-  + 'substitution, a file this line writes some other way than a heredoc, or from a variable or substitution the line does not set, so '
+  'skippy/hooks/conventional-commits.ts refused this commit: it cannot read the message, which comes from a pipe or redirect, '
+  + 'a process substitution, a file this line writes some other way than cat and a heredoc, or from a variable or substitution the line does not set, so '
   + 'it cannot check that it is a Conventional Commit. Give the message with -m and quoted text, with -F and a file that '
   + "exists, or with -F - or -m \"$(cat <<'EOF' ...)\" and a heredoc.";
 
@@ -260,13 +260,16 @@ void describe('a git commit in an acme repository', () => {
     assert.equal(decide(bash("cat > fresh.txt <<'EOF'\nfix: x\nEOF\ngit commit -F fresh.txt")), null);
   });
 
-  void it('reads a here-string or a file fed to -F -, also through cat', () => {
-    fs.writeFileSync(path.join(api, 'fed.txt'), 'update stuff\n');
-    fs.writeFileSync(path.join(api, 'fed-good.txt'), 'fix: correct it\n');
-    const cases: [command: string, verdict: string | undefined][] = [['git commit -F - <<< "update stuff"', 'deny'],
-      ['git commit -F - <<< "fix: correct it"', undefined], ['git commit -F - < fed.txt', 'deny'], ['git commit -F - < fed-good.txt', undefined],
-      ['cat < fed.txt | git commit -F -', 'deny'], ["git commit -F /dev/fd/0 <<'EOF'\nfix: correct it\nEOF", undefined]];
-    for (const [command, verdict] of cases) assert.equal(decision(bash(command)), verdict, command);
+  void it('reads only a heredoc a bare cat writes or pipes, since another command or operand changes what git gets', () => {
+    fs.writeFileSync(path.join(api, 'fed.txt'), 'fix: correct it\n');
+    assert.equal(decide(bash("git commit -F /dev/fd/0 <<'EOF'\nfix: correct it\nEOF")), null);
+    assert.equal(decide(bash("cat 2>/dev/null > piped.txt <<'EOF'\nfix: x\nEOF\ngit commit -F piped.txt")), null);
+    for (const command of ['git commit -F - <<< "fix: correct it"', 'git commit -F - < fed.txt', 'cat < fed.txt | git commit -F -',
+      "cat fed.txt <<'EOF' | git commit -F -\nfix: x\nEOF", "printf 'Bad' > out.txt <<'EOF'\nfix: x\nEOF\ngit commit -F out.txt",
+      "cat fed.txt > out.txt <<'EOF'\nfix: x\nEOF\ngit commit -F out.txt", "cat >> fed.txt <<'EOF'\nfix: x\nEOF\ngit commit -F fed.txt", 'cat > out.txt\ngit commit -F out.txt',
+      "sort > out.txt <<'EOF'\nfix: x\nEOF\ngit commit -F out.txt", "cat >>fed.txt <<'EOF'\nfix: x\nEOF\ngit commit -F fed.txt"]) {
+      assert.equal(reason(bash(command)), UNREAD, command);
+    }
   });
 
   void it('refuses a message it cannot read, from a pipe or a file the line writes without a heredoc', () => {
