@@ -53,8 +53,8 @@ const bash = (command: string, cwd = api): HookInput => ({ tool_name: 'Bash', to
 const reason = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecisionReason;
 const decision = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecision;
 const UNREAD =
-  'skippy/hooks/conventional-commits.ts refused this commit: it cannot read the message, which comes from a pipe, from a '
-  + 'file this line writes some other way than a heredoc, or from a variable or substitution the line does not set, so '
+  'skippy/hooks/conventional-commits.ts refused this commit: it cannot read the message, which comes from a pipe, a process '
+  + 'substitution, a file this line writes some other way than a heredoc, or from a variable or substitution the line does not set, so '
   + 'it cannot check that it is a Conventional Commit. Give the message with -m and quoted text, with -F and a file that '
   + "exists, or with -F - or -m \"$(cat <<'EOF' ...)\" and a heredoc.";
 
@@ -119,9 +119,13 @@ void describe('the first line of a message', () => {
     for (const message of ['Merge pull request #3 from acme/x', "Merge branch 'develop' into feat/x", 'Merge branch develop',
       'Merge tag v1.0.0', 'Revert "fix: x"', 'revert it', 'Reapply "x"', 'fixup! fix: x', 'squash! x', 'amend! x',
       'Merged x into y', 'Merged PR 4: x', 'Merge remote-tracking branch origin/develop', 'Automatic merge x',
-      'Auto-merged a into b', 'Update it\n\nMerge branch develop']) {
+      'Auto-merged a into b']) {
       assert.deepEqual(problems(message, []), [], message);
     }
+  });
+
+  void it('leaves a message unchecked only for its first line, not a Merge line in its body', () => {
+    assert.deepEqual(problems('update stuff\n\nMerge the two helpers into one', []), ['its first line does not read <type>: <subject>']);
   });
 });
 
@@ -256,10 +260,21 @@ void describe('a git commit in an acme repository', () => {
     assert.equal(decide(bash("cat > fresh.txt <<'EOF'\nfix: x\nEOF\ngit commit -F fresh.txt")), null);
   });
 
+  void it('reads a here-string or a file fed to -F -, also through cat', () => {
+    fs.writeFileSync(path.join(api, 'fed.txt'), 'update stuff\n');
+    fs.writeFileSync(path.join(api, 'fed-good.txt'), 'fix: correct it\n');
+    const cases: [command: string, verdict: string | undefined][] = [['git commit -F - <<< "update stuff"', 'deny'],
+      ['git commit -F - <<< "fix: correct it"', undefined], ['git commit -F - < fed.txt', 'deny'], ['git commit -F - < fed-good.txt', undefined],
+      ['cat < fed.txt | git commit -F -', 'deny'], ["git commit -F /dev/fd/0 <<'EOF'\nfix: correct it\nEOF", undefined]];
+    for (const [command, verdict] of cases) assert.equal(decision(bash(command)), verdict, command);
+  });
+
   void it('refuses a message it cannot read, from a pipe or a file the line writes without a heredoc', () => {
+    if (!fs.existsSync(path.join(api, 'a-pipe'))) assert.equal(spawnSync('mkfifo', [path.join(api, 'a-pipe')]).status, 0);
     for (const command of ["printf 'fix: x' | git commit -F -", 'git commit -F -', "cat m.txt | git commit -F -",
       "printf 'fix: x' > m.txt; git commit -F m.txt", `git commit -m "$(printf 'fix: x')"`, 'git commit -m "$MSG"',
-      "git commit -m $'fix: x\\n\\nbody'"]) {
+      "git commit -m $'fix: x\\n\\nbody'", "echo 'fix: x' | git commit -F /dev/fd/0", 'git commit -F <(echo update)',
+      'git commit -F - <', 'git commit -F a-pipe']) {
       assert.equal(reason(bash(command)), UNREAD, command);
     }
   });
