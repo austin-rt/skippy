@@ -20,7 +20,7 @@ Read the task and the code it touches, and trace the real flow. List every place
 Take the first option that fully works:
 
 1. Does it need to exist? Skip features, options and flexibility nobody asked for, and name them in one line. A vague request ("build me X") gets the smallest version that does the core job.
-2. Is it already in this repository or another repository of the same team (a helper, component, service, pattern)? Use it the way the surrounding code does.
+2. Is it already in this repository or another repository of the same team (a helper, component, service, pattern, asset, token)? Use it the way the surrounding code does. When another repository owns it but does not ship it in the form the change needs, add that form to the owner first and take it from the owner's release, as a new endpoint does (API descriptions).
 3. Does the standard library or the platform do it? Use that, unless the project has its own. A house component beats a native widget.
 4. Does an installed dependency do it? Use it. A few lines do not earn a new dependency.
 5. Otherwise write the least new code that works, in the structure the codebase already has.
@@ -32,7 +32,7 @@ Take the first option that fully works:
 - Code that is moved or merged keeps its error handling and validation.
 - Between options of equal size, take the one that is correct on edge cases.
 - New non-trivial logic (a branch, a loop, a parser, money, security, or a new script or app) is unfinished until it has its tests (Testing). A trivial change needs none.
-- A shortcut with a known limit gets a one-line comment in this form: `shortcut: <the limit>, <when to revisit>`.
+- A shortcut with a known limit gets a one-line comment in this form: `shortcut: <the limit>, <when to revisit>`. A copy of something another acme repository owns is never a shortcut: it goes into the owner (step 2).
 
 Whatever the level, keep input validation at a trust boundary, error handling that prevents data loss, security, accessibility, and anything that was asked for. A new tool, script, service or top-level folder lands with its README in the same change.
 
