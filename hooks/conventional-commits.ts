@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileText } from './no-coauthor.ts';
 import { commitOf } from './outgoing.ts';
-import { commandIndex, COMMIT_ATTACHED_LETTERS, COMMIT_VALUE_LETTERS, fullPath, inFolders, type Words } from './shell-words.ts';
+import { commandIndex, commitOptions, fullPath, inFolders, type Words } from './shell-words.ts';
 import { commandTargets, git, WORK_ORIGIN } from './typescript-only.ts';
 import { output, root, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
@@ -46,14 +46,10 @@ const QUOTED_STRING = /['"]([^'"]*)['"]/gu;
 const LINE_END_SPACE = /[ \t\r]+$/gmu;
 // -m "$(cat <<'EOF' ...)" as shell-words gives it: the heredoc's body in the substitution.
 const CAT_HEREDOC = /^\$\(\s*cat\s+<< ([\s\S]*)\)$/u;
-// git commit's long options that take the next word as their value when no = joins one (git help commit).
-const LONG_VALUE = new Set(['--message', '--file', '--reuse-message', '--reedit-message', '--fixup', '--squash', '--author',
-  '--date', '--template', '--cleanup', '--trailer', '--pathspec-from-file']);
-const SHORT_NAMES = new Map([['m', '--message'], ['F', '--file'], ['C', '--reuse-message'], ['c', '--reedit-message']]);
-// The first letter of a cluster of short options that takes a value.
-const VALUE_LETTER = new RegExp(`[${COMMIT_VALUE_LETTERS}${COMMIT_ATTACHED_LETTERS}]`, 'u');
+const MESSAGE = new Set(['-m', '--message']);
+const FILE = new Set(['-F', '--file']);
 // Options that take the message from a commit that exists.
-const REUSED = new Set(['--reuse-message', '--reedit-message', '--fixup', '--squash']);
+const REUSED = new Set(['-C', '--reuse-message', '-c', '--reedit-message', '--fixup', '--squash']);
 // The -F names that read standard input.
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0)$/u;
 // A > that writes a command's output to a file, with the file in the same word or, for a bare one, the next.
@@ -129,36 +125,6 @@ function repoScopes(folder: string): string[] | null {
   return configScopes(git(folder, 'rev-parse', '--show-toplevel').stdout.trim());
 }
 
-/** Each option of a git commit's words that bears on its message, with its value, in order, up to --. */
-function commitOptions(args: Words): [name: string, value: string][] {
-  const found: [string, string][] = [];
-  let skip = false;
-  for (const [k, word] of args.entries()) {
-    if (skip) {
-      skip = false;
-      continue;
-    }
-    if (word === '--') break;
-    const next = args[k + 1] ?? '';
-    // The word after << is the heredoc's body, never an option.
-    if (word === '<<') skip = true;
-    else if (word.startsWith('--')) {
-      const at = word.indexOf('=');
-      skip = at < 0 && LONG_VALUE.has(word);
-      if (at >= 0) found.push([word.slice(0, at), word.slice(at + 1)]);
-      else if (skip) found.push([word, next]);
-    } else if (word.startsWith('-')) {
-      const at = word.slice(1).search(VALUE_LETTER) + 1;
-      const letter = word.charAt(at);
-      if (at === 0 || COMMIT_ATTACHED_LETTERS.includes(letter)) continue;
-      const attached = word.slice(at + 1);
-      skip = attached === '';
-      found.push([SHORT_NAMES.get(letter) ?? `-${letter}`, skip ? next : attached]);
-    }
-  }
-  return found;
-}
-
 /** The body of the heredoc in a command's words, if it has one. */
 function heredoc(words: Words): string | undefined {
   const at = words.indexOf('<<');
@@ -196,9 +162,9 @@ function fileMessage(file: string, options: Words, folder: string, before: [Word
 function commitMessage(options: Words, folder: string, before: [Words, string][]): string | null | undefined {
   const found = commitOptions(options);
   if (found.some(([name]) => REUSED.has(name))) return undefined;
-  const file = found.findLast(([name]) => name === '--file');
+  const file = found.findLast(([name]) => FILE.has(name));
   if (file !== undefined) return fileMessage(file[1], options, folder, before);
-  const messages = found.filter(([name]) => name === '--message').map(([, value]) => CAT_HEREDOC.exec(value)?.[1] ?? value);
+  const messages = found.filter(([name]) => MESSAGE.has(name)).map(([, value]) => CAT_HEREDOC.exec(value)?.[1] ?? value);
   const message = messages.join('\n\n');
   if (messages.length === 0) return undefined;
   // A message still led by $ is a substitution, a variable or $'...' that shell-words leaves unexpanded.

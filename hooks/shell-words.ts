@@ -15,6 +15,9 @@ export const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree'
 export const COMMIT_VALUE_LETTERS = 'mFCct';
 // git commit's short options whose value can only be attached, such as -uno and -S<keyid>.
 export const COMMIT_ATTACHED_LETTERS = 'uS';
+// git commit's long options that take the next word as their value when no = joins one (git help commit).
+const COMMIT_LONG_VALUE = new Set(['--message', '--file', '--author', '--date', '--reuse-message', '--reedit-message', '--fixup',
+  '--squash', '--template', '--cleanup', '--trailer', '--pathspec-from-file']);
 // Words that open a command position, so the command after one is the one a hook is after.
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
 const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(word);
@@ -137,6 +140,45 @@ export function commandIndex(words: Words, names: Set<string>, start = 0): numbe
   if (!RUNNERS.has(words[i])) return i;
   const j = words.findIndex((w, k) => k > i && names.has(path.basename(w)));
   return j < 0 ? words.length : j;
+}
+
+
+/** Each option of a git commit's words with its value, in order, up to --: a long option with its value after = or,
+ * when it takes one, in the next word, and each letter of a short cluster, where the first letter that takes a value
+ * takes the rest of the word or the next one. The word after << is a heredoc's body, never an option. */
+export function commitOptions(args: Words): [name: string, value: string][] {
+  const found: [string, string][] = [];
+  let skip = false;
+  for (const [k, word] of args.entries()) {
+    if (skip) {
+      skip = false;
+      continue;
+    }
+    if (word === '--') break;
+    const next = args[k + 1] ?? '';
+    if (word === '<<') skip = true;
+    else if (word.startsWith('--')) {
+      const at = word.indexOf('=');
+      skip = at < 0 && COMMIT_LONG_VALUE.has(word);
+      found.push(at >= 0 ? [word.slice(0, at), word.slice(at + 1)] : [word, skip ? next : '']);
+    } else if (word.startsWith('-')) {
+      for (let at = 1; at < word.length; at += 1) {
+        const letter = word.charAt(at);
+        const attached = word.slice(at + 1);
+        if (COMMIT_ATTACHED_LETTERS.includes(letter)) {
+          found.push([`-${letter}`, attached]);
+          break;
+        }
+        if (COMMIT_VALUE_LETTERS.includes(letter)) {
+          skip = attached === '';
+          found.push([`-${letter}`, skip ? next : attached]);
+          break;
+        }
+        found.push([`-${letter}`, '']);
+      }
+    }
+  }
+  return found;
 }
 
 /** The text with every single-quoted span blanked to fill, and double-quoted ones too when blankDouble is set, keeping

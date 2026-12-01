@@ -13,7 +13,7 @@ Analyse all uncommitted changes with `git status`, `git diff` and `git diff --ca
 
 ## Detect first
 
-- Commit message convention: read `git log --oneline -20`, `CONTRIBUTING.md`, and any commitlint or commit-msg hook config. If the project has a convention (conventional commits, a ticket prefix), follow it. If not, use the default below.
+- Commit message convention: read `git log --oneline -20`, `CONTRIBUTING.md`, and any commitlint or commit-msg hook config. If the project has a convention (conventional commits, a ticket prefix), follow it. If not, use Conventional Commits.
 - Tracker keys: if the branch name, recent commits, or a commit-msg hook show the project uses ticket keys, include the key in the project's format. Take it from the branch name. If the change is clearly out of scope for that ticket and the project has a tracker tool available, check the ticket. If no key can be confirmed, ask. If still unclear, omit it rather than guess.
 - Hooks and checks: the project's hooks run on commit. Do not run the full lint, typecheck or test suite as a fixed ladder first. Fix what a failed hook reports.
 
@@ -34,7 +34,7 @@ Analyse all uncommitted changes with `git status`, `git diff` and `git diff --ca
 
 ## Messages
 
-Default when the project has no convention: a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/), `<type>: <what>`, lowercase start, imperative, specific, one line. Example: `fix: cart total when discount is zero`. In acme repositories the plugin's `conventional-commits` hook holds every commit to it.
+Follow the project's convention. Where it has none, or the `conventional-commits` hook is on, each commit is a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <what>`, lowercase start, imperative, specific, one line, with the scopes the repository's `commitlint.config.ts` lists where it has one. Example: `fix: cart total when discount is zero`.
 
 - No AI attribution trailer or line of any kind.
 - Writing style: the Writing style rules. No em dashes, no semicolons.

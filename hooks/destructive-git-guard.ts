@@ -3,14 +3,12 @@
 // command run. It reads the line like a shell, command by command, so a force push behind another command is refused
 // and a commit message that mentions one is not.
 import path from 'node:path';
-import { commandIndex, commands, COMMIT_ATTACHED_LETTERS, COMMIT_VALUE_LETTERS, GIT_VALUE_OPTIONS, type Words } from './shell-words.ts';
+import { commandIndex, commands, commitOptions, GIT_VALUE_OPTIONS, type Words } from './shell-words.ts';
 import { output, root, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // [^\n] where a regex elsewhere has `.`: a word can hold a carriage return, and only a newline ends it.
 const FORCE = /^(?:--force(?:=[^\n]*)?|-[a-zA-Z]*f[a-zA-Z]*|\+[^\n]+)$/u;
 const HOOKS_PATH = /^core\.hookspath=/iu;
-const COMMIT_VALUE_OPTIONS = new Set(['--message', '--file', '--author', '--date', '--reuse-message', '--reedit-message',
-  '--fixup', '--squash', '--template', '--cleanup', '--trailer', '--pathspec-from-file']);
 const FORCE_REASON = (quoted: string): string =>
   `skippy/hooks/destructive-git-guard.ts denied the force push \`${quoted}\`. Use git push --force-with-lease if history ` +
   'must change. If this is not a force push, fix the hook at its source, hooks/destructive-git-guard.ts in austin-rt/skippy.';
@@ -45,31 +43,8 @@ function gitCommands(line: string): GitCommand[] {
 }
 
 // Whether git commit's arguments hold --no-verify or -n, read past the values of the options that take one.
-export function commitSkipsHooks(args: Words): boolean {
-  let skip = false;
-  for (const word of args) {
-    if (skip) {
-      skip = false;
-      continue;
-    }
-    if (word === '--') return false;
-    if (word === '--no-verify') return true;
-    if (COMMIT_VALUE_OPTIONS.has(word)) {
-      skip = true;
-    } else if (word.startsWith('-') && !word.startsWith('--')) {
-      for (let k = 1; k < word.length; k++) {
-        const letter = word.charAt(k);
-        if (letter === 'n') return true;
-        if (COMMIT_VALUE_LETTERS.includes(letter)) {
-          skip = k === word.length - 1;
-          break;
-        }
-        if (COMMIT_ATTACHED_LETTERS.includes(letter)) break;
-      }
-    }
-  }
-  return false;
-}
+export const commitSkipsHooks = (args: Words): boolean =>
+  commitOptions(args).some(([name]) => name === '--no-verify' || name === '-n');
 
 // The reason to deny the line's first git command that force pushes or skips the hooks, or null.
 export function refusal(line: string): string | null {
