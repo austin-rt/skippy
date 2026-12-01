@@ -66,8 +66,9 @@ in full.
   wrong result". No case, no finding.
 - Before calling code unused, search the whole tree for it, including tests,
   fixtures, config, and string or dynamic references.
-- A `shortcut:` comment that names its limit is a decision, not a finding,
-  unless the expected load already crosses it.
+- A known limit left in the code under a comment (`shortcut:`, `TODO` or any
+  other marker) is a finding: the fix finishes it, or puts the missing piece in
+  the repository that owns it.
 - Propose the smallest fix that works. Prefer fixes that delete code. Never
   add layers, frameworks or config the problem does not need.
 - No style taste, no "consider", no vague worries.

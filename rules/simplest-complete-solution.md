@@ -32,8 +32,8 @@ Take the first option that fully works:
 - Code that is moved or merged keeps its error handling and validation.
 - Between options of equal size, take the one that is correct on edge cases.
 - New non-trivial logic (a branch, a loop, a parser, money, security, or a new script or app) is unfinished until it has its tests (Testing). A trivial change needs none.
-- A shortcut with a known limit gets a one-line comment in this form: `shortcut: <the limit>, <when to revisit>`. A copy of something another acme repository owns is never a shortcut: it goes into the owner (step 2).
+- A change ships complete or not at all. A known limit is not left in the code under a comment: the change finishes it, or puts the missing piece in the repository that owns it first (step 2).
 
 Whatever the level, keep input validation at a trust boundary, error handling that prevents data loss, security, accessibility, and anything that was asked for. A new tool, script, service or top-level folder lands with its README in the same change.
 
-The `ponytail` skill sets the level for a session: lite builds what was asked and names the smaller option in one line, full is the rules above and the default, ultra also questions the request before building. `ponytail-review` reviews a change, `ponytail-audit` a whole repository, and `ponytail-debt` lists the `shortcut:` comments.
+The `ponytail` skill sets the level for a session: lite builds what was asked and names the smaller option in one line, full is the rules above and the default, ultra also questions the request before building. `ponytail-review` reviews a change and `ponytail-audit` a whole repository.

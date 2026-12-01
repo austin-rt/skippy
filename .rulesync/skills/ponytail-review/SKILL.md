@@ -64,8 +64,9 @@ This is a report the developer asked for, so give it in full.
   wrong result". No case, no finding.
 - Re-read the lines and confirm: the caller exists, the value can really be
   empty, the code really is unused.
-- A `shortcut:` comment that names its limit is a decision, not a finding,
-  unless the expected load already crosses it.
+- A known limit left in the code under a comment (`shortcut:`, `TODO` or any
+  other marker) is a finding: the change finishes it, or puts the missing piece
+  in the repository that owns it.
 - Propose the smallest fix that works. Prefer fixes that delete code. Never
   add layers, frameworks or config the problem does not need.
 - No style taste, no "consider", no vague worries.
