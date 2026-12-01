@@ -18,10 +18,12 @@ export interface Source {
   text: string;
 }
 
-/** A git commit a shell command runs: the repository it runs in, and the words after commit, which hold its message. */
+/** A git commit a shell command runs: the repository it runs in, and the words after commit, which hold its message,
+ * joined and as they came. */
 export interface Commit {
   folder: string;
   message: string;
+  options: Words;
 }
 
 export interface Outgoing {
@@ -30,7 +32,7 @@ export interface Outgoing {
 }
 
 /** The commit a git command runs, or null when it runs no commit. */
-function commitOf(words: Words, at: number, cwd: string): Commit | null {
+export function commitOf(words: Words, at: number, cwd: string): Commit | null {
   const rest = words.slice(at + 1);
   let folder = cwd;
   let valueNext = false;
@@ -49,7 +51,7 @@ function commitOf(words: Words, at: number, cwd: string): Commit | null {
   }
   if (rest[subcommand] !== 'commit') return null;
   const options = rest.slice(subcommand + 1);
-  return { folder, message: options.join(' ') };
+  return { folder, message: options.join(' '), options };
 }
 
 /** The text of each file an option of words names, as the options set says, or as --name=file. */

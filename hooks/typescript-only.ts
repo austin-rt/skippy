@@ -15,7 +15,7 @@ import { isObject, output, root, runHook, statePath, text, type HookInput, type 
 const HOOK = 'skippy-typescript-only';
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
 const GENERATED = /(?:^|\/)(?:dist|node_modules)\//u;
-const WORK_ORIGIN = /(?:github\.com[/:])acme\//u;
+export const WORK_ORIGIN = /(?:github\.com[/:])acme\//u;
 // Codex edits files with apply_patch, whose command is the patch text (developers.openai.com/codex/hooks, PreToolUse).
 const PATCH_FILE = /^\*\*\* (?:Add File|Move to): (.+)$/gmu;
 const SERENA = 'mcp__serena__';
@@ -37,40 +37,38 @@ interface SerenaState {
 
 /** The files a Bash command writes: its redirect targets, the files tee and touch name, and where cp and mv put theirs,
  * each from the folder a cd earlier in the line moved to. */
-export function bashTargets(command: string, start: string): string[] {
+export const bashTargets = (command: string, start: string): string[] =>
+  inFolders(command, start).flatMap(([words, cwd]) => commandTargets(words, cwd));
+
+/** The files one command writes, as bashTargets reads them, from the folder it runs in. */
+export function commandTargets(words: Words, cwd: string): string[] {
   const out: string[] = [];
-  for (const [words, cwd] of inFolders(command, start)) {
-    const operands: Words = [];
-    let fileFollows = false;
-    for (const [k, word] of words.entries()) {
-      if (fileFollows) {
-        fileFollows = false;
-        continue;
-      }
-      const redirect = REDIRECT.exec(word);
-      if (!redirect) {
-        operands.push(word);
-        continue;
-      }
-      const attached = word.slice(redirect[0].length);
-      fileFollows = attached === '';
-      const target = fileFollows ? words[k + 1] : attached;
-      if (target !== undefined) out.push(fullPath(target, cwd));
-    }
-    const at = commandIndex(operands, WRITERS);
-    const name = path.basename(operands[at] ?? '');
-    if (!WRITERS.has(name)) continue;
-    const files = operands.slice(at + 1).filter((w) => !w.startsWith('-')).map((w) => fullPath(w, cwd));
-    if (name === 'tee' || name === 'touch') {
-      out.push(...files);
+  const operands: Words = [];
+  let fileFollows = false;
+  for (const [k, word] of words.entries()) {
+    if (fileFollows) {
+      fileFollows = false;
       continue;
     }
-    const destination = files.pop();
-    if (destination === undefined) continue;
-    const intoFolder = fs.statSync(destination, { throwIfNoEntry: false })?.isDirectory() ?? false;
-    out.push(...(intoFolder ? files.map((f) => path.join(destination, path.basename(f))) : [destination]));
+    const redirect = REDIRECT.exec(word);
+    if (!redirect) {
+      operands.push(word);
+      continue;
+    }
+    const attached = word.slice(redirect[0].length);
+    fileFollows = attached === '';
+    const target = fileFollows ? words[k + 1] : attached;
+    if (target !== undefined) out.push(fullPath(target, cwd));
   }
-  return out;
+  const at = commandIndex(operands, WRITERS);
+  const name = path.basename(operands[at] ?? '');
+  if (!WRITERS.has(name)) return out;
+  const files = operands.slice(at + 1).filter((w) => !w.startsWith('-')).map((w) => fullPath(w, cwd));
+  if (name === 'tee' || name === 'touch') return [...out, ...files];
+  const destination = files.pop();
+  if (destination === undefined) return out;
+  const intoFolder = fs.statSync(destination, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  return [...out, ...(intoFolder ? files.map((f) => path.join(destination, path.basename(f))) : [destination])];
 }
 
 /** The files a Codex patch adds or moves a file to. */
@@ -125,7 +123,7 @@ function existingFolder(file: string): string {
   return folder;
 }
 
-const git = (folder: string, ...args: string[]): SpawnSyncReturns<string> =>
+export const git = (folder: string, ...args: string[]): SpawnSyncReturns<string> =>
   spawnSync('git', ['-C', folder, ...args], { encoding: 'utf8' });
 
 /** Whether creating the file is refused: a new code file that is not generated output. */

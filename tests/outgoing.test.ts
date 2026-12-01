@@ -12,7 +12,7 @@ after(() => {
 
 void describe('bashOutgoing', () => {
   void it('reads a commit with its folder and its message words', () => {
-    assert.deepEqual(bashOutgoing('git commit -m "a b"', '/r'), { commits: [{ folder: '/r', message: '-m a b' }], texts: [] });
+    assert.deepEqual(bashOutgoing('git commit -m "a b"', '/r'), { commits: [{ folder: '/r', message: '-m a b', options: ['-m', 'a b'] }], texts: [] });
   });
 
   void it("reads the message file a commit's -F or --file names, from the commit's repository", () => {

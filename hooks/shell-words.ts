@@ -193,10 +193,12 @@ export function splitHeredocs(line: string): [string, string[]] {
   let end: string | null = null;
   let body: string[] = [];
   let stack: Quote[] = [];
+  // <<- strips each body line's leading tabs.
+  let stripsTabs = false;
   for (let text of line.split('\n')) {
     if (end !== null) {
       if (text.trim() === end) end = null;
-      else body.push(text);
+      else body.push(stripsTabs ? text.replace(/^\t+/u, '') : text);
       continue;
     }
     // Quotes blank to _, not a space, so a # right after a closing quote stays part of its word.
@@ -215,6 +217,7 @@ export function splitHeredocs(line: string): [string, string[]] {
     if (found) {
       // HEREDOC's second group, the delimiter, takes part in every match.
       end = String(found[2]);
+      stripsTabs = found[0].startsWith('<<-');
       text = `${text.slice(0, found.index)} <<HEREDOC${String(bodies.length)} ${text.slice(found.index + found[0].length)}`;
       body = [];
       bodies.push(body);

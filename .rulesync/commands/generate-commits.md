@@ -42,21 +42,21 @@ git commit -m "<single line message>" -- <file-path>
 
 ## Messages
 
-Default when the project has no convention: lowercase start, imperative mood ("add feature", not "Added feature"), specific, one line. No AI attribution trailer or line of any kind. Writing style: the Writing style rules. No em dashes, no semicolons.
+Default when the project has no convention: a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/), `<type>: <what>`, lowercase start, imperative mood ("feat: add feature", not "Added feature"), specific, one line. In acme repositories the plugin's `conventional-commits` hook holds every commit to it. No AI attribution trailer or line of any kind. Writing style: the Writing style rules. No em dashes, no semicolons.
 
 ## Examples
 
 ```bash
 git add src/utils/constants.js
-git commit -m "add API_BASE_URL constant" -- src/utils/constants.js
+git commit -m "feat: add API_BASE_URL constant" -- src/utils/constants.js
 
 git add src/services/api.js
-git commit -m "use API_BASE_URL constant" -- src/services/api.js
+git commit -m "refactor: use API_BASE_URL constant" -- src/services/api.js
 ```
 
 ```bash
 git add src/components/Form.js src/components/Form.test.js
-git commit -m "add Form component with validation" -- src/components/Form.js src/components/Form.test.js
+git commit -m "feat: add Form component with validation" -- src/components/Form.js src/components/Form.test.js
 ```
 
 ## Workflow

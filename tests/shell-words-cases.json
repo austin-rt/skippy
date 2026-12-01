@@ -22,6 +22,8 @@
   {"line":"x=$(bash <<EOF\ntouch a.py\nEOF\n)","commands":[["touch","a.py"],["touch","a.py"]]},
   {"line":"cat <<EOF\ntouch a.py\nEOF","commands":[["cat","<<","touch a.py"]]},
   {"line":"cat <<-'END'\na\n  END","commands":[["cat","<<","a"]]},
+  {"line":"cat <<-END\n\t\ta\n\tb\tc\n\tEND","commands":[["cat","<<","a\nb\tc"]]},
+  {"line":"cat <<END\n\ta\nEND","commands":[["cat","<<","\ta"]]},
   {"line":"echo '<<EOF'","commands":[["echo","<<EOF"]]},
   {"line":"cat <<<EOF","commands":[["cat","<<<EOF"]]},
   {"line":"echo a # b","commands":[["echo","a"]]},
