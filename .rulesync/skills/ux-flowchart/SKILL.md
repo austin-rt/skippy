@@ -20,12 +20,17 @@ Version 2026-12-02.
 Build every new feature in this order.
 
 1. Plan the UI with artifact mockups, before any code.
-2. Build the UI locally, then make a UX flowchart artifact from the local run that contains every possible ending.
-3. Have a fresh subagent on the largest model (in Claude Code, `Agent(subagent_type: "general-purpose", model: "opus", ...)`), since deciding what the issue implies is reasoning and not a set list of steps, given the issue, the list of flows and the flowchart's screenshots and log but none of the builder's conclusions, check that the chart shows every flow and ending the issue implies and that each screen shows what its label says. Fix each valid finding and defend each one that isn't, all in one batch, then check again. The pull request opens ready once the check passes.
+2. Build the UI locally and finish the code and its code check first. Then run every flow once per platform and make one UX flowchart artifact from that run, with every possible ending.
+3. Have a fresh subagent on the largest model (in Claude Code, `Agent(subagent_type: "general-purpose", model: "opus", ...)`), since deciding what the issue implies is reasoning and not a set list of steps, given the issue, the list of flows and the flowchart's screenshots and log but none of the builder's conclusions, check that the chart shows every flow and ending the issue implies and that each screen shows what its label says. Answer all its findings in one batch, fixing each valid one and defending each one that isn't:
+   - A finding about the chart's own wording (a label, an arrow, a cluster, the intro) is fixed in `charts.ts` and the page rebuilt from the same run, with no rerun.
+   - A finding that needs a code fix reruns only the flows that fix touched, each flow whole and at every view, so every flow's screenshots come from one run.
+   - A finding that a flow or ending is missing runs only that flow.
+
+   The recheck is a fresh subagent given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. The pull request opens ready once the check passes.
 4. Merge, and repeat the run and the flowchart on dev, the deployed dev build using the dev environment, never a build served from a local machine. If dev matches local, it is approved.
 5. Merge the release, and repeat it on prod.
 
-Iterate locally until each flow gets a full clean pass, then merge it all once and replicate the clean pass on dev. A point the developer raises during review is taken out of the pull request at once.
+A full run of every flow happens once, after the code is done. Each later round reruns only what a code fix touched. Merge it all once and replicate the clean pass on dev. A point the developer raises during review is taken out of the pull request at once.
 
 ## What the flowchart shows
 
