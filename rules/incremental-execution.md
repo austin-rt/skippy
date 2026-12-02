@@ -34,7 +34,7 @@ With no developer verification, the block is the Snags line and "No developer ve
 5. Say in the checkpoint response what was tested and what came out.
 6. Remove all temporary instrumentation before the developer sees the code.
 7. If the change renders, load it and look at it. A clean build does not show a page pushed off screen. A pull request that changes what a screen shows carries a before and an after screenshot of each screen it changes. One that changes a flow a person clicks through also carries a screen recording of that flow as an animated GIF in the description, so it plays there. Take both at phone width where the app is phone first, with fake data only.
-8. A browser for testing is Camoufox, driven from a TypeScript script through its official npm package, as the `ui-testing` skill says. Where Camoufox is missing, on a Mac, the dev box or a CI runner, install it before testing, with that skill's steps. The Playwright MCP is only for what Camoufox cannot do, and the report says why. A repository's own test suites keep their runner.
+8. A browser for testing is Camoufox, driven from a TypeScript script through its official npm package, as the `ui-testing` skill says. Where Camoufox is missing, on a Mac, the dev box or a CI runner, install it before testing, with that skill's steps. What Camoufox cannot do runs in headless Chrome, through the Playwright MCP or a CDP script, and the report says why. A repository's own test suites keep their runner.
 
 Don't trust a summary, a handoff or an earlier read of live state. Check it again before acting on it.
 

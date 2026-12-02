@@ -262,8 +262,9 @@ with `node <script>.ts`:
 
 ### Fallback: the Playwright MCP
 
-Use the Playwright MCP tools (`mcp__playwright__browser_*`) only for what
-Camoufox cannot do, and say in the report what that was and why. Camoufox claims
+Use the Playwright MCP tools (`mcp__playwright__browser_*`), headless, only for
+what Camoufox cannot do, and say in the report what that was and why. It is
+the headless Chrome step of the browser order in AGENTS.md (Persistence). Camoufox claims
 desktop identities only, so touch input and a mobile user agent are tested here.
 A page behind Cloudflare Access, such as a dev website, is tested here too,
 since a Camoufox run starts with an empty profile and the Playwright MCP's
