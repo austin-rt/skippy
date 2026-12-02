@@ -76,7 +76,7 @@ that check's steps and none of the first tester's verdict, under the same input
 rule. Read its text. Open a screenshot in your own context only when the two
 testers disagree, cropped to the region under test, since every later turn pays
 for an image read there. Then classify each check: **confirmed** (same wrong result), **tester error** (passes on the retest,
-name what the tester got wrong) or **environment** (blocked for you too). Do not
+name what the tester got wrong) or **environment** (blocked on the retest too). Do not
 investigate the cause in code yet. Never fix from a report alone.
 
 ## Step 4. Report, then stop
