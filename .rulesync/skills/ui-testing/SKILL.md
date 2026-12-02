@@ -68,11 +68,14 @@ what PASS looks like instead.
 
 Run independent checks (iOS + Android + web) as parallel subagents in one message.
 
-## Step 3. Retest every FAIL and BLOCKED yourself
+## Step 3. Retest every FAIL and BLOCKED
 
 Subagents misread screenshots and mis-tap. Before any report and before any code
-change, rerun each FAIL and BLOCKED check yourself under the same input rule and
-classify it: **confirmed** (same wrong result), **tester error** (passes for you,
+change, rerun each FAIL and BLOCKED check in a fresh tester subagent, given only
+that check's steps and none of the first tester's verdict, under the same input
+rule. Read its text. Open a screenshot in your own context only when the two
+testers disagree, cropped to the region under test, since every later turn pays
+for an image read there. Then classify each check: **confirmed** (same wrong result), **tester error** (passes on the retest,
 name what the tester got wrong) or **environment** (blocked for you too). Do not
 investigate the cause in code yet. Never fix from a report alone.
 
