@@ -27,8 +27,8 @@ Build every new feature in this order.
    - A finding that a flow or ending is missing runs only that flow.
 
    The recheck is a fresh `chart-check` given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. The pull request opens ready once the check passes.
-4. Merge, and repeat the run and the flowchart on dev, the deployed dev build using the dev environment, never a build served from a local machine. If dev matches local, it is approved.
-5. Merge the release, and repeat it on prod.
+4. Merge, and run the same flows on dev, the deployed dev build using the dev environment, never a build served from a local machine, and build the dev flowchart. Dev is checked against the local chart that passed, not against the issue, since the issue check is already done: the `screenshot-reviewer` subagent (in Claude Code, `Agent(subagent_type: "<plugin>:screenshot-reviewer", model: "sonnet", ...)`) gets each dev screen with the matching local screen as what it should show. A screen that differs is a finding about the deploy or the environment, and only that flow is rerun once it is fixed. When every dev screen matches local, dev is approved.
+5. Merge the release, and run the same flows on prod, checked against the local chart the same way.
 
 A full run of every flow happens once, after the code is done. Each later round reruns only what a code fix touched. Merge it all once and replicate the clean pass on dev. A point the developer raises during review is taken out of the pull request at once.
 
