@@ -81,7 +81,7 @@ investigate the cause in code yet. Never fix from a report alone.
 
 ## Step 4. Report, then stop
 
-Lead with the count. One row per check: check, tester verdict, your retest
+Lead with the count. One row per check: check, tester verdict, the fresh tester's retest
 (`not run` for a pass), observed. Under it, one sentence per confirmed failure
 stating expected against actual, with no cause and no fix. All passed: one line,
 then continue the task. Anything confirmed or environment: end the turn and make

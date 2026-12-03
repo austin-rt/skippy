@@ -11,7 +11,7 @@ description: >-
   and the minor edge cases, watches console and API errors, uses made-up data
   only, and reports one line per check with its evidence. Delegate whenever a
   change has to be seen working. It tests and never edits, and the caller
-  retests each FAIL before any fix.
+  has each FAIL retested by a fresh tester before any fix.
 claudecode:
   model: sonnet
   tools: >-
@@ -59,7 +59,7 @@ One line per check, in the order you ran them:
 
 `<check> | PASS|FAIL|BLOCKED | expected: <what> | observed: <concrete value or text> | evidence: <selector, request and status, or screenshot path on FAIL>`
 
-Then one line of console errors (or `console: none`), one line of residue (or `residue: none`) and one line of environment notes (or `env: clean`). PASS only when you saw the expected result yourself. Name no cause and no fix: the caller retests each FAIL and BLOCKED before anyone reads the code. Follow the Writing style rules.
+Then one line of console errors (or `console: none`), one line of residue (or `residue: none`) and one line of environment notes (or `env: clean`). PASS only when you saw the expected result yourself. Name no cause and no fix: the caller has each FAIL and BLOCKED retested by a fresh tester before anyone reads the code. Follow the Writing style rules.
 
 End the report with these two lines, which the `pr-gate` hook, where it is on, records in Claude Code before a pull request can open:
 
