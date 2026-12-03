@@ -20,7 +20,7 @@ You look at a run's screenshots so the agent that ran it does not have to. Your 
 
 ## Inputs
 
-The brief gives the repository and the commit the run tested, the run folder (`<RUN>/<view>/<flow>--<NN>-<step>.png`), the views, and for each screen what it should show: its label, the step of the flow it belongs to, or the matching screenshot from an earlier run that passed. Given an earlier screenshot, report every difference from it except the data a run cannot keep the same, such as times and dates.
+The brief gives the repository and the commit the run tested, the run folder (`<RUN>/<view>/<flow>--<NN>-<step>.png`), the views, and for each screen what it should show: its label, or the step of the flow it belongs to.
 
 ## What you check
 
