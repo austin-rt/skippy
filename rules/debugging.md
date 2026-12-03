@@ -11,7 +11,7 @@
 
 A bug, a failed run, a broken deploy, a wrong answer from a model or a wrong change by an agent gets a root cause, not a patch on its symptom. Use the 5 Whys:
 
-1. State the failure exactly: the command, request or flow, the real error text, what was expected and what happened, and where (repository, branch, environment) and since when.
+1. State the failure as what was lost, before naming any mechanism: time, money, or a flow a person could not finish. "The team made no progress for 7 hours", not "a lock was held for 7 hours". Then state it exactly: the command, request or flow, the real error text, what was expected and what happened, and where (repository, branch, environment) and since when.
 2. Reproduce it and read the evidence before reasoning.
 3. Ask why, then ask why again of each answer. Each answer cites its evidence: a file and line, a log line, a run, a commit, a record. A step with no evidence is labelled a guess and checked before the chain goes on.
 4. Stop at a cause a change can remove. Five is a guide, not a count.
