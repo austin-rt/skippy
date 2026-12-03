@@ -26,7 +26,7 @@ Build every new feature in this order.
    - A finding that needs a code fix reruns only the flows that fix touched, each flow whole and at every view, so every flow's screenshots come from one run.
    - A finding that a flow or ending is missing runs only that flow.
 
-   The recheck is a fresh `chart-check` given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. The pull request opens ready once the check passes.
+   The recheck is a fresh subagent given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. The pull request opens ready once the check passes. After three rounds of checks on one chart, no fourth starts: the engineer reports a stall to its release manager, with the findings still open and what each round changed.
 4. Merge, and repeat the run and the flowchart on dev, the deployed dev build using the dev environment, never a build served from a local machine. If dev matches local, it is approved.
 5. Merge the release, and repeat it on prod.
 
