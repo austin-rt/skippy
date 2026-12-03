@@ -73,7 +73,9 @@ Run independent checks (iOS + Android + web) as parallel subagents in one messag
 Subagents misread screenshots and mis-tap. Before any report and before any code
 change, rerun each FAIL and BLOCKED check in a fresh tester subagent, given only
 that check's steps and none of the first tester's verdict, under the same input
-rule. Read its text. Open a screenshot in your own context only when the two
+rule. Its brief tells it to leave out the `tested:` and `verdict:` lines, since
+the pull request gate keeps the last verdict on a commit and only a full run
+may set it. Read its text. Open a screenshot in your own context only when the two
 testers disagree, cropped to the region under test, since every later turn pays
 for an image read there. Then classify each check: **confirmed** (same wrong result), **tester error** (passes on the retest,
 name what the tester got wrong) or **environment** (blocked on the retest too). Do not
