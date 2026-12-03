@@ -1,0 +1,1 @@
+{ "name": "compact-tool-rows", "version": "0.1.0", "description": "Folds each finished tool call in the terminal to one line, opened with its ▸ button.", "types": "./types/index.d.ts" }

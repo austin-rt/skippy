@@ -1,0 +1,1 @@
+{ "name": "hide-dot-replies", "version": "0.1.0", "description": "Hides assistant replies that are only \".\" from the terminal transcript." }

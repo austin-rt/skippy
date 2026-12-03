@@ -1,0 +1,76 @@
+#!/bin/bash
+# Tests for heavy-run.sh: bash heavy-run.test.sh. Each case runs the script with a fake load check and a fake list of
+# running stacks, in a temp folder. HEAVY_WAIT is 0, so a wait that never ends gives up at once with exit 3.
+here=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+fails=0
+export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held HEAVY_LOAD=$t/load.sh HEAVY_STACKS=$t/stacks HEAVY_WAIT=0
+load() { printf '#!/bin/bash\necho "%s: test"\n' "$1" > "$t/load.sh"; }
+reset() { rm -rf "$t/lock" "$t/held" "$t/held.since"; : > "$t/stacks"; load OK; }
+# A live pid that is not this shell, standing in for another session.
+sleep 300 & other=$!; trap 'kill $other 2>/dev/null; rm -rf "$t"' EXIT
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
+run() { HEAVY_SESSION=$1 bash "$here/heavy-run.sh" "${@:2}" >/dev/null 2>&1; printf %s $?; }
+
+reset
+check "a boot records the simulator against its session" \
+  "$(run $$ "echo 'simulator A' >> $t/stacks; : xcrun simctl boot A"; cat "$t/held/$$")" "0simulator A"
+check "the lock is free after the boot ends" "$([ -d "$t/lock" ] && echo held || echo free)" free
+
+reset; echo "simulator A" > "$t/stacks"; mkdir -p "$t/held"; echo "simulator A" > "$t/held/$other"
+check "another session's command runs beside a held simulator when the load is OK" "$(run $$ "true")" 0
+
+reset; echo "simulator A" > "$t/stacks"; mkdir -p "$t/held"; echo "simulator A" > "$t/held/$other"; load FULL
+check "another session's command waits while the load is FULL" "$(run $$ true)" 3
+
+reset; echo "simulator A" > "$t/stacks"; mkdir -p "$t/held"; echo "simulator A" > "$t/held/$$"; load FULL
+check "the holding session's own command skips the load check" "$(run $$ "true")" 0
+
+reset; echo "simulator A" > "$t/stacks"; mkdir -p "$t/held"; echo "simulator A" > "$t/held/$other"
+check "a shutdown from a session holding nothing is refused while another holds one" "$(run $$ "xcrun simctl shutdown A")" 4
+
+reset; echo "simulator A" > "$t/stacks"; mkdir -p "$t/held"; echo "simulator A" > "$t/held/$other"
+check "the holder's shutdown runs and clears its record" \
+  "$(run $other ": > $t/stacks; : xcrun simctl shutdown A")$([ -e "$t/held/$other" ] && echo kept || echo cleared)" 0cleared
+
+reset; mkdir -p "$t/held"; echo "simulator A" > "$t/held/999999"; echo "simulator A" > "$t/stacks"
+check "a record whose session ended is cleared" "$(run $$ "true")$([ -e "$t/held/999999" ] && echo kept || echo cleared)" 0cleared
+
+reset; mkdir -p "$t/lock"; echo $other > "$t/lock/pid"; echo "simulator A" > "$t/lock/stacks"
+echo "simulator A" > "$t/stacks"
+check "stacks under the old lock move to their session's record" "$(run $$ "true"; cat "$t/held/$other")" "0simulator A"
+
+reset; mkdir -p "$t/lock"; echo $other > "$t/lock/pid"; echo $other > "$t/lock/run"
+check "a command waits while another command holds the lock" "$(run $$ true)" 3
+
+reset; mkdir -p "$t/bin"; printf '#!/bin/bash\necho 1\n' > "$t/bin/adb"; chmod +x "$t/bin/adb"
+check "an emulator launch returns once it boots and is recorded against its session" \
+  "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel"; cat "$t/held/$$")" "0emulator emulator-5554"
+check "the lock is free while the emulator runs" "$([ -d "$t/lock" ] && echo held || echo free)" free
+
+reset; echo "emulator emulator-5554" > "$t/stacks"; mkdir -p "$t/held"; echo "emulator emulator-5554" > "$t/held/$other"
+check "another session's emu kill is refused while the emulator is held" "$(run $$ "adb -s emulator-5554 emu kill")" 4
+
+reset; mkdir -p "$t/bin"; printf '#!/bin/bash\necho 0\n' > "$t/bin/adb"; chmod +x "$t/bin/adb"
+check "an emulator that never boots fails the launch" "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=1 run $$ ": emulator -avd test_pixel")" 1
+
+sleep 300 & third=$!; trap 'kill $other $third 2>/dev/null; rm -rf "$t"' EXIT
+hold() { mkdir -p "$t/held" "$t/held.since"; echo "$2" >> "$t/held/$1"; echo "$3" > "$t/held.since/$1"; echo "$2" >> "$t/stacks"; }
+
+reset; rm -rf "$t/held.since"; hold $other "simulator A" 100; hold $$ "simulator B" 200; load FULL
+check "a holder that is not the oldest waits on the load like everyone" "$(run $$ "true")" 3
+
+reset; rm -rf "$t/held.since"; hold $$ "simulator A" 100; hold $other "simulator B" 200; load FULL
+check "the oldest holder runs on a full Mac" "$(run $$ "true")" 0
+
+reset; rm -rf "$t/held.since"; hold $other "simulator A" 100; hold $third "emulator emulator-5554" 200
+check "a third device waits while two are held" "$(run $$ "xcrun simctl boot C")" 3
+
+reset; rm -rf "$t/held.since"; printf '#!/bin/bash\necho "OK: CPU 65%% busy, 40%% memory free"\n' > "$t/load.sh"
+check "a device waits while CPU is over the device line, though the Mac reads OK" "$(run $$ "xcrun simctl boot C")" 3
+check "a plain command runs at the same load" "$(run $$ "true")" 0
+
+reset
+check "a short job frees the lock when it ends" "$(run $$ "true"; [ -d "$t/lock" ] && echo held || echo free)" 0free
+
+[ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -1,0 +1,183 @@
+#!/bin/bash
+# heavy-run.sh <command...>
+# Runs one heavy command (an install, a build, an image or a stack) when the Mac has room: it waits until the load
+# check says OK and no other heavy command is running, runs the command, and frees the lock. One command at a time on
+# the Mac. Exits with the command's own status. heavy-gate.py sends heavy commands here.
+# A stack started detached (`docker compose ... up -d`) or a simulator booted (`xcrun simctl boot`, `expo run:ios`)
+# stays recorded as held by the Claude session that started it, until that session takes it down through here
+# (`docker compose ... down` or `stop`, `xcrun simctl shutdown`) or ends. A held stack does not stop other sessions'
+# commands: what it costs shows in the load check, which every new command waits on. The session holding the oldest
+# stack skips the load check, so one run always moves on a full Mac. A device (simulator, emulator, expo run) also needs
+# fewer than HEAVY_MAX_DEVICES held and CPU under HEAVY_DEVICE_CPU. A down from a session that holds nothing is
+# refused (exit 4) while another session holds a stack, so a shared stack or simulator is never taken down under the
+# session using it.
+[ $# -gt 0 ] || { echo "usage: heavy-run.sh <command...>"; exit 1; }
+lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOAD, HEAVY_SESSION, HEAVY_STACKS and
+held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
+load=${HEAVY_LOAD:-~/.claude/skills/team-system/scripts/load.sh}
+wait_s=${HEAVY_WAIT:-30}
+since_dir=$held.since                          # when each session's first held stack started, so the oldest is known
+max_devices=${HEAVY_MAX_DEVICES:-2}            # 10 cores and 24 GB fit two capped emulators or simulators beside the rest
+device_cpu=${HEAVY_DEVICE_CPU:-60}             # a device starts only below this CPU share, so it lands under load.sh's 80
+mkdir -p "$(dirname "$lock")" "$held" "$since_dir"
+cmd="$*"
+
+# The Claude session this runs under: the nearest `claude` process above this one, or this script when there is none.
+session_pid() {
+  local p=$$ c
+  while [ "${p:-1}" -gt 1 ]; do
+    c=$(ps -o comm= -p "$p" 2>/dev/null); [ "$(basename "$c")" = claude ] && { echo "$p"; return; }
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+  done
+  echo $$
+}
+me=${HEAVY_SESSION:-$(session_pid)}
+mine=$held/$me
+alive() { [ -n "$1" ] && ps -p "$1" >/dev/null 2>&1; }
+# What can stay up once its command ends: running compose projects and booted simulators, one per line.
+running_stacks() {
+  if [ -n "${HEAVY_STACKS:-}" ]; then sort "$HEAVY_STACKS" 2>/dev/null; return; fi
+  { docker compose ls -q 2>/dev/null
+    xcrun simctl list devices booted 2>/dev/null | sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/simulator \1/p'
+    adb devices 2>/dev/null | awk '$1 ~ /^emulator-[0-9]+$/ {print "emulator " $1}'; } | sort
+}
+free_lock() { rm -f "$lock/pid" "$lock/run" "$lock/what" "$lock/stacks"; rmdir "$lock" 2>/dev/null; }
+
+compose='(docker[[:space:]]+compose|docker-compose)([[:space:]]|$)'
+kind=plain
+if [[ "$cmd" =~ $compose ]]; then
+  if [[ "$cmd" =~ [[:space:]](down|stop|kill)([[:space:]]|$) ]]; then kind=down
+  elif [[ "$cmd" =~ [[:space:]]up([[:space:]]|$) ]] && [[ "$cmd" =~ [[:space:]](-d|--detach)([[:space:]]|$) ]]; then kind=up
+  fi
+fi
+simctl='xcrun[[:space:]]+simctl[[:space:]]+'
+if [[ "$cmd" =~ ${simctl}(shutdown|erase|delete)([[:space:]]|$) ]]; then kind=down
+elif [[ "$cmd" =~ ${simctl}boot([[:space:]]|$) || "$cmd" =~ expo[[:space:]]+run:(ios|android) ]]; then kind=up
+fi
+# An Android emulator runs in the foreground until it is killed, so its launch runs detached (run_cmd) and is held like a
+# booted simulator; `adb ... emu kill` takes it down.
+emulator_launch=
+if [[ "$cmd" =~ (^|[[:space:]/])emulator[[:space:]]+(.*[[:space:]])?(-avd[[:space:]]|@) ]]; then kind=up; emulator_launch=1
+elif [[ "$cmd" =~ (^|[[:space:]/])adb[[:space:]].*emu[[:space:]]+kill([[:space:]]|$) ]]; then kind=down
+fi
+device=
+[[ -n "$emulator_launch" || "$cmd" =~ ${simctl}boot([[:space:]]|$) || "$cmd" =~ expo[[:space:]]+run:(ios|android) ]] && device=1
+
+# Colima serves every session's containers and image builds, and a build has no container until it ends, so a stop or
+# delete is refused while any other session holds a heavy slot in the manager's record.
+if [[ "$cmd" =~ (^|[[:space:]/])colima[[:space:]]+(stop|delete)([[:space:]]|$) ]]; then
+  queue=${HEAVY_QUEUE:-~/.claude/manager/state/heavy-queue.json}
+  my_name=$(jq -r '.name // empty' ~/.claude/sessions/"$me".json 2>/dev/null)
+  others=$(jq -r --arg n "$my_name" '[.slots[] | select(.session != $n) | "\(.session) (\(.slot): \(.what))"] | join(", ")' "$queue" 2>/dev/null)
+  if [ -n "$others" ]; then
+    echo "heavy-run: not run. Colima is shared and other sessions hold heavy slots: $others"; exit 4
+  fi
+  bash -c "$cmd"; exit $?
+fi
+
+# Stacks held under the old single lock move to their session's own record.
+if [ -s "$lock/stacks" ]; then
+  owner=$(cat "$lock/pid" 2>/dev/null)
+  [ -n "$owner" ] && { cat "$lock/stacks" "$held/$owner" 2>/dev/null | sort -u > "$held/$owner.tmp"; mv "$held/$owner.tmp" "$held/$owner"; }
+  rm -f "$lock/stacks"; alive "$(cat "$lock/run" 2>/dev/null)" || free_lock
+fi
+
+# Records whose session ended, and a lock whose command's script died.
+clear_stale() {
+  local f p run
+  for f in "$held"/*; do
+    [ -f "$f" ] || continue
+    p=$(basename "$f"); [[ "$p" =~ ^[0-9]+$ ]] || continue
+    alive "$p" && continue
+    [ -s "$f" ] && echo "heavy-run: the session that started $(tr '\n' ' ' < "$f")ended without taking it down; its record is cleared"
+    rm -f "$f" "$since_dir/$p"
+  done
+  [ -d "$lock" ] || return
+  run=$(cat "$lock/run" 2>/dev/null)
+  [ -n "$run" ] && ! alive "$run" && free_lock
+}
+held_devices() { cat "$held"/* 2>/dev/null | grep -cE '^(simulator|emulator) '; }
+# The session whose held stack started first. Its commands skip the load check, so one run always moves when the Mac
+# is full, and finishing it frees the load for the rest.
+oldest_holder() {
+  local f p
+  for f in "$held"/*; do
+    p=$(basename "$f"); [[ "$p" =~ ^[0-9]+$ ]] && [ -s "$f" ] || continue
+    echo "$(cat "$since_dir/$p" 2>/dev/null || echo 0) $p"
+  done | sort -n | head -1 | cut -d' ' -f2
+}
+others_hold() {
+  local f
+  for f in "$held"/*; do
+    [ -s "$f" ] && [ "$(basename "$f")" != "$me" ] && echo "$(tr '\n' ' ' < "$f")(pid $(basename "$f"))"
+  done
+}
+
+# Runs the command and records what it left up, or took down, against the sessions that hold them.
+run_cmd() {
+  local before after started rc f
+  before=$(running_stacks)
+  # Event-driven upkeep in place of timers: unlock iOS signing right before an iOS build, prune Docker after Docker work.
+  [[ "$cmd" =~ (xcodebuild|expo[[:space:]]+run:ios|eas[[:space:]]+build|fastlane) ]] && [ -z "${HEAVY_STACKS:-}" ] && ~/.local/bin/ios-signing-unlock
+  if [ -n "$emulator_launch" ]; then
+    nohup bash -c "$cmd" >/dev/null 2>&1 &
+    rc=1
+    for _ in $(seq "${HEAVY_BOOT_WAIT:-180}"); do  # until a new emulator answers as booted
+      new=$(comm -13 <(echo "$before") <(running_stacks) | sed -n 's/^emulator //p' | head -1)
+      [ -n "$new" ] && [ "$(adb -s "$new" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { rc=0; break; }
+      sleep 2
+    done
+    [ $rc = 0 ] && echo "heavy-run: emulator $new booted" || echo "heavy-run: no emulator booted"
+  else
+    bash -c "$cmd"; rc=$?
+  fi
+  [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash ~/.config/docker-prune/prune.sh >/dev/null 2>&1 & }
+  after=$(running_stacks)
+  if [ "$kind" = up ]; then
+    started=$(comm -13 <(echo "$before") <(echo "$after") | sed '/^$/d')
+    [ -n "$started" ] && { [ -s "$mine" ] || date +%s > "$since_dir/$me"; echo "$started" >> "$mine"; }
+  fi
+  for f in "$held"/*; do  # keep only the held stacks still running
+    [ -f "$f" ] && [[ "$(basename "$f")" =~ ^[0-9]+$ ]] || continue
+    comm -12 <(sort -u "$f") <(echo "$after") | sed '/^$/d' > "$f.tmp"; mv "$f.tmp" "$f"
+    [ -s "$f" ] || rm -f "$f" "$since_dir/$(basename "$f")"
+  done
+  [ -s "$mine" ] && echo "heavy-run: $(tr '\n' ' ' < "$mine")stays held by this session until it takes it down through heavy-run.sh (docker compose down, xcrun simctl shutdown)"
+  return $rc
+}
+
+clear_stale
+
+if [ "$kind" = down ]; then
+  others=$(others_hold)
+  if [ -n "$others" ] && [ ! -s "$mine" ]; then
+    echo "heavy-run: not run. Another session holds $others, and only it takes it down."
+    exit 4
+  fi
+  run_cmd; exit $?
+fi
+
+i=0
+while :; do
+  i=$((i + 1))
+  clear_stale
+  if [ -s "$mine" ] && [ "$(oldest_holder)" = "$me" ]; then verdict="OK: this session holds the oldest run, $(tr '\n' ' ' < "$mine")"
+  else verdict=$(bash "$load" --top 0 | head -1); fi
+  if [ -n "$device" ]; then  # a device needs room for itself, not only a Mac under its line
+    n=$(held_devices); busy=$(sed -n 's/^[A-Z]*: CPU \([0-9]*\)% busy.*/\1/p' <<<"$verdict")
+    if [ "$n" -ge "$max_devices" ]; then verdict="FULL: $n devices held, at most $max_devices"
+    elif [ -n "$busy" ] && [ "$busy" -ge "$device_cpu" ]; then verdict="FULL: CPU ${busy}% busy, a device starts under ${device_cpu}%"
+    fi
+  fi
+  if [ "${verdict%%:*}" = OK ] && mkdir "$lock" 2>/dev/null; then
+    echo "$me" > "$lock/pid"; echo $$ > "$lock/run"; echo "$cmd" > "$lock/what"
+    trap '[ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock' EXIT
+    echo "heavy-run: go ($verdict)"
+    run_cmd; exit $?
+  fi
+  [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. ${verdict}; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
+  [ "$wait_s" = 0 ] && break
+  sleep "$wait_s"
+done
+echo "heavy-run: gave up waiting. $verdict"
+exit 3
