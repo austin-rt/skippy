@@ -26,7 +26,7 @@ Build every new feature in this order.
    - A finding that needs a code fix reruns only the flows that fix touched, each flow whole and at every view, so every flow's screenshots come from one run.
    - A finding that a flow or ending is missing runs only that flow.
 
-   The recheck is a fresh `chart-check` given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. Once no finding is open, the last step before the pull request is one full clean rerun of every flow and a full `chart-check` of the chart built from it, so every screen comes from one run and a fix that broke a flow it did not touch shows. The pull request opens ready once that check passes.
+   The recheck is a fresh `chart-check` given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. Once no finding is open, the last step before the pull request is one full clean rerun of every flow and a full `chart-check` of the chart built from it, so every screen comes from one run and a fix that broke a flow it did not touch shows. That check gets the first round's brief, every flow against the issue, plus the earlier findings and their answers, so a point already answered is not raised again. Its findings are answered the same way as any round's. When one needs a code fix, the fix goes in, and the clean rerun and full check are done again. The pull request opens ready once that check passes.
 4. Merge, and run the same flows on dev, the deployed dev build using the dev environment, never a build served from a local machine. Put the dev screenshots into the existing chart in place of the local ones, with the same nodes, arrows and labels. The issue check is already done, so dev is not checked against the issue again: the `screenshot-reviewer` subagent (in Claude Code, `Agent(subagent_type: "<plugin>:screenshot-reviewer", model: "sonnet", ...)`) checks that each dev screen shows what its label says. A screen that does not is a finding about the deploy or the environment, and only that flow is rerun once it is fixed. When every screen shows its expected result, dev is approved.
 5. Merge the release, and do the same on prod.
 
@@ -61,7 +61,7 @@ The build script is `build.ts` in this skill's own folder, written `<skill>/buil
    - A malformed `VIEWS` entry, a repeated id or an `ASPECT` that is not a positive number stops the build with an error naming it.
 6. **Publish** once per finished pass, not after each fix, with the Artifact tool, following its page contract (load `artifact-design` first): the page is `flowchart.html`, and the images go through `files`, at most 255 a publish. Publish the rest to the same artifact `url` in further publishes until `files.json` is all up. Give the link. An agent without the Artifact tool hands `<out>/flowchart.html` and `<out>/img/` to a person to publish.
 
-One flowchart per environment: the local one for the check, then dev's, then prod's. Each gets its own artifact, so they can be compared side by side.
+One flowchart per feature. The local run builds it, and dev and prod each put their screenshots into the same chart, published as a new version of the same artifact, so its history keeps each environment's run.
 
 ## Prod
 
