@@ -200,13 +200,18 @@ void describe('a gh pr create', () => {
   void it("counts only the checkout's commit after a git push earlier in the line", () => {
     passQa(FIRST);
     const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => '2'.repeat(40) };
-    assert.equal(reason(bash('git --no-pager -C . push -u origin +HEAD:refs/heads/feat/x && gh pr create --base develop --head feat/x'),
-      remote), null);
+    assert.deepEqual(['git --no-pager -C . push -u origin +HEAD:refs/heads/feat/x', 'git push -u origin HEAD', 'git push origin @', 'git push']
+      .map((push) => reason(bash(`${push} && gh pr create --base develop --head feat/x`), remote)), [null, null, null, null]);
   });
 
   void it('reads GitHub after a push of another branch or a dry run', () => {
     passQa(FIRST);
     const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => '2'.repeat(40) };
+    git('branch', 'feat/y', FIRST);
+    const pushes = ['git push origin main', 'git push --dry-run', 'git push', 'git push origin HEAD'].map((push) =>
+      (reason(bash(`${push} && gh pr create --base develop --head feat/y`), remote) ?? '').includes('head commit 222222222222'));
+    git('branch', '-D', 'feat/y');
+    assert.deepEqual(pushes, [true, true, true, true]);
     assert.deepEqual(['git push origin main', 'git push --dry-run'].map((push) =>
       (reason(bash(`${push} && gh pr create --base develop --head feat/x`), remote) ?? '').includes('head commit 222222222222')), [true, true]);
   });

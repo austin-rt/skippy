@@ -177,24 +177,32 @@ function createdHeads(cwd: string, opts: ReadonlyMap<string, string>, lookups: L
     }
   };
   const local = read(() => lookups.localSha(cwd, branch));
-  if (local.length > 0 && earlier.some((words) => pushes(words, branch))) return local;
+  if (local.length > 0 && earlier.length > 0) {
+    const current = git(cwd, ['branch', '--show-current']);
+    if (earlier.some((words) => pushes(words, branch, current))) return local;
+  }
   return [...new Set([...local, ...read(() => lookups.remoteSha(opts.get('--repo') ?? '{owner}/{repo}', branch, cwd))])];
 }
 
 const DRY_RUN = new Set(['--dry-run', '-n']);
+const CHECKED_OUT = new Set(['HEAD', '@']);
 
-/** Whether a command is a git push that sends the branch to GitHub: one that names it or no branch, and is no dry run. */
-function pushes(all: Words, branch: string): boolean {
+/** Whether a command is a git push that sends the branch to GitHub: one that names it, or names the branch checked out
+ * or no branch while that is the branch, and is no dry run. */
+function pushes(all: Words, branch: string, current: string): boolean {
   const words = all.slice(commandIndex(all, new Set(['git'])));
   let j = 1;
   for (let word = words[j]; word?.startsWith('-') === true; word = words[j]) j += GIT_VALUE_OPTIONS.has(word) ? 2 : 1;
   if (path.basename(words[0] ?? '') !== 'git' || words[j] !== 'push') return false;
   const args = words.slice(j + 1);
   if (args.some((arg) => DRY_RUN.has(arg))) return false;
-  // The words after the remote are refspecs, [+]<src>[:<dst>], and GitHub's branch is the destination.
+  // The words after the remote are refspecs, [+]<src>[:<dst>]. GitHub's branch is <dst>, or <src> when there is none.
+  const destination = (spec: string): string => {
+    const name = spec.slice(spec.lastIndexOf(':') + 1).replace(/^\+/u, '');
+    return CHECKED_OUT.has(name) ? current : name.replace(/^refs\/heads\//u, '');
+  };
   const refspecs = args.filter((arg) => !arg.startsWith('-')).slice(1);
-  return refspecs.length === 0
-    || refspecs.some((spec) => spec.slice(spec.lastIndexOf(':') + 1).replace(/^\+/u, '').replace(/^refs\/heads\//u, '') === branch);
+  return refspecs.length === 0 ? current === branch : refspecs.some((spec) => destination(spec) === branch);
 }
 
 function mcpPullRequest(tool: string, input: Record<string, unknown>, lookups: Lookups): Opening | null {
