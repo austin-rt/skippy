@@ -4,8 +4,8 @@
 Denies the Read and Grep tools on anything inside a git repository, and a shell command whose reader (cat, head,
 tail, sed, awk, grep, rg, find and the like) reads or searches a file there. Only the reader's file operands count: a
 search pattern, a sed or awk script and an option's value are never paths, and a reader fed by a pipe or a heredoc
-reads that input, not the folder. There is no opt-out: pictures and PDFs, which codebase-memory cannot show, are the
-only files Read opens there.
+reads that input, not the folder. There is no opt-out: pictures and PDFs, which codebase-memory cannot show, and files
+git ignores, which it never indexes, are the only files read there without it.
 
 Fails open: any exception exits 0 with no decision.
 """
@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 
 READERS = {"cat", "head", "tail", "less", "more", "bat", "nl", "sed", "awk", "gawk", "grep", "egrep", "fgrep", "rg",
@@ -55,13 +56,23 @@ RULE = (
 )
 
 
+def ignored(path, repo):
+    """Whether git ignores path in repo. The repository's own folder is never ignored."""
+    if path == repo:
+        return False
+    return subprocess.run(["git", "-C", repo, "check-ignore", "-q", "--", path], capture_output=True).returncode == 0
+
+
 def repository(path):
-    """The git repository a path is in, or None."""
-    path = os.path.realpath(path)
+    """The git repository a path is in, or None, as for a file git ignores."""
+    path = start = os.path.realpath(path)
     while True:
         if os.path.exists(os.path.join(path, ".git")):
             # ~/.claude is a repository only to track this machine's setup; it is read like any folder.
-            return None if path == os.path.realpath(os.path.expanduser("~/.claude")) else path
+            if path == os.path.realpath(os.path.expanduser("~/.claude")):
+                return None
+            # codebase-memory indexes no file git ignores, so only the plain readers can show one.
+            return None if ignored(start, path) else path
         parent = os.path.dirname(path)
         if parent == path:
             return None

@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +13,9 @@ hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 
 REPO = Path(os.path.realpath(tempfile.mkdtemp()))
-(REPO / ".git").mkdir()
+subprocess.run(["git", "init", "-q", str(REPO)], check=True)
+(REPO / ".gitignore").write_text("/holds.md\n")
+(REPO / "holds.md").write_text("x\n")
 (REPO / "code.ts").write_text("x\n")
 (REPO / "sub").mkdir()
 (REPO / "pat").write_text("x\n")
@@ -96,6 +99,17 @@ class Main(unittest.TestCase):
 
     def test_read_of_a_picture_in_a_repo_runs(self):
         self.assertEqual(self.run_hook("Read", {"file_path": str(REPO / "shot.png")}), "")
+
+    def test_read_of_a_file_git_ignores_runs(self):
+        self.assertEqual(self.run_hook("Read", {"file_path": str(REPO / "holds.md")}), "")
+
+
+class IgnoredFiles(unittest.TestCase):
+    def test_cat_of_a_file_git_ignores(self):
+        self.assertIsNone(reads(f"cat {REPO}/holds.md", OUTSIDE))
+
+    def test_cat_of_an_ignored_and_a_tracked_file_is_denied(self):
+        self.assertEqual(reads("cat holds.md code.ts"), str(REPO))
 
 
 if __name__ == "__main__":
