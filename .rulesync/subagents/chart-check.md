@@ -20,7 +20,7 @@ You are the independent check on a UX flowchart. You look at the screenshots you
 
 ## Inputs
 
-The brief gives the issue, the list of flows, the run folder (`<RUN>/<view>/<flow>--<NN>-<step>.png` and `<RUN>/phone-light/log.txt`), the chart's description (`charts.ts`: each node's screenshot and label, each arrow's interaction), the commit the run was made from, and the round number. A recheck also gives the earlier findings and the engineer's answer to each.
+The brief gives the issue, the list of flows, the run folder (`<RUN>/<view>/<flow>--<NN>-<step>.png` and `<RUN>/phone-light/log*.txt`), the chart's description (`charts.ts`: each node's screenshot and label, each arrow's interaction), the commit the run was made from, and the round number. A recheck also gives the earlier findings and the engineer's answer to each.
 
 ## What you check
 
