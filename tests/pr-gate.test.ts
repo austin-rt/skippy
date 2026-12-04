@@ -200,7 +200,15 @@ void describe('a gh pr create', () => {
   void it("counts only the checkout's commit after a git push earlier in the line", () => {
     passQa(FIRST);
     const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => '2'.repeat(40) };
-    assert.equal(reason(bash('git --no-pager -C . push -u origin feat/x && gh pr create --base develop --head feat/x'), remote), null);
+    assert.equal(reason(bash('git --no-pager -C . push -u origin +HEAD:refs/heads/feat/x && gh pr create --base develop --head feat/x'),
+      remote), null);
+  });
+
+  void it('reads GitHub after a push of another branch or a dry run', () => {
+    passQa(FIRST);
+    const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => '2'.repeat(40) };
+    assert.deepEqual(['git push origin main', 'git push --dry-run'].map((push) =>
+      (reason(bash(`${push} && gh pr create --base develop --head feat/x`), remote) ?? '').includes('head commit 222222222222')), [true, true]);
   });
 
   void it('takes no other command earlier in the line as a push', () => {
