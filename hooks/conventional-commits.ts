@@ -13,7 +13,7 @@ import { fileText } from './no-coauthor.ts';
 import { commitOf } from './outgoing.ts';
 import { commandIndex, commitOptions, fullPath, inFolders, type Words } from './shell-words.ts';
 import { commandTargets, git, WORK_ORIGIN } from './typescript-only.ts';
-import { output, root, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, callRoot, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // config-conventional's type-enum and header-max-length (@commitlint/config-conventional).
 export const TYPES = ['build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'refactor', 'revert', 'style', 'test'];
@@ -195,6 +195,6 @@ function bashDecision(command: string, cwd: string): PreToolUseOutput | null {
 
 export function decide(data: HookInput): PreToolUseOutput | null {
   const cwd = data.cwd ?? process.cwd();
-  if (data.tool_name !== 'Bash' || root(cwd) === null) return null;
+  if (data.tool_name !== 'Bash' || callRoot(data) === null) return null;
   return bashDecision(text(data.tool_input?.['command']), cwd);
 }

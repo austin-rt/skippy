@@ -10,7 +10,7 @@
 // with no decision.
 import fs from 'node:fs';
 import path from 'node:path';
-import { hasState, isObject, named, output, readState, root, runEvent, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { hasState, isObject, named, output, readState, callRoot, runEvent, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 export const STATE_DIR_NAME = 'skippy-context-handoff';
 export const HANDOFF_FILE = 'task-handoff.md';
@@ -166,7 +166,7 @@ function end(file: string): Answer {
 /** The state file for this session, or null when the hook does nothing for this input. Codex keeps its transcript in a
  * format this hook does not read, and compacts at its own threshold. */
 function stateFile(data: HookInput): string | null {
-  if (text(data.agent_id) !== '' || 'turn_id' in data || root(data.cwd ?? process.cwd()) === null) return null;
+  if (text(data.agent_id) !== '' || 'turn_id' in data || callRoot(data) === null) return null;
   return statePath(STATE_DIR_NAME, text(data.session_id));
 }
 

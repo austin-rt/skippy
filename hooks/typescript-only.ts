@@ -10,7 +10,7 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
-import { isObject, output, root, runHook, statePath, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { isObject, output, callRoot, runHook, statePath, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const HOOK = 'skippy-typescript-only';
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
@@ -140,7 +140,7 @@ export function decide(data: HookInput): PreToolUseOutput | null {
     fs.rmSync(statePath(HOOK, session), { force: true });
     return null;
   }
-  if (root(data.cwd ?? process.cwd()) === null) return null;
+  if (callRoot(data) === null) return null;
   const file = targets(data).find(refused);
   return file === undefined ? null : output('deny', REASON(file));
 }

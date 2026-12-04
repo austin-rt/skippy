@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inFolders, type Words } from './shell-words.ts';
-import { MAX_OUTPUT, isObject, output, root, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { MAX_OUTPUT, isObject, output, callRoot, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 export const HELD_BASE = 'develop';
 const CREATE_MCP = 'mcp__github__create_pull_request';
@@ -87,6 +87,11 @@ const refusal = (quoted: string, sha: string, gaps: string): PreToolUseOutput =>
   + `Agent(subagent_type: "${named('qa-tester')}", model: "sonnet"), ` + 'and fix what it finds. A fix is a new commit, so it runs '
   + 'again on it.');
 
+const unreadHead = (quoted: string): PreToolUseOutput => output('deny',
+  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the QA agent passed on its `
+  + 'head commit, and that commit cannot be read from a branch of the checkout or from GitHub. Push the branch, name it '
+  + 'with --head, and run it again.');
+
 /** A gh pr command's options, with the long names standing for the short ones, and the pull request it names. */
 export function ghOptions(args: Words, valueOptions: ReadonlySet<string> = VALUE_OPTIONS,
   longNames: ReadonlyMap<string, string> = LONG_NAMES): [Map<string, string>, string | undefined] {
@@ -112,18 +117,21 @@ export interface PullRequest {
   sha: string;
 }
 
-/** A pull request a call opens: its base, and how to read its head commit, looked up only when the base is held. */
+/** A pull request a call opens: its base, and how to read the head commits it may open with, looked up only when the base is held. */
 interface Opening {
   base: string;
-  head: () => string;
+  heads: () => string[];
 }
 
-/** Reads what the hook cannot see in the call itself. Each throws when it cannot answer, and the hook then gives no decision. */
+/**
+ * Reads what the hook cannot see in the call itself. Each throws when it cannot answer. A head commit that cannot be
+ * read is refused, and any other lookup that throws gives no decision.
+ */
 export interface Lookups {
   /** The commit a branch of a checkout points at. */
   localSha: (cwd: string, branch: string) => string;
-  /** The commit a branch points at on GitHub. */
-  remoteSha: (repo: string, branch: string) => string;
+  /** The commit a branch points at on GitHub, with gh run in cwd so a repo of {owner}/{repo} names the checkout's own. */
+  remoteSha: (repo: string, branch: string, cwd?: string) => string;
   /** An existing pull request's base and head commit: gh pr view's target, or a number with its repository. */
   pullRequest: (cwd: string, target: string | undefined, repo: string | undefined) => PullRequest;
 }
@@ -133,7 +141,7 @@ const gh = (cwd: string, args: Words): string =>
 
 export const LOOKUPS: Lookups = {
   localSha: (cwd, branch) => git(cwd, ['rev-parse', '--verify', `${branch}^{commit}`]),
-  remoteSha: (repo, branch) => gh(process.cwd(), ['api', `repos/${repo}/commits/${branch}`, '--jq', '.sha']),
+  remoteSha: (repo, branch, cwd = process.cwd()) => gh(cwd, ['api', `repos/${repo}/commits/${branch}`, '--jq', '.sha']),
   pullRequest: (cwd, target, repo) => {
     const answer: unknown = JSON.parse(gh(cwd, ['pr', 'view', ...(target === undefined ? [] : [target]),
       ...(repo === undefined ? [] : ['--repo', repo]), '--json', 'baseRefName,headRefOid']));
@@ -142,7 +150,7 @@ export const LOOKUPS: Lookups = {
   },
 };
 
-const existing = (pr: PullRequest): Opening => ({ base: pr.base, head: () => pr.sha });
+const existing = (pr: PullRequest): Opening => ({ base: pr.base, heads: () => [pr.sha] });
 
 /** The pull request one gh pr create or gh pr ready opens, or null for any other command. */
 function ghPullRequest(words: Words, cwd: string, lookups: Lookups): Opening | null {
@@ -152,13 +160,29 @@ function ghPullRequest(words: Words, cwd: string, lookups: Lookups): Opening | n
   const [opts, target] = ghOptions(words.slice(at + 3));
   if (action === 'ready') return words.includes('--undo') ? null : existing(lookups.pullRequest(cwd, target, opts.get('--repo')));
   // A gh pr create with no base goes to the default branch, main.
-  return { base: opts.get('--base') ?? 'main', head: () => lookups.localSha(cwd, (opts.get('--head') ?? git(cwd, ['branch', '--show-current'])).replace(OWNER_PREFIX, '')) };
+  return { base: opts.get('--base') ?? 'main', heads: () => createdHeads(cwd, opts, lookups) };
+}
+
+/** The commits a gh pr create may open with: the checkout's branch of that name and GitHub's, where each has it. */
+function createdHeads(cwd: string, opts: ReadonlyMap<string, string>, lookups: Lookups): string[] {
+  const branch = (opts.get('--head') ?? git(cwd, ['branch', '--show-current'])).replace(OWNER_PREFIX, '');
+  // A lookup that throws means that side has no such branch.
+  const read = (lookup: () => string): string[] => {
+    try {
+      return [lookup()];
+    } catch {
+      return [];
+    }
+  };
+  // gh opens --head from GitHub, while a push earlier in the same line sends the checkout's branch there, so both count.
+  return [...new Set([...read(() => lookups.localSha(cwd, branch)),
+    ...read(() => lookups.remoteSha(opts.get('--repo') ?? '{owner}/{repo}', branch, cwd))])];
 }
 
 function mcpPullRequest(tool: string, input: Record<string, unknown>, lookups: Lookups): Opening | null {
   const repo = `${text(input['owner'])}/${text(input['repo'])}`;
   if (tool === CREATE_MCP) {
-    return { base: text(input['base']), head: () => lookups.remoteSha(repo, text(input['head']).replace(OWNER_PREFIX, '')) };
+    return { base: text(input['base']), heads: () => [lookups.remoteSha(repo, text(input['head']).replace(OWNER_PREFIX, ''))] };
   }
   if (tool === UPDATE_MCP && input['draft'] === false) return existing(lookups.pullRequest(process.cwd(), String(input['pullNumber']), repo));
   return null;
@@ -172,16 +196,24 @@ export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): 
     : [[`${tool} ${text(input['owner'])}/${text(input['repo'])}`, mcpPullRequest(tool, input, lookups)]];
   for (const [quoted, pr] of opened) {
     if (pr?.base !== HELD_BASE) continue;
-    const sha = pr.head();
-    const gaps = missing(sha, dir);
-    if (gaps !== null) return refusal(quoted, sha, gaps);
+    let shas: string[];
+    try {
+      shas = pr.heads();
+    } catch {
+      return unreadHead(quoted);
+    }
+    if (shas.length === 0) return unreadHead(quoted);
+    for (const sha of shas) {
+      const gaps = missing(sha, dir);
+      if (gaps !== null) return refusal(quoted, sha, gaps);
+    }
   }
   return null;
 }
 
 export function decide(data: StopInput): PreToolUseOutput | null {
   // Codex, which marks its input with turn_id, has no SubagentStop to record a verdict (plugin/README.md, Hooks).
-  if ('turn_id' in data || data.cwd === undefined || root(data.cwd) === null) return null;
+  if ('turn_id' in data || data.cwd === undefined || callRoot(data) === null) return null;
   if (data.hook_event_name === 'SubagentStop') {
     record(data, recordsDir());
     return null;

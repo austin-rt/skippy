@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commands } from './shell-words.ts';
-import { isObject, output, readState, root, runEvent, settings, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { isObject, output, readState, callRoot, runEvent, settings, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 export const STATE_DIR_NAME = 'skippy-repo-rules';
 export const HOOK = 'skippy/hooks/repo-rules.ts';
@@ -138,7 +138,7 @@ const stateFile = (data: HookInput): string => statePath(STATE_DIR_NAME, text(da
 
 /** The PreToolUse part, which run.ts runs. */
 export function decide(data: HookInput): PreToolUseOutput | null {
-  const found = root(data.cwd ?? process.cwd());
+  const found = callRoot(data);
   if (found === null) return null;
   const workspace = fs.realpathSync(found);
   const repos = repositories(workspace);
@@ -174,7 +174,7 @@ export function decide(data: HookInput): PreToolUseOutput | null {
 
 /** The PreCompact, SessionStart and SessionEnd parts. */
 export function handle(data: HookInput): Answer {
-  if (root(data.cwd ?? process.cwd()) === null) return {};
+  if (callRoot(data) === null) return {};
   const file = stateFile(data);
   if (data.hook_event_name === 'PreCompact') {
     const { given } = readState<State>(file, { given: [], serena: null });

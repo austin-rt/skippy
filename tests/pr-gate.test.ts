@@ -169,6 +169,38 @@ void describe('a gh pr create', () => {
     }
   });
 
+  void it('reads a --head the checkout has no branch for from GitHub, in the repository named', () => {
+    const remote: Lookups = { ...NO_LOOKUPS, remoteSha: (repo, branch) => {
+      if (repo === 'acme/app' && branch === 'feat/pushed') return FIRST;
+      throw new Error('no such branch');
+    } };
+    const call = bash('gh pr create --base develop --head feat/pushed -R acme/app');
+    const refused = reason(call, remote);
+    passQa(FIRST);
+    assert.deepEqual([refused !== null, reason(call, remote)], [true, null]);
+  });
+
+  void it("reads GitHub in the checkout's own repository when the call names none", () => {
+    const seen: string[] = [];
+    const remote: Lookups = { ...NO_LOOKUPS, remoteSha: (repo, branch, cwd) => {
+      seen.push(`${repo} ${branch} ${cwd ?? ''}`);
+      return FIRST;
+    } };
+    reason(bash('gh pr create --base develop --head feat/pushed'), remote);
+    assert.deepEqual(seen, [`{owner}/{repo} feat/pushed ${checkout}`]);
+  });
+
+  void it("is refused on GitHub's commit for the branch when it differs from the checkout's and lacks a pass", () => {
+    const pushed = '2'.repeat(40);
+    passQa(FIRST);
+    const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => pushed };
+    assert.match(reason(bash('gh pr create --base develop --head feat/x'), remote) ?? '', /head commit 222222222222/u);
+  });
+
+  void it('is refused when neither the checkout nor GitHub has the head branch', () => {
+    assert.match(reason(bash('gh pr create --base develop --head feat/nowhere')) ?? '', /cannot be read from a branch of the checkout or from GitHub/u);
+  });
+
   void it('follows a cd into the checkout it opens from', () => {
     assert.notEqual(reason({ ...bash(`cd ${checkout} && gh pr create --base develop`), cwd: base }), null);
   });
@@ -216,6 +248,11 @@ void describe('a pull request opened through the GitHub MCP tool', () => {
 
   void it('into main needs neither pass', () => {
     assert.equal(reason(create('main'), remote), null);
+  });
+
+  void it('is refused when GitHub does not have the head branch', () => {
+    passQa(FIRST);
+    assert.match(reason(create('develop')) ?? '', /cannot be read from a branch of the checkout or from GitHub/u);
   });
 
   void it('reads a head in another fork, named owner:branch, by its branch', () => {
@@ -306,8 +343,8 @@ void describe('where the verdicts are kept', () => {
 });
 
 void describe('the hook as Claude Code runs it', () => {
-  const run = (input: object): string =>
-    spawnSync('node', [HOOK], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, SKIPPY_PR_GATE_DIR: records } }).stdout;
+  const run = (input: object, start = ''): string => spawnSync('node', [HOOK],
+    { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, SKIPPY_PR_GATE_DIR: records, CLAUDE_PROJECT_DIR: start } }).stdout;
 
   void it('records on SubagentStop and then lets the pull request through', () => {
     const refused = run(bash('gh pr create --base develop'));
@@ -363,6 +400,11 @@ void describe('the hook as Claude Code runs it', () => {
   void it('records nothing for a session outside an acme workspace', () => {
     run({ ...stop('skippy:qa-tester', report(FIRST, 'PASS')), cwd: os.tmpdir() });
     assert.equal(fs.existsSync(path.join(records, `${FIRST}.qa-tester`)), false);
+  });
+
+  void it('records for a session started in the workspace whose folder has since moved outside it', () => {
+    run({ ...stop('skippy:qa-tester', report(FIRST, 'PASS')), cwd: os.tmpdir() }, base);
+    assert.equal(fs.readFileSync(path.join(records, `${FIRST}.qa-tester`), 'utf8'), 'PASS\n');
   });
 
   void it('gives no decision in Codex, which marks its input with turn_id and records no verdict', () => {
