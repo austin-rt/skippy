@@ -196,13 +196,15 @@ function pushes(all: Words, branch: string, current: string): boolean {
   if (path.basename(words[0] ?? '') !== 'git' || words[j] !== 'push') return false;
   const args = words.slice(j + 1);
   if (args.some((arg) => DRY_RUN.has(arg))) return false;
-  // The words after the remote are refspecs, [+]<src>[:<dst>]. GitHub's branch is <dst>, or <src> when there is none.
-  const destination = (spec: string): string => {
-    const name = spec.slice(spec.lastIndexOf(':') + 1).replace(/^\+/u, '');
-    return CHECKED_OUT.has(name) ? current : name.replace(/^refs\/heads\//u, '');
+  const named = (name: string): string => (CHECKED_OUT.has(name) ? current : name.replace(/^refs\/heads\//u, ''));
+  // The words after the remote are refspecs, [+]<src>[:<dst>], which send <src> to GitHub's <dst>, or to <src> with no <dst>.
+  const sendsBranch = (spec: string): boolean => {
+    const plain = spec.replace(/^\+/u, '');
+    const colon = plain.indexOf(':');
+    return named(colon < 0 ? plain : plain.slice(0, colon)) === branch && named(plain.slice(colon + 1)) === branch;
   };
   const refspecs = args.filter((arg) => !arg.startsWith('-')).slice(1);
-  return refspecs.length === 0 ? current === branch : refspecs.some((spec) => destination(spec) === branch);
+  return refspecs.length === 0 ? current === branch : refspecs.some(sendsBranch);
 }
 
 function mcpPullRequest(tool: string, input: Record<string, unknown>, lookups: Lookups): Opening | null {

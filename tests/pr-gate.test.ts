@@ -208,10 +208,11 @@ void describe('a gh pr create', () => {
     passQa(FIRST);
     const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => '2'.repeat(40) };
     git('branch', 'feat/y', FIRST);
-    const pushes = ['git push origin main', 'git push --dry-run', 'git push', 'git push origin HEAD'].map((push) =>
+    const pushes = ['git push origin main', 'git push --dry-run', 'git push', 'git push origin HEAD', 'git push origin HEAD:feat/y',
+      'git push origin feat/x:refs/heads/feat/y'].map((push) =>
       (reason(bash(`${push} && gh pr create --base develop --head feat/y`), remote) ?? '').includes('head commit 222222222222'));
     git('branch', '-D', 'feat/y');
-    assert.deepEqual(pushes, [true, true, true, true]);
+    assert.deepEqual(pushes, [true, true, true, true, true, true]);
     assert.deepEqual(['git push origin main', 'git push --dry-run'].map((push) =>
       (reason(bash(`${push} && gh pr create --base develop --head feat/x`), remote) ?? '').includes('head commit 222222222222')), [true, true]);
   });
