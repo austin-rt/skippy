@@ -4,10 +4,11 @@ description: >-
   Drive and verify app UI headlessly on iOS simulators, Android emulators, and
   web, through a Sonnet tester, then retest anything it reports broken before
   touching code. Use whenever a change needs to be SEEN working, on "test with
-  the ui", "test it in the browser", "verify it in the app", "run the flows",
-  when a checkpoint's verification flows are to be run, before reporting any UI
+  the ui", "test it in the browser", "verify it in the app", when a
+  checkpoint's verification flows are to be run, before reporting any UI
   change as tested when only lint and typecheck have run, and for capturing App
-  Store screenshots or reproducing a reported UI bug. Covers simctl + idb, adb +
+  Store screenshots or reproducing a reported UI bug. A flowchart run and its
+  reruns replay the repository's end-to-end tests (ux-flowchart), not this. Covers simctl + idb, adb +
   uiautomator, and Camoufox on web, with the Playwright MCP as its fallback,
   plus the coordinate math that is the usual source of wrong taps.
 targets:
@@ -17,6 +18,11 @@ targets:
 
 Never claim a UI change works because it typechecks. Tap it and look at a
 screenshot. Three platforms, same shape: boot → launch → tap → screenshot → read.
+
+Driving the app step by step is for exploring a change and reproducing a
+reported bug. A journey the change adds is an end-to-end test in the repository
+(the Testing rules), and a flowchart run and every rerun replay those tests, as
+the `ux-flowchart` skill's step 2 says.
 
 ## Step 1. App up
 

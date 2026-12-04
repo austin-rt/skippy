@@ -3,7 +3,7 @@
 ## When a change earns a test
 
 - **Bug fix:** write a regression test at the lowest layer that reproduces it, watch it fail against the unfixed code, then fix and watch it pass.
-- **Feature:** test the owned logic each checkpoint adds, inside that checkpoint. List the cases before writing any.
+- **Feature:** test the owned logic each checkpoint adds, inside that checkpoint, and add each journey a person completes in it as an end-to-end test on every platform the feature ships to. List the cases before writing any.
 - **No owned logic** (wiring, config, copy, a passthrough wrapper): no new test. Say so and let the self-test and verification flows cover it.
 
 ## What to test
@@ -18,12 +18,12 @@ If a test would still pass after deleting the branch it claims to cover, it is n
 
 ## Choosing the layer
 
-Use the layers the project already has. Pick the layer by what only it can prove, and assert each fact in one layer only.
+Use the layers the project already has, and add the end-to-end layer a platform the change ships to lacks. Pick the layer by what only it can prove, and assert each fact in one layer only.
 
 - **Unit:** pure functions pulled out of the code, the decisions inside hooks, effects and stores included. Branch coverage lives here.
 - **Component** (a Storybook play, Testing Library, Playwright component tests): visual facts after render, interactions on one component that end at rest, and what a hook does that cannot be pulled out. The `storybook-play-tests` skill sets which plays earn their place.
 - **Integration:** our code across one real boundary: a route through its router, SQL against the owner's real schema in the pinned Postgres image, a queue handler fed a real batch, a script with its outside commands stood in. A fake sits only at the network edge.
-- **End to end** (Playwright, a request against the running service): each journey a person completes, through the real entry point, asserting the outcome it exists for, not only that a page answers.
+- **End to end** (Playwright on web, Maestro on iOS and Android, a request against the running service): each journey a person completes, through the real entry point, asserting the outcome it exists for, not only that a page answers.
 
 Before writing each case, name the production bug it would catch. If an existing test would already fail on that bug, the new case is redundant.
 
