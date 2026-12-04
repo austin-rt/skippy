@@ -197,6 +197,24 @@ void describe('a gh pr create', () => {
     assert.match(reason(bash('gh pr create --base develop --head feat/x'), remote) ?? '', /head commit 222222222222/u);
   });
 
+  void it("counts only the checkout's commit after a git push earlier in the line", () => {
+    passQa(FIRST);
+    const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => '2'.repeat(40) };
+    assert.equal(reason(bash('git --no-pager -C . push -u origin feat/x && gh pr create --base develop --head feat/x'), remote), null);
+  });
+
+  void it('takes no other command earlier in the line as a push', () => {
+    passQa(FIRST);
+    const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => '2'.repeat(40) };
+    assert.match(reason(bash('sudo true; git; git -c a=b status; echo push && gh pr create --base develop --head feat/x'), remote) ?? '',
+      /head commit 222222222222/u);
+  });
+
+  void it('reads GitHub after a push when the checkout has no branch of that name', () => {
+    const remote: Lookups = { ...NO_LOOKUPS, remoteSha: () => '2'.repeat(40) };
+    assert.match(reason(bash('git push && gh pr create --base develop --head feat/pushed'), remote) ?? '', /head commit 222222222222/u);
+  });
+
   void it('is refused when neither the checkout nor GitHub has the head branch', () => {
     assert.match(reason(bash('gh pr create --base develop --head feat/nowhere')) ?? '', /cannot be read from a branch of the checkout or from GitHub/u);
   });

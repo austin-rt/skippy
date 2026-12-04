@@ -232,11 +232,11 @@ void describe('what runs', () => {
     assert.equal(decision({ tool_name: 'Write', tool_input: { content: TRAILER }, cwd: repo }), undefined);
     assert.equal(decision({ tool_input: { content: TRAILER }, cwd: repo }), undefined);
     assert.equal(decision(bash(`git commit -m '${TRAILER}'`, outside)), undefined);
+    assert.equal(decision(bash(`git commit -m '${TRAILER}'`, base)), 'deny');
   });
 
   void it('is refused from a session folder outside a workspace when the command changes into one', () => {
     assert.equal(decision(bash(`cd ${repo} && git commit -m '${TRAILER}'`, outside)), 'deny');
-    assert.equal(decision(bash(`git commit -m '${TRAILER}'`, base)), 'deny');
   });
 
   void it('reads standard input as no file, a missing, unreadable or special file as empty, and at most 20,000 characters', () => {

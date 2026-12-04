@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { inFolders, type Words } from './shell-words.ts';
+import { commandIndex, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
 import { MAX_OUTPUT, isObject, output, callRoot, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 export const HELD_BASE = 'develop';
@@ -153,18 +153,19 @@ export const LOOKUPS: Lookups = {
 const existing = (pr: PullRequest): Opening => ({ base: pr.base, heads: () => [pr.sha] });
 
 /** The pull request one gh pr create or gh pr ready opens, or null for any other command. */
-function ghPullRequest(words: Words, cwd: string, lookups: Lookups): Opening | null {
+function ghPullRequest(words: Words, cwd: string, lookups: Lookups, pushed: boolean): Opening | null {
   const at = words.findIndex((w) => path.basename(w) === 'gh');
   const action = words[at + 2];
   if (at < 0 || words[at + 1] !== 'pr' || (action !== 'create' && action !== 'ready')) return null;
   const [opts, target] = ghOptions(words.slice(at + 3));
   if (action === 'ready') return words.includes('--undo') ? null : existing(lookups.pullRequest(cwd, target, opts.get('--repo')));
   // A gh pr create with no base goes to the default branch, main.
-  return { base: opts.get('--base') ?? 'main', heads: () => createdHeads(cwd, opts, lookups) };
+  return { base: opts.get('--base') ?? 'main', heads: () => createdHeads(cwd, opts, lookups, pushed) };
 }
 
-/** The commits a gh pr create may open with: the checkout's branch of that name and GitHub's, where each has it. */
-function createdHeads(cwd: string, opts: ReadonlyMap<string, string>, lookups: Lookups): string[] {
+/** The commits a gh pr create may open with: the checkout's branch of that name and GitHub's, where each has it. After a
+ * git push earlier in the same line, only the checkout's, since that push sends it to GitHub before gh reads it there. */
+function createdHeads(cwd: string, opts: ReadonlyMap<string, string>, lookups: Lookups, pushed: boolean): string[] {
   const branch = (opts.get('--head') ?? git(cwd, ['branch', '--show-current'])).replace(OWNER_PREFIX, '');
   // A lookup that throws means that side has no such branch.
   const read = (lookup: () => string): string[] => {
@@ -174,9 +175,17 @@ function createdHeads(cwd: string, opts: ReadonlyMap<string, string>, lookups: L
       return [];
     }
   };
-  // gh opens --head from GitHub, while a push earlier in the same line sends the checkout's branch there, so both count.
-  return [...new Set([...read(() => lookups.localSha(cwd, branch)),
-    ...read(() => lookups.remoteSha(opts.get('--repo') ?? '{owner}/{repo}', branch, cwd))])];
+  const local = read(() => lookups.localSha(cwd, branch));
+  if (pushed && local.length > 0) return local;
+  return [...new Set([...local, ...read(() => lookups.remoteSha(opts.get('--repo') ?? '{owner}/{repo}', branch, cwd))])];
+}
+
+/** Whether a command is a git push. */
+function pushes(all: Words): boolean {
+  const words = all.slice(commandIndex(all, new Set(['git'])));
+  let j = 1;
+  for (let word = words[j]; word?.startsWith('-') === true; word = words[j]) j += GIT_VALUE_OPTIONS.has(word) ? 2 : 1;
+  return path.basename(words[0] ?? '') === 'git' && words[j] === 'push';
 }
 
 function mcpPullRequest(tool: string, input: Record<string, unknown>, lookups: Lookups): Opening | null {
@@ -191,8 +200,9 @@ function mcpPullRequest(tool: string, input: Record<string, unknown>, lookups: L
 export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): PreToolUseOutput | null {
   const tool = data.tool_name ?? '';
   const input = data.tool_input ?? {};
+  const line = tool === 'Bash' ? inFolders(text(input['command']), data.cwd ?? process.cwd()) : [];
   const opened: [string, Opening | null][] = tool === 'Bash'
-    ? inFolders(text(input['command']), data.cwd ?? process.cwd()).map(([words, cwd]) => [words.join(' '), ghPullRequest(words, cwd, lookups)])
+    ? line.map(([words, cwd], i) => [words.join(' '), ghPullRequest(words, cwd, lookups, line.slice(0, i).some(([earlier]) => pushes(earlier)))])
     : [[`${tool} ${text(input['owner'])}/${text(input['repo'])}`, mcpPullRequest(tool, input, lookups)]];
   for (const [quoted, pr] of opened) {
     if (pr?.base !== HELD_BASE) continue;
