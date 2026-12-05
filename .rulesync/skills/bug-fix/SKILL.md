@@ -55,6 +55,8 @@ release cannot pass without it.
 
 - A pre-existing issue that blocks is fixed in place, in the item in flight, in its own pull request against its
   ticket: steps 6 to 10.
+- A bug someone asked to have fixed ("fix #N", a report handed over to fix) is fixed now, in its own pull request
+  against its ticket: steps 6 to 10.
 - Everything else goes to the backlog. The skill stops once its ticket is filed or
   commented on.
 
