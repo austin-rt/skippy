@@ -20,6 +20,6 @@ GitHub has no API that uploads an image to an issue or a pull request. A secret 
    ```
 
    The gist's id is the last part of the URL. A later image for the same issue or pull request goes into the same gist.
-3. Clone it into the scratchpad, copy the images in, then commit and push: `gh gist clone <id> <dir>`, `git -C <dir> add .`, `git -C <dir> commit -m "<what they show>"`, `git -C <dir> push`.
-4. Check that each image answers: `curl -s -o /dev/null -w '%{http_code}\n' https://gist.githubusercontent.com/<login>/<id>/raw/<file>` prints `200`. The login is the `gh` account's, `gh api user --jq .login`.
+3. Clone it into the scratchpad over HTTPS, copy the images in, then commit and push: `git clone https://gist.github.com/<id>.git <dir>`, `git -C <dir> add .`, `git -C <dir> commit -m "<what they show>"`, `git -C <dir> push`. `gh auth setup-git` gives git the `gh` login for the push. `gh gist clone` follows `gh`'s git protocol, which is SSH on some Macs, where it can fail with "Host key verification failed".
+4. Once the push is done, check that each image answers: `curl -s -o /dev/null -w '%{http_code}\n' https://gist.githubusercontent.com/<login>/<id>/raw/<file>` prints `200`. The login is the `gh` account's, `gh api user --jq .login`. A check before the push gets a 404 that the CDN keeps for a few minutes.
 5. Embed each in the body or comment with markdown, its alt text saying what it shows: `![Pay button under the keyboard](https://gist.githubusercontent.com/<login>/<id>/raw/<file>)`.
