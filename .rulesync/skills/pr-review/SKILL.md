@@ -74,7 +74,7 @@ Always, whether or not runtime testing is planned:
 Never guess at runtime or visual behavior. If a claim is about what the app does or looks like, drive the app.
 
 - **Dev server.** Check whether it is already up on the port the repo's layer names (`lsof -nP -iTCP:<port> -sTCP:LISTEN`). If not, and a finding needs it, start it: the standing expectation on behavior findings is "run the app yourself and don't guess". Leave it running and close with a state report: which branch each tree is on, what is on which port, and an offer to switch back.
-- **Driving it.** Drive web apps headless with Camoufox (`~/.local/bin/camoufox-python`). Use the `ui-testing` skill for iOS and Android. If a login screen shows, stop and ask for the login to be completed in that browser.
+- **Driving it.** Drive web apps headless with Camoufox, and iOS and Android as the `ui-testing` skill says. If a login screen shows, stop and ask for the login to be completed in that browser.
 - **When the page has no data, stub it rather than giving up.** Patch `window.fetch` with `browser_evaluate` to return a canned payload for the endpoint, then trigger the query (click the tab). That is how you get a flag-on table to look at.
 - **For a pure CSS claim, measure it.** Inject the exact DOM the component renders (read the library's source for the class structure), read `getComputedStyle` in every theme, then remove it. That settles white-on-white without real rows.
 - **Reproduce each suspected bug** and put the first-hand result in the comment: "in light the label computes to `rgb(255,255,255)` on a `rgb(255,255,255)` modal body."
