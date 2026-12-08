@@ -358,6 +358,15 @@ void describe("the checks only a person's machine runs", () => {
       [null, null, []]);
   });
 
+  void it('runs nothing for a target named only as another rule\'s prerequisite', () => {
+    assert.deepEqual([reason(create, machine('all: e2e-coverage\n\t@true\n')), runs], [null, []]);
+  });
+
+  void it('runs both targets for a Makefile make cannot read, so the run refuses with make\'s reason', () => {
+    reason(create, machine('e2e-coverage:\n\t@true\nifeq (a\n'));
+    assert.deepEqual(runs, [`${checkout} e2e-coverage`, `${checkout} e2e-native-proof`]);
+  });
+
   void it('runs the targets in the root of the checkout when the call runs in a folder inside it', () => {
     const inside = path.join(checkout, 'src');
     fs.mkdirSync(inside, { recursive: true });
@@ -438,6 +447,11 @@ void describe('the make lookups', () => {
   void it("run a target and answer its exit status and output", () => {
     const run = LOOKUPS.make(repo, 'e2e-coverage');
     assert.deepEqual([run.status, run.output.split('\n')[0], run.error], [2, 'covered', null]);
+  });
+
+  void it('find a rule without running its recipe, which make -n runs for a + line', () => {
+    const ran = path.join(repo, 'ran');
+    assert.deepEqual([LOOKUPS.defines(repo, `e2e-coverage:\n\t+touch ${ran}\n`, 'e2e-coverage'), fs.existsSync(ran)], [true, false]);
   });
 
   void it('answer why make could not start, with no output', () => {

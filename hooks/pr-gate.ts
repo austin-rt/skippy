@@ -33,6 +33,7 @@ export const LENSES: ReadonlyMap<string, Lens> = new Map([
 // and the check that the native flows passed on a simulator and an emulator at the head commit.
 export const LOCAL_CHECKS = ['e2e-coverage', 'e2e-native-proof'];
 const MAKE_TIMEOUT_MS = 120_000;
+const DEFINES_PROBE = '__pr_gate_probe__';
 // The end of a failing target's output, where make and the check put the cause.
 const OUTPUT_TAIL = 3000;
 // An agent may print the two lines as its report lays them out: numbered, as bullets, or in backticks.
@@ -179,13 +180,22 @@ export const LOOKUPS: Lookups = {
       return '';
     }
   },
-  // A rule line has several spellings (`a :`, `a b:`, a variable), so make reads it rather than a pattern.
+  // A rule line has several spellings (`a :`, `a b:`, a variable), so make reads it rather than a pattern. Its rule
+  // database lists each rule without running a recipe, which -n still does for `+` lines and $(MAKE). C keeps the
+  // database's notes in English, and the probe goal has no recipe.
   defines: (cwd, makefile, target) => {
-    const run = spawnSync('make', ['--no-print-directory', '-n', '-f', '-', target],
-      { cwd, input: makefile, encoding: 'utf8', maxBuffer: MAX_OUTPUT, timeout: MAKE_TIMEOUT_MS });
-    // A make that cannot start leaves stderr null, which names no missing rule, so the run of the target refuses with why.
-    // GNU make 3.81 quotes the name as `name', later versions as 'name'. A missing prerequisite says ", needed by" instead.
-    return !new RegExp(`No rule to make target [\`']${target}'\\.`, 'u').test(run.stderr);
+    const run = spawnSync('make', ['--no-print-directory', '-p', '-q', '-f', '-', DEFINES_PROBE], {
+      cwd, input: `${makefile}\n${DEFINES_PROBE}:\n`, encoding: 'utf8', maxBuffer: MAX_OUTPUT, timeout: MAKE_TIMEOUT_MS,
+      env: { ...process.env, LC_ALL: 'C' },
+    });
+    // -q answers 0 or 1. Anything else is a Makefile make cannot read or a make that cannot start, so the run of the
+    // target refuses with make's own reason.
+    if (run.status !== 0 && run.status !== 1) return true;
+    const files = run.stdout.slice(run.stdout.indexOf('\n# Files\n'));
+    return files.split('\n\n').some((entry) => {
+      const lines = entry.split('\n');
+      return lines.some((line) => line.startsWith(`${target}:`)) && !lines.includes('# Not a target:');
+    });
   },
   make: (cwd, target) => {
     const run = spawnSync('make', ['--no-print-directory', target],
