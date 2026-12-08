@@ -40,6 +40,7 @@ const NO_LOOKUPS: Lookups = {
   remoteSha: () => { throw new Error('not looked up'); },
   pullRequest: () => { throw new Error('not looked up'); },
   makefile: () => '',
+  defines: LOOKUPS.defines,
   make: () => { throw new Error('not run'); },
 };
 const reason = (data: StopInput, lookups = NO_LOOKUPS): string | null =>
@@ -342,7 +343,17 @@ void describe("the checks only a person's machine runs", () => {
       /make e2e-coverage could not run \(ENOENT\)\n/u);
   });
 
-  void it('runs nothing for a Makefile that names neither target at the start of a line, or for none', () => {
+  void it('runs a target whose rule line has a space before the colon or names another target first', () => {
+    reason(create, machine('e2e-coverage :\n\t@true\nall e2e-native-proof:\n\t@true\n'));
+    assert.deepEqual(runs, [`${checkout} e2e-coverage`, `${checkout} e2e-native-proof`]);
+  });
+
+  void it('runs a target whose prerequisite has no rule, so the run itself fails on it', () => {
+    reason(create, machine('e2e-coverage: generated.json\n\t@true\n'));
+    assert.deepEqual(runs, [`${checkout} e2e-coverage`]);
+  });
+
+  void it('runs nothing for a Makefile that names neither target in a rule, or for none', () => {
     assert.deepEqual([reason(create, machine('test:\n\tnode --test\n# e2e-coverage: the end-to-end check\n')), reason(create, machine('')), runs],
       [null, null, []]);
   });

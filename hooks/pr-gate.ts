@@ -153,6 +153,8 @@ export interface Lookups {
   pullRequest: (cwd: string, target: string | undefined, repo: string | undefined) => PullRequest;
   /** A commit's root Makefile, or '' when it has none. Throws when the checkout does not hold the commit. */
   makefile: (cwd: string, sha: string) => string;
+  /** Whether a Makefile's text has a rule for a target, as make reads it in a folder, without running the rule. */
+  defines: (cwd: string, makefile: string, target: string) => boolean;
   /** Runs one make target in a folder. */
   make: (cwd: string, target: string) => MakeRun;
 }
@@ -176,6 +178,14 @@ export const LOOKUPS: Lookups = {
     } catch {
       return '';
     }
+  },
+  // A rule line has several spellings (`a :`, `a b:`, a variable), so make reads it rather than a pattern.
+  defines: (cwd, makefile, target) => {
+    const run = spawnSync('make', ['--no-print-directory', '-n', '-f', '-', target],
+      { cwd, input: makefile, encoding: 'utf8', maxBuffer: MAX_OUTPUT, timeout: MAKE_TIMEOUT_MS });
+    // A make that cannot start leaves stderr null, which names no missing rule, so the run of the target refuses with why.
+    // GNU make 3.81 quotes the name as `name', later versions as 'name'. A missing prerequisite says ", needed by" instead.
+    return !new RegExp(`No rule to make target [\`']${target}'\\.`, 'u').test(run.stderr);
   },
   make: (cwd, target) => {
     const run = spawnSync('make', ['--no-print-directory', target],
@@ -261,11 +271,11 @@ export function localProblem(cwd: string, sha: string, lookups: Lookups): string
     return `${cwd} does not hold it, so the checks its Makefile may name cannot run. Run the call from a checkout of the `
       + "pull request's repository at that commit";
   }
-  const targets = LOCAL_CHECKS.filter((target) => new RegExp(`^${target}:`, 'mu').test(makefile));
+  const root = git(cwd, ['rev-parse', '--show-toplevel']);
+  const targets = LOCAL_CHECKS.filter((target) => lookups.defines(root, makefile, target));
   if (targets.length === 0) return null;
   const unclean = unrecordable(cwd, sha);
   if (unclean !== null) return `make ${targets.join(' and make ')} run in the checkout at that commit, and ${unclean.why}`;
-  const root = git(cwd, ['rev-parse', '--show-toplevel']);
   for (const target of targets) {
     const run = lookups.make(root, target);
     // A target can exit 0 and still time out, while a process it started holds its output open.
