@@ -278,8 +278,8 @@ export function localProblem(cwd: string, sha: string, lookups: Lookups): string
 
 const localRefusal = (quoted: string, sha: string, problem: string): PreToolUseOutput => output('deny',
   `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the checks its repository `
-  + `runs on a person's machine pass on its head commit ${sha.slice(0, 12)}, and ${problem}\nFix it in a new commit, `
-  + 'which the QA agent then tests again.');
+  + `runs on a person's machine pass on its head commit ${sha.slice(0, 12)}, and ${problem}\nFix what it names and make the `
+  + 'call again. A change to the code goes in a new commit, which the QA agent then tests again.');
 
 export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): PreToolUseOutput | null {
   const tool = data.tool_name ?? '';
