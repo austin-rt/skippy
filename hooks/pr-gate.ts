@@ -4,9 +4,10 @@
 // `verdict: <...>` lines and records the verdict for that commit, only when the checkout's HEAD is that commit and git
 // shows no change in it, so a record names exactly what was tested.
 // PreToolUse: refuses gh pr create and gh pr ready, and the GitHub MCP tools that open a pull request or mark one ready,
-// unless it passed on the pull request's head commit. Only a pull request into develop is held, so a release into main
-// needs neither. Outside an acme workspace it gives no decision. Any exception exits 0 with no decision.
-import { execFileSync } from 'node:child_process';
+// unless it passed on the pull request's head commit. Then it runs each of the checks only a person's machine can run that
+// the commit's Makefile names (LOCAL_CHECKS) in the checkout at that commit, and refuses with the output of one that fails.
+// Only a pull request into develop is held, so a release into main needs neither. Any exception exits 0 with no decision.
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
@@ -28,6 +29,12 @@ export interface Lens {
 export const LENSES: ReadonlyMap<string, Lens> = new Map([
   ['qa-tester', { agent: 'qa-tester', passes: ['PASS', 'NOTHING TO TEST'] }],
 ]);
+// The Makefile targets a pull request's checks cannot run, so the gate runs them: the flow coverage of the end-to-end tests,
+// and the check that the native flows passed on a simulator and an emulator at the head commit.
+export const LOCAL_CHECKS = ['e2e-coverage', 'e2e-native-proof'];
+const MAKE_TIMEOUT_MS = 120_000;
+// The end of a failing target's output, where make and the check put the cause.
+const OUTPUT_TAIL = 3000;
 // An agent may print the two lines as its report lays them out: numbered, as bullets, or in backticks.
 const TESTED = /^(?:[-*]|\d+[.)])?\s*`?tested: (\/\S+) ([0-9a-f]{40})`?\s*$/gmu;
 const VERDICT = /^(?:[-*]|\d+[.)])?\s*`?verdict: (PASS|FAIL|BLOCKED|NOTHING TO TEST)\b/gmu;
@@ -117,10 +124,18 @@ export interface PullRequest {
   sha: string;
 }
 
-/** A pull request a call opens: its base, and how to read the head commits it may open with, looked up only when the base is held. */
+/** A pull request a call opens: its base, how to read the head commits it may open with, looked up only when the base is
+ * held, and the folder the call runs in. */
 interface Opening {
   base: string;
   heads: () => string[];
+  cwd: string;
+}
+
+export interface MakeRun {
+  /** The exit status, or null when the target did not finish in time. */
+  status: number | null;
+  output: string;
 }
 
 /**
@@ -134,6 +149,10 @@ export interface Lookups {
   remoteSha: (repo: string, branch: string, cwd?: string) => string;
   /** An existing pull request's base and head commit: gh pr view's target, or a number with its repository. */
   pullRequest: (cwd: string, target: string | undefined, repo: string | undefined) => PullRequest;
+  /** A commit's root Makefile, or '' when it has none. Throws when the checkout does not hold the commit. */
+  makefile: (cwd: string, sha: string) => string;
+  /** Runs one make target in a folder. */
+  make: (cwd: string, target: string) => MakeRun;
 }
 
 const gh = (cwd: string, args: Words): string =>
@@ -148,9 +167,22 @@ export const LOOKUPS: Lookups = {
     if (!isObject(answer)) throw new Error('gh pr view answered no object');
     return { base: text(answer['baseRefName']), sha: text(answer['headRefOid']) };
   },
+  makefile: (cwd, sha) => {
+    git(cwd, ['cat-file', '-e', `${sha}^{commit}`]);
+    try {
+      return git(cwd, ['show', `${sha}:Makefile`]);
+    } catch {
+      return '';
+    }
+  },
+  make: (cwd, target) => {
+    const run = spawnSync('make', ['--no-print-directory', target],
+      { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, timeout: MAKE_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'] });
+    return { status: run.status, output: `${run.stdout}${run.stderr}`.trim() };
+  },
 };
 
-const existing = (pr: PullRequest): Opening => ({ base: pr.base, heads: () => [pr.sha] });
+const existing = (pr: PullRequest, cwd: string): Opening => ({ base: pr.base, heads: () => [pr.sha], cwd });
 
 /** The pull request one gh pr create or gh pr ready opens, or null for any other command. */
 function ghPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: Words[]): Opening | null {
@@ -158,9 +190,9 @@ function ghPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: Wor
   const action = words[at + 2];
   if (at < 0 || words[at + 1] !== 'pr' || (action !== 'create' && action !== 'ready')) return null;
   const [opts, target] = ghOptions(words.slice(at + 3));
-  if (action === 'ready') return words.includes('--undo') ? null : existing(lookups.pullRequest(cwd, target, opts.get('--repo')));
+  if (action === 'ready') return words.includes('--undo') ? null : existing(lookups.pullRequest(cwd, target, opts.get('--repo')), cwd);
   // A gh pr create with no base goes to the default branch, main.
-  return { base: opts.get('--base') ?? 'main', heads: () => createdHeads(cwd, opts, lookups, earlier) };
+  return { base: opts.get('--base') ?? 'main', heads: () => createdHeads(cwd, opts, lookups, earlier), cwd };
 }
 
 /** The commits a gh pr create may open with: the checkout's branch of that name and GitHub's, where each has it. After a
@@ -207,14 +239,41 @@ function pushes(all: Words, branch: string, current: string): boolean {
   return refspecs.length === 0 ? current === branch : refspecs.some(sendsBranch);
 }
 
-function mcpPullRequest(tool: string, input: Record<string, unknown>, lookups: Lookups): Opening | null {
+function mcpPullRequest(tool: string, input: Record<string, unknown>, lookups: Lookups, cwd: string): Opening | null {
   const repo = `${text(input['owner'])}/${text(input['repo'])}`;
   if (tool === CREATE_MCP) {
-    return { base: text(input['base']), heads: () => [lookups.remoteSha(repo, text(input['head']).replace(OWNER_PREFIX, ''))] };
+    return { base: text(input['base']), heads: () => [lookups.remoteSha(repo, text(input['head']).replace(OWNER_PREFIX, ''))], cwd };
   }
-  if (tool === UPDATE_MCP && input['draft'] === false) return existing(lookups.pullRequest(process.cwd(), String(input['pullNumber']), repo));
+  if (tool === UPDATE_MCP && input['draft'] === false) return existing(lookups.pullRequest(process.cwd(), String(input['pullNumber']), repo), cwd);
   return null;
 }
+
+/** Why a commit fails a check of LOCAL_CHECKS its Makefile names, run in the checkout at that commit, or null. */
+export function localProblem(cwd: string, sha: string, lookups: Lookups): string | null {
+  let makefile: string;
+  try {
+    makefile = lookups.makefile(cwd, sha);
+  } catch {
+    return `${cwd} does not hold it, so the checks its Makefile may name cannot run. Run the call from a checkout of the `
+      + "pull request's repository at that commit";
+  }
+  const targets = LOCAL_CHECKS.filter((target) => new RegExp(`^${target}:`, 'mu').test(makefile));
+  if (targets.length === 0) return null;
+  const unclean = unrecordable(cwd, sha);
+  if (unclean !== null) return `make ${targets.join(' and make ')} run in the checkout at that commit, and ${unclean.why}`;
+  const root = git(cwd, ['rev-parse', '--show-toplevel']);
+  for (const target of targets) {
+    const run = lookups.make(root, target);
+    if (run.status === null) return `make ${target} did not finish in ${String(MAKE_TIMEOUT_MS / 1000)} seconds`;
+    if (run.status !== 0) return `make ${target} failed:\n${run.output.slice(-OUTPUT_TAIL)}`;
+  }
+  return null;
+}
+
+const localRefusal = (quoted: string, sha: string, problem: string): PreToolUseOutput => output('deny',
+  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the checks its repository `
+  + `runs on a person's machine pass on its head commit ${sha.slice(0, 12)}, and ${problem}\nFix it in a new commit, `
+  + 'which the QA agent then tests again.');
 
 export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): PreToolUseOutput | null {
   const tool = data.tool_name ?? '';
@@ -222,7 +281,7 @@ export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): 
   const line = tool === 'Bash' ? inFolders(text(input['command']), data.cwd ?? process.cwd()) : [];
   const opened: [string, Opening | null][] = tool === 'Bash'
     ? line.map(([words, cwd], i) => [words.join(' '), ghPullRequest(words, cwd, lookups, line.slice(0, i).map(([earlier]) => earlier))])
-    : [[`${tool} ${text(input['owner'])}/${text(input['repo'])}`, mcpPullRequest(tool, input, lookups)]];
+    : [[`${tool} ${text(input['owner'])}/${text(input['repo'])}`, mcpPullRequest(tool, input, lookups, data.cwd ?? process.cwd())]];
   for (const [quoted, pr] of opened) {
     if (pr?.base !== HELD_BASE) continue;
     let shas: string[];
@@ -235,6 +294,10 @@ export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): 
     for (const sha of shas) {
       const gaps = missing(sha, dir);
       if (gaps !== null) return refusal(quoted, sha, gaps);
+    }
+    for (const sha of shas) {
+      const problem = localProblem(pr.cwd, sha, lookups);
+      if (problem !== null) return localRefusal(quoted, sha, problem);
     }
   }
   return null;

@@ -39,6 +39,8 @@ const NO_LOOKUPS: Lookups = {
   localSha: (cwd, branch) => execFileSync('git', ['rev-parse', branch], { cwd, encoding: 'utf8' }).trim(),
   remoteSha: () => { throw new Error('not looked up'); },
   pullRequest: () => { throw new Error('not looked up'); },
+  makefile: () => '',
+  make: () => { throw new Error('not run'); },
 };
 const reason = (data: StopInput, lookups = NO_LOOKUPS): string | null =>
   gate(data, records, lookups)?.hookSpecificOutput.permissionDecisionReason ?? null;
@@ -292,6 +294,128 @@ void describe('a pull request opened through the GitHub MCP tool', () => {
       tool_input: { owner: 'acme', repo: 'app', head: 'ada:feat/x', base: 'develop' } };
     passQa(FIRST);
     assert.equal(reason(fork, remote), null);
+  });
+});
+
+void describe("the checks only a person's machine runs", () => {
+  const runs: string[] = [];
+  const machine = (makefile: string, status: Record<string, number | null> = {}): Lookups => ({ ...NO_LOOKUPS,
+    makefile: () => makefile,
+    make: (cwd, target) => {
+      runs.push(`${cwd} ${target}`);
+      return { status: target in status ? status[target] ?? null : 0, output: `ran ${target}` };
+    } });
+  const create = bash('gh pr create --base develop');
+  const BOTH = 'e2e-coverage:\n\tnode e2e/flow-coverage.mts\ne2e-native-proof: e2e-coverage\n';
+  beforeEach(() => {
+    runs.length = 0;
+    passQa(FIRST);
+  });
+
+  void it('runs each target the Makefile names in the checkout and lets the commit through once both pass', () => {
+    assert.deepEqual([reason(create, machine(BOTH)), runs], [null, [`${checkout} e2e-coverage`, `${checkout} e2e-native-proof`]]);
+  });
+
+  void it('refuses with the output of the target that failed, naming it', () => {
+    assert.match(reason(create, machine(BOTH, { 'e2e-native-proof': 2 })) ?? '',
+      new RegExp(`head commit ${FIRST.slice(0, 12)}, and make e2e-native-proof failed:\\nran e2e-native-proof\\n`, 'u'));
+  });
+
+  void it('keeps the end of a long output, where the cause is', () => {
+    const long: Lookups = { ...NO_LOOKUPS, makefile: () => 'e2e-coverage:\n', make: () => ({ status: 2, output: `${'x'.repeat(5000)}the cause` }) };
+    const refused = reason(create, long) ?? '';
+    assert.deepEqual([refused.includes(`failed:\n${'x'.repeat(2991)}the cause\n`), refused.includes('x'.repeat(2992))], [true, false]);
+  });
+
+  void it('refuses a target that did not finish in time', () => {
+    assert.match(reason(create, machine(BOTH, { 'e2e-coverage': null })) ?? '', /make e2e-coverage did not finish in 120 seconds/u);
+  });
+
+  void it('runs nothing for a Makefile that names neither target at the start of a line, or for none', () => {
+    assert.deepEqual([reason(create, machine('test:\n\tnode --test\n# e2e-coverage: the end-to-end check\n')), reason(create, machine('')), runs],
+      [null, null, []]);
+  });
+
+  void it('runs the targets in the root of the checkout when the call runs in a folder inside it', () => {
+    const inside = path.join(checkout, 'src');
+    fs.mkdirSync(inside, { recursive: true });
+    try {
+      reason({ ...create, cwd: inside }, machine('e2e-coverage:\n'));
+    } finally {
+      fs.rmSync(inside, { recursive: true });
+    }
+    assert.deepEqual(runs, [`${checkout} e2e-coverage`]);
+  });
+
+  void it('refuses without running a target while the checkout holds a change the commit does not', () => {
+    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
+    let refused: string | null;
+    try {
+      refused = reason(create, machine('e2e-coverage:\n'));
+    } finally {
+      git('checkout', '--', 'a.ts');
+    }
+    assert.deepEqual([refused?.includes('make e2e-coverage run in the checkout at that commit, and') === true
+      && refused.includes('has uncommitted changes'), runs], [true, []]);
+  });
+
+  void it('lets a commit whose Makefile names neither target through while the checkout holds a change', () => {
+    fs.writeFileSync(path.join(checkout, 'a.ts'), 'changed');
+    try {
+      assert.equal(reason(create, machine('test:\n')), null);
+    } finally {
+      git('checkout', '--', 'a.ts');
+    }
+  });
+
+  void it('runs the targets for the GitHub MCP tool in the folder the call runs in', () => {
+    reason({ tool_name: 'mcp__github__create_pull_request', cwd: checkout, tool_input: { owner: 'acme', repo: 'app', head: 'feat/x', base: 'develop' } },
+      { ...machine('e2e-coverage:\n'), remoteSha: () => FIRST });
+    assert.deepEqual(runs, [`${checkout} e2e-coverage`]);
+  });
+
+  void it('refuses a commit the folder the call runs in does not hold', () => {
+    const elsewhere: Lookups = { ...NO_LOOKUPS, makefile: () => { throw new Error('no such commit'); } };
+    assert.match(reason(create, elsewhere) ?? '', new RegExp(`${checkout} does not hold it`, 'u'));
+  });
+
+  void it('runs no target before the QA agent passed', () => {
+    fs.rmSync(records, { recursive: true, force: true });
+    assert.deepEqual([reason(create, machine(BOTH))?.includes('qa-tester has no verdict for it'), runs], [true, []]);
+  });
+
+  void it('runs no target for a release into main', () => {
+    assert.deepEqual([reason(bash('gh pr create --base main --head develop'), machine(BOTH)), runs], [null, []]);
+  });
+
+  void it('runs the targets for gh pr ready in the folder the call runs in', () => {
+    reason(bash('gh pr ready 5'), { ...machine('e2e-coverage:\n'), pullRequest: () => ({ base: 'develop', sha: FIRST }) });
+    assert.deepEqual(runs, [`${checkout} e2e-coverage`]);
+  });
+});
+
+void describe('the make lookups', () => {
+  const repo = path.join(base, 'make');
+  fs.mkdirSync(repo);
+  const inRepo = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  inRepo('init', '-q');
+  const MAKEFILE = 'e2e-coverage:\n\t@echo covered\n\t@exit 3\n';
+  fs.writeFileSync(path.join(repo, 'Makefile'), MAKEFILE);
+  inRepo('add', 'Makefile');
+  inRepo('-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-qm', 'make');
+  const WITH_MAKEFILE = inRepo('rev-parse', 'HEAD');
+
+  void it("read a commit's Makefile, and nothing for a commit with none", () => {
+    assert.deepEqual([LOOKUPS.makefile(repo, WITH_MAKEFILE), LOOKUPS.makefile(checkout, FIRST)], [MAKEFILE.trim(), '']);
+  });
+
+  void it('throw for a commit the checkout does not hold', () => {
+    assert.throws(() => LOOKUPS.makefile(checkout, WITH_MAKEFILE));
+  });
+
+  void it("run a target and answer its exit status and output", () => {
+    const run = LOOKUPS.make(repo, 'e2e-coverage');
+    assert.deepEqual([run.status, run.output.split('\n')[0]], [2, 'covered']);
   });
 });
 
