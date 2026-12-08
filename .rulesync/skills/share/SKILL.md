@@ -14,14 +14,14 @@ The reader is an agent on another machine or in another harness, with none of th
 
 ## Output
 
-- The reply is the codeblock and nothing else. The user pastes the block as-is.
+- The reply is the path line and the codeblock, nothing else. The user pastes the block as-is.
 - Fence the block with one more backtick than the longest run of backticks at the start of any line inside it, and never fewer than three, with no language tag. Backticks in the middle of a line never end a fence. A copied SKILL.md or README usually contains a triple-backtick fence and so needs a four-backtick outer fence; a shorter one ends the block early and breaks the paste.
 - Prose inside the block is plain text. No markdown headings, bold, backticks, tables, link syntax, or arrows. Section labels are uppercase words on their own line. Lists are hyphen lines; ordered steps are numbered 1, 2, 3. Commands and JSON in APPLY and VERIFY are written bare, exactly as they run.
 - Copied files are the exception to the prose rules. Copy them byte for byte between BEGIN and END lines, whatever they contain, from the output of the read rather than by retyping.
 - Full sentences in normal English. No compressed shorthand: the reader has no context to decode fragments.
 - Exact strings. Paths, commands, flags, versions, setting keys, error text, and numbers appear verbatim.
 - One element per block. Parts that only work together are one element; unrelated elements get separate blocks.
-- Do not write a file unless the user asks for one. When they do, write the block's content without the fence to the path they name, and put that path on one line above the block.
+- Write the block's content, without the fence, to `<element-slug>-share.md` in the folder `shares` names in `~/.claude/skippy.json`, such as one a cloud drive syncs, so the user can open it on the other machine, or in the session's scratchpad when it names none. A new share of the same element overwrites its earlier file there. When the user names another path, write there too. Put each path written on one line above the block.
 
 ## Secrets
 
@@ -208,3 +208,4 @@ UNDO
 - No reason in HOW WE GOT HERE or TRIED AND FAILED was inferred without a source.
 - The outer fence is longer than any backtick run that starts a line inside the block.
 - The prose has no markdown, and the copied files are untouched.
+- The written file holds the scanned block, byte for byte, without the fence.
