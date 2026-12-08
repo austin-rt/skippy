@@ -133,9 +133,11 @@ interface Opening {
 }
 
 export interface MakeRun {
-  /** The exit status, or null when the target did not finish in time. */
+  /** The exit status, or null when make did not exit by itself. */
   status: number | null;
   output: string;
+  /** Why make did not run to the end: ETIMEDOUT past MAKE_TIMEOUT_MS, ENOENT when it could not start. */
+  error: string | null;
 }
 
 /**
@@ -178,7 +180,9 @@ export const LOOKUPS: Lookups = {
   make: (cwd, target) => {
     const run = spawnSync('make', ['--no-print-directory', target],
       { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, timeout: MAKE_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'] });
-    return { status: run.status, output: `${run.stdout}${run.stderr}`.trim() };
+    // spawnSync's errors are system errors with a code, and a start failure leaves stdout and stderr null.
+    if (run.error !== undefined) return { status: run.status, output: '', error: String(Reflect.get(run.error, 'code')) };
+    return { status: run.status, output: `${run.stdout}${run.stderr}`.trim(), error: null };
   },
 };
 
@@ -264,7 +268,9 @@ export function localProblem(cwd: string, sha: string, lookups: Lookups): string
   const root = git(cwd, ['rev-parse', '--show-toplevel']);
   for (const target of targets) {
     const run = lookups.make(root, target);
-    if (run.status === null) return `make ${target} did not finish in ${String(MAKE_TIMEOUT_MS / 1000)} seconds`;
+    // A target can exit 0 and still time out, while a process it started holds its output open.
+    if (run.error === 'ETIMEDOUT') return `make ${target} did not finish in ${String(MAKE_TIMEOUT_MS / 1000)} seconds`;
+    if (run.error !== null) return `make ${target} could not run (${run.error})`;
     if (run.status !== 0) return `make ${target} failed:\n${run.output.slice(-OUTPUT_TAIL)}`;
   }
   return null;

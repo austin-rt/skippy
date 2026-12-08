@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { decide, gate, ghOptions, LOOKUPS, missing, record, recordsDir, type Lookups, type PullRequest, type StopInput } from '../hooks/pr-gate.ts';
+import { decide, gate, ghOptions, LOOKUPS, missing, record, recordsDir, type Lookups, type MakeRun, type PullRequest, type StopInput } from '../hooks/pr-gate.ts';
 
 const HOOK = fileURLToPath(new URL('../hooks/pr-gate.ts', import.meta.url));
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-')));
@@ -299,11 +299,11 @@ void describe('a pull request opened through the GitHub MCP tool', () => {
 
 void describe("the checks only a person's machine runs", () => {
   const runs: string[] = [];
-  const machine = (makefile: string, status: Record<string, number | null> = {}): Lookups => ({ ...NO_LOOKUPS,
+  const machine = (makefile: string, answers: Record<string, Partial<MakeRun>> = {}): Lookups => ({ ...NO_LOOKUPS,
     makefile: () => makefile,
     make: (cwd, target) => {
       runs.push(`${cwd} ${target}`);
-      return { status: target in status ? status[target] ?? null : 0, output: `ran ${target}` };
+      return { status: 0, output: `ran ${target}`, error: null, ...answers[target] };
     } });
   const create = bash('gh pr create --base develop');
   const BOTH = 'e2e-coverage:\n\tnode e2e/flow-coverage.mts\ne2e-native-proof: e2e-coverage\n';
@@ -317,18 +317,29 @@ void describe("the checks only a person's machine runs", () => {
   });
 
   void it('refuses with the output of the target that failed, naming it', () => {
-    assert.match(reason(create, machine(BOTH, { 'e2e-native-proof': 2 })) ?? '',
+    assert.match(reason(create, machine(BOTH, { 'e2e-native-proof': { status: 2 } })) ?? '',
       new RegExp(`head commit ${FIRST.slice(0, 12)}, and make e2e-native-proof failed:\\nran e2e-native-proof\\n`, 'u'));
   });
 
   void it('keeps the end of a long output, where the cause is', () => {
-    const long: Lookups = { ...NO_LOOKUPS, makefile: () => 'e2e-coverage:\n', make: () => ({ status: 2, output: `${'x'.repeat(5000)}the cause` }) };
+    const long: Lookups = { ...NO_LOOKUPS, makefile: () => 'e2e-coverage:\n', make: () => ({ status: 2, output: `${'x'.repeat(5000)}the cause`, error: null }) };
     const refused = reason(create, long) ?? '';
     assert.deepEqual([refused.includes(`failed:\n${'x'.repeat(2991)}the cause\n`), refused.includes('x'.repeat(2992))], [true, false]);
   });
 
   void it('refuses a target that did not finish in time', () => {
-    assert.match(reason(create, machine(BOTH, { 'e2e-coverage': null })) ?? '', /make e2e-coverage did not finish in 120 seconds/u);
+    assert.match(reason(create, machine(BOTH, { 'e2e-coverage': { status: null, error: 'ETIMEDOUT' } })) ?? '',
+      /make e2e-coverage did not finish in 120 seconds/u);
+  });
+
+  void it('refuses a target that exited 0 while a process it started held its output past the limit', () => {
+    assert.match(reason(create, machine(BOTH, { 'e2e-coverage': { status: 0, error: 'ETIMEDOUT' } })) ?? '',
+      /make e2e-coverage did not finish in 120 seconds/u);
+  });
+
+  void it('refuses with the reason when make could not start', () => {
+    assert.match(reason(create, machine(BOTH, { 'e2e-coverage': { status: null, output: '', error: 'ENOENT' } })) ?? '',
+      /make e2e-coverage could not run \(ENOENT\)\n/u);
   });
 
   void it('runs nothing for a Makefile that names neither target at the start of a line, or for none', () => {
@@ -415,7 +426,11 @@ void describe('the make lookups', () => {
 
   void it("run a target and answer its exit status and output", () => {
     const run = LOOKUPS.make(repo, 'e2e-coverage');
-    assert.deepEqual([run.status, run.output.split('\n')[0]], [2, 'covered']);
+    assert.deepEqual([run.status, run.output.split('\n')[0], run.error], [2, 'covered', null]);
+  });
+
+  void it('answer why make could not start, with no output', () => {
+    assert.deepEqual(LOOKUPS.make(path.join(repo, 'missing'), 'e2e-coverage'), { status: null, output: '', error: 'ENOENT' });
   });
 });
 
