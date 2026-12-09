@@ -188,6 +188,25 @@ class HeavyRunCalls(unittest.TestCase):
     def test_a_redirect_to_stdout_does_not_split_the_command(self):
         self.assertEqual(reaches("npm ci > ci.log 2>&1"), through_heavy_run("npm ci > ci.log 2>&1"))
 
+    def test_a_braced_variable_does_not_make_a_line_nested(self):
+        self.assertEqual(reaches("npm ci --prefix ${APP} && bash wait-queue.sh"),
+                         through_heavy_run("npm ci --prefix ${APP}") + " && bash wait-queue.sh")
+
+    def test_a_heavy_command_using_an_unexported_variable_goes_through_heavy_run_with_it(self):
+        self.assertEqual(reaches("D=apps/web; npm ci --prefix $D"), through_heavy_run("D=apps/web; npm ci --prefix $D"))
+
+    def test_a_heavy_command_after_a_sourced_file_goes_through_heavy_run_with_it(self):
+        self.assertEqual(reaches("source .env && npm ci"), through_heavy_run("source .env && npm ci"))
+
+    def test_a_light_call_after_an_unexported_variable_runs_without_heavy_run(self):
+        self.assertEqual(reaches("D=apps/web; heavy-run.sh bash queue.sh $D"), "D=apps/web; " + UNWRAPPED + " bash queue.sh $D")
+
+    def test_a_command_naming_heavy_run_as_a_file_stays(self):
+        self.assertEqual(answer("time-limit.sh 60 shellcheck ~/.claude/skills/team-system/scripts/heavy-run.sh"), {})
+
+    def test_a_call_through_zsh_runs_without_heavy_run(self):
+        self.assertEqual(reaches("zsh heavy-run.sh bash queue.sh"), UNWRAPPED + " bash queue.sh")
+
     def test_a_nested_line_goes_through_heavy_run_whole(self):
         self.assertEqual(reaches("if true; then npm ci; fi"), through_heavy_run("if true; then npm ci; fi"))
 

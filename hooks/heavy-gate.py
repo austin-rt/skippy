@@ -20,17 +20,22 @@ import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from shell_words import SHELLS, blank_quotes, command_index, expanded  # noqa: E402
+from shell_words import ASSIGNMENT, KEYWORDS, RUNNERS, SHELLS, blank_quotes, command_index, commands, expanded  # noqa: E402
 
 WRAPPER = "~/.claude/skills/team-system/scripts/heavy-run.sh"
 # The heavy-run.sh word in a command, with the shell named before it, if any.
-INVOCATION = re.compile(r"(?:(?<!\S)(?:bash|sh)\s+)?(?<!\S)\S*heavy-run\.sh(?!\S)")
+INVOCATION = re.compile(r"(?:(?<!\S)(?:bash|sh|zsh)\s+)?(?<!\S)\S*heavy-run\.sh(?!\S)")
 # What a heavy-run.sh call becomes: the `bash -c "$*"` heavy-run.sh runs its command with, in a child shell, without the slot.
 UNWRAPPED = "bash -c 'eval \"$*\"' bash"
 # Where one command ends and the next starts: && || ; a newline, or a lone & (not the & of >&, &> or |&).
 SEPARATOR = re.compile(r"&&|\|\||;|\n|(?<![>&|])&(?![>&])")
 # A line whose commands nest (a subshell, a group, a substitution, a heredoc, an if or a loop) is not split into commands.
 NESTED = re.compile(r"[(){}`]|<<|(?:^|[;&|\n])\s*(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function)(?!\S)")
+BRACED_VARIABLE = re.compile(r"\$\{[^{}]*\}")
+# Commands whose effect a later command's child shell would not see: an unexported variable, a sourced file, an alias.
+STATEFUL = {"source", ".", "alias", "declare", "typeset", "local", "readonly"}
+# A runner's own options and arguments before the command it runs: -k, 30, 30s.
+RUNNER_ARGUMENT = re.compile(r"-.*|\d+[smhd]?")
 # down, stop and kill go through heavy-run.sh too, which refuses them on a stack another session started and holds.
 STACK = {"up", "build", "down", "stop", "kill"}
 COMPOSE = STACK | {"run"}
@@ -95,48 +100,72 @@ def heavy(command):
 
 
 def handed(command):
-    """The command each heavy-run.sh call in the line is handed, joined as heavy-run.sh joins it."""
+    """The command each heavy-run.sh call in the line is handed, joined as heavy-run.sh joins it. Only heavy-run.sh as
+    the word a command runs counts, past assignments, runners with their own arguments, and a shell such as bash."""
     for words in expanded(command):
-        j = command_index(words, {"heavy-run.sh"})
+        j = 0
+        while j < len(words) and (words[j] == "!" or words[j] in KEYWORDS or ASSIGNMENT.match(words[j])):
+            j += 1
+        while j < len(words) and os.path.basename(words[j]) in RUNNERS:
+            j += 1
+            while j < len(words) and (RUNNER_ARGUMENT.fullmatch(words[j]) or ASSIGNMENT.match(words[j])):
+                j += 1
         if j < len(words) and os.path.basename(words[j]) in SHELLS:
             j += 1
         if j < len(words) and os.path.basename(words[j]) == "heavy-run.sh":
             yield " ".join(words[j + 1:])
 
 
+def keeps_state(command):
+    """Whether one command of the line sets something a later command's child shell would not see."""
+    return any(words[0] in STATEFUL or all(ASSIGNMENT.match(w) for w in words) for words in commands(command))
+
+
 def wrapped(command):
     return "bash %s %s" % (WRAPPER, shlex.quote(command))
 
 
-def routed_one(text, masked):
-    """One command as it should run: a heavy-run.sh call of a command that is not heavy runs it without heavy-run.sh,
-    and a heavy command outside heavy-run.sh goes through it. The spaces around it stay where they were."""
+def unwrapped(text, masked):
+    """One command with a heavy-run.sh call of a light command run without heavy-run.sh, in the child shell
+    heavy-run.sh would have given it. Any other command is left as it is."""
     inner = next(handed(text), None)
-    if inner is not None:
-        found = INVOCATION.search(masked)
-        if heavy(inner) or not found:
-            return text
-        return text[:found.start()] + UNWRAPPED + text[found.end():]
-    if not heavy(text):
+    found = INVOCATION.search(masked)
+    if inner is None or heavy(inner) or not found:
         return text
+    return text[:found.start()] + UNWRAPPED + text[found.end():]
+
+
+def routed_one(text, masked):
+    """One command as it should run: unwrapped when it is a heavy-run.sh call, through heavy-run.sh when it is heavy.
+    The spaces around it stay where they were."""
+    if next(handed(text), None) is not None or not heavy(text):
+        return unwrapped(text, masked)
     body = text.strip()
     start = text.index(body)
     return text[:start] + wrapped(body) + text[start + len(body):]
 
 
+def whole(command):
+    """A line routed as one: through heavy-run.sh when it runs a heavy command and no heavy-run.sh call, since a
+    heavy-run.sh inside another would wait on the slot its parent holds, and as it is otherwise."""
+    return wrapped(command) if next(handed(command), None) is None and heavy(command) else command
+
+
 def routed(command):
     """The command as it should run, command by command, so a light command beside a heavy one never holds the slot.
-    A nested line goes whole: through heavy-run.sh when it runs a heavy command and no heavy-run.sh call, since a
-    heavy-run.sh inside another would wait on the slot its parent holds, and as it is otherwise."""
-    masked = blank_quotes(command, blank_double=True)[0]
+    A nested line goes whole. A line where one command sets something for the next (an unexported variable, a sourced
+    file) has its heavy-run.sh calls unwrapped one by one and its heavy commands wrapped whole, so they still see it."""
+    masked = BRACED_VARIABLE.sub(lambda m: "_" * len(m.group()), blank_quotes(command, blank_double=True)[0])
     if NESTED.search(masked):
-        return wrapped(command) if next(handed(command), None) is None and heavy(command) else command
+        return whole(command)
+    route = unwrapped if keeps_state(command) else routed_one
     out, start = [], 0
     for sep in SEPARATOR.finditer(masked):
-        out += [routed_one(command[start:sep.start()], masked[start:sep.start()]), sep.group()]
+        out += [route(command[start:sep.start()], masked[start:sep.start()]), sep.group()]
         start = sep.end()
-    out.append(routed_one(command[start:], masked[start:]))
-    return "".join(out)
+    out.append(route(command[start:], masked[start:]))
+    line = "".join(out)
+    return whole(line) if route is unwrapped else line
 
 
 def main():
