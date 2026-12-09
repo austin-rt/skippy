@@ -9,19 +9,22 @@
 # (`docker compose ... down` or `stop`, `xcrun simctl shutdown`) or ends. A held stack does not stop other sessions'
 # commands: what it costs shows in the load check, which every new command waits on. The session holding the oldest
 # stack skips the load check, so one run always moves on a full Mac. A device (simulator, emulator, expo run) also needs
-# fewer than HEAVY_MAX_DEVICES held and CPU under HEAVY_DEVICE_CPU. A down from a session that holds nothing is
-# refused (exit 4) while another session holds a stack, so a shared stack or simulator is never taken down under the
-# session using it.
+# fewer than HEAVY_MAX_DEVICES emulators and simulators up, however they started, and CPU under HEAVY_DEVICE_CPU.
+# heavy-run cannot see when the run that needed a device ends, so one up longer than HEAVY_DEVICE_MINUTES is taken
+# down for a device waiting behind it. Otherwise a down from a session that holds nothing is refused (exit 4) while
+# another session holds a stack, so a shared stack or simulator is never taken down under the session using it.
 [ $# -gt 0 ] || { echo "usage: heavy-run.sh <command...>"; exit 1; }
 lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOAD, HEAVY_SESSION, HEAVY_STACKS and
 held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
 load=${HEAVY_LOAD:-~/.claude/skills/team-system/scripts/load.sh}
 wait_s=${HEAVY_WAIT:-30}
 since_dir=$held.since                          # when each session's first held stack started, so the oldest is known
-max_devices=${HEAVY_MAX_DEVICES:-2}            # 10 cores and 24 GB fit two capped emulators or simulators beside the rest
+max_devices=${HEAVY_MAX_DEVICES:-1}            # one emulator or simulator per Mac: two beside the rest pushed the large Mac into swap
 device_cpu=${HEAVY_DEVICE_CPU:-60}             # a device starts only below this CPU share, so it lands under load.sh's 80
+device_minutes=${HEAVY_DEVICE_MINUTES:-60}     # a device up longer than this is taken down for a device waiting behind it
+seen_dir=$held.devices                         # when each running emulator or simulator was first seen
 waiting=$lock.waiting                          # one ticket per waiter: <arrival time>.<waiter pid>
-mkdir -p "$(dirname "$lock")" "$held" "$since_dir" "$waiting"
+mkdir -p "$(dirname "$lock")" "$held" "$since_dir" "$waiting" "$seen_dir"
 cmd="$*"
 
 # The Claude session this runs under: the nearest `claude` process above this one, or this script when there is none.
@@ -102,7 +105,31 @@ clear_stale() {
   run=$(cat "$lock/run" 2>/dev/null)
   [ -n "$run" ] && ! alive "$run" && free_lock
 }
-held_devices() { cat "$held"/* 2>/dev/null | grep -cE '^(simulator|emulator) '; }
+# Every emulator and simulator up on the Mac counts, however it started. A physical phone is neither.
+held_devices() { running_stacks | grep -cE '^(simulator|emulator) '; }
+# Records when each running device ($1, one per line) was first seen, and forgets the ones no longer up.
+note_devices() {
+  local d f now; now=$(date +%s)
+  while read -r d; do [ -n "$d" ] && f=$seen_dir/${d// /_} && { [ -s "$f" ] || echo "$now" > "$f"; }; done \
+    <<<"$(grep -E '^(simulator|emulator) ' <<<"$1")"
+  for f in "$seen_dir"/*; do [ -f "$f" ] && ! grep -qxF "$(basename "$f" | tr _ ' ')" <<<"$1" && rm -f "$f"; done
+}
+# The device that has been up longest, when it is past device_minutes.
+expired_device() {
+  local f; note_devices "$(running_stacks)"
+  for f in "$seen_dir"/*; do [ -f "$f" ] && echo "$(cat "$f") $(basename "$f" | tr _ ' ')"; done | sort -n | head -1 |
+    awk -v cut=$(($(date +%s) - device_minutes * 60)) '$1 <= cut {print $2, $3}'
+}
+take_down() { case $1 in simulator) xcrun simctl shutdown "$2" ;; emulator) adb -s "$2" emu kill ;; esac; }
+# Keeps only the held stacks that are still up ($1).
+prune_held() {
+  local f
+  for f in "$held"/*; do
+    [ -f "$f" ] && [[ "$(basename "$f")" =~ ^[0-9]+$ ]] || continue
+    comm -12 <(sort -u "$f") <(echo "$1") | sed '/^$/d' > "$f.tmp"; mv "$f.tmp" "$f"
+    [ -s "$f" ] || rm -f "$f" "$since_dir/$(basename "$f")"
+  done
+}
 # The session whose held stack started first. Its commands skip the load check, so one run always moves when the Mac
 # is full, and finishing it frees the load for the rest.
 oldest_holder() {
@@ -143,11 +170,7 @@ run_cmd() {
     started=$(comm -13 <(echo "$before") <(echo "$after") | sed '/^$/d')
     [ -n "$started" ] && { [ -s "$mine" ] || date +%s > "$since_dir/$me"; echo "$started" >> "$mine"; }
   fi
-  for f in "$held"/*; do  # keep only the held stacks still running
-    [ -f "$f" ] && [[ "$(basename "$f")" =~ ^[0-9]+$ ]] || continue
-    comm -12 <(sort -u "$f") <(echo "$after") | sed '/^$/d' > "$f.tmp"; mv "$f.tmp" "$f"
-    [ -s "$f" ] || rm -f "$f" "$since_dir/$(basename "$f")"
-  done
+  prune_held "$after"; note_devices "$after"
   [ -s "$mine" ] && echo "heavy-run: $(tr '\n' ' ' < "$mine")stays held by this session until it takes it down through heavy-run.sh (docker compose down, xcrun simctl shutdown)"
   return $rc
 }
@@ -170,7 +193,7 @@ verdict_for() {
   else v=$load_verdict; fi
   if [ "$2" = 1 ]; then  # a device needs room for itself, not only a Mac under its line
     n=$(held_devices); busy=$(sed -n 's/^[A-Z]*: CPU \([0-9]*\)% busy.*/\1/p' <<<"$v")
-    if [ "$n" -ge "$max_devices" ]; then v="FULL: $n devices held, at most $max_devices"
+    if [ "$n" -ge "$max_devices" ]; then v="FULL: $n emulators or simulators up, at most $max_devices, each taken down for a waiting one after ${device_minutes} minutes"
     elif [ -n "$busy" ] && [ "$busy" -ge "$device_cpu" ]; then v="FULL: CPU ${busy}% busy, a device starts under ${device_cpu}%"
     fi
   fi
@@ -197,6 +220,10 @@ while :; do
   i=$((i + 1))
   clear_stale
   load_verdict=$(bash "$load" --top 0 | head -1)
+  if [ -n "$device" ] && [ "$(held_devices)" -ge "$max_devices" ] && old=$(expired_device) && [ -n "$old" ]; then
+    echo "heavy-run: taking down $old: it has been up past the ${device_minutes}-minute device limit and this device waits for its place"
+    take_down $old && { prune_held "$(running_stacks)"; continue; }
+  fi
   verdict=$(verdict_for "$me" "${device:-0}")
   [ "${verdict%%:*}" = OK ] && first=$(ahead) && verdict="WAIT: an earlier waiter goes first: $first"
   if [ "${verdict%%:*}" = OK ] && mkdir "$lock" 2>/dev/null; then

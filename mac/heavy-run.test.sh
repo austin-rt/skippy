@@ -6,7 +6,7 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 fails=0
 export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held HEAVY_LOAD=$t/load.sh HEAVY_STACKS=$t/stacks HEAVY_WAIT=0
 load() { printf '#!/bin/bash\necho "%s: test"\n' "$1" > "$t/load.sh"; }
-reset() { rm -rf "$t/lock" "$t/held" "$t/held.since"; : > "$t/stacks"; load OK; }
+reset() { rm -rf "$t/lock" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
 # A live pid that is not this shell, standing in for another session.
 sleep 300 & other=$!; trap 'kill $other 2>/dev/null; rm -rf "$t"' EXIT
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
@@ -63,8 +63,26 @@ check "a holder that is not the oldest waits on the load like everyone" "$(run $
 reset; rm -rf "$t/held.since"; hold $$ "simulator A" 100; hold $other "simulator B" 200; load FULL
 check "the oldest holder runs on a full Mac" "$(run $$ "true")" 0
 
-reset; rm -rf "$t/held.since"; hold $other "simulator A" 100; hold $third "emulator emulator-5554" 200
-check "a third device waits while two are held" "$(run $$ "xcrun simctl boot C")" 3
+# Stand-ins for taking a device down: each removes the device from the list of running stacks.
+mkdir -p "$t/down"
+printf '#!/bin/bash\n[ "$1 $2" = "simctl shutdown" ] && grep -vxF "simulator $3" "$HEAVY_STACKS" > "$HEAVY_STACKS.tmp"; mv "$HEAVY_STACKS.tmp" "$HEAVY_STACKS"\n' > "$t/down/xcrun"
+printf '#!/bin/bash\n[ "$3 $4" = "emu kill" ] && grep -vxF "emulator $2" "$HEAVY_STACKS" > "$HEAVY_STACKS.tmp"; mv "$HEAVY_STACKS.tmp" "$HEAVY_STACKS"\n' > "$t/down/adb"
+chmod +x "$t/down/xcrun" "$t/down/adb"
+
+reset; rm -rf "$t/held.since"; hold $other "simulator A" 100
+check "a second device waits while one is up and under the time limit" "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C")" 3
+
+reset; echo "emulator emulator-5554" > "$t/stacks"
+check "a device started outside heavy-run counts toward the limit" "$(run $$ ": xcrun simctl boot C")" 3
+
+reset; hold $other "emulator emulator-5554" 100; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-5554"
+check "a device up past the time limit is taken down for a waiting device, which then starts" \
+  "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C")$(cat "$t/stacks" "$t/held/$other" 2>/dev/null)" 0
+
+reset; hold $other "emulator emulator-5554" 100; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-5554"
+mkdir -p "$t/lock"; echo $third > "$t/lock/run"
+check "a device taken down is cleared from its session's record while the waiter still waits on the lock" \
+  "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C")$([ -e "$t/held/$other" ] && echo kept || echo cleared)" 3cleared
 
 reset; rm -rf "$t/held.since"; printf '#!/bin/bash\necho "OK: CPU 65%% busy, 40%% memory free"\n' > "$t/load.sh"
 check "a device waits while CPU is over the device line, though the Mac reads OK" "$(run $$ "xcrun simctl boot C")" 3
@@ -80,7 +98,7 @@ ticket() {  # pid session device [start time], the start time read from the pid 
   mkdir -p "$t/lock.waiting"
   printf '%s %s\n%s\n%s\n' "$2" "$3" "waiting command" "${4-$(ps -o lstart= -p "$1")}" > "$t/lock.waiting/1000000000.000000.$1"
 }
-reset() { rm -rf "$t/lock" "$t/lock.waiting" "$t/held" "$t/held.since"; : > "$t/stacks"; load OK; }
+reset() { rm -rf "$t/lock" "$t/lock.waiting" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
 tickets() { ls "$t/lock.waiting" 2>/dev/null | wc -l | tr -d ' '; }
 
 reset; sleep 300 & holder=$!; mkdir -p "$t/lock"; echo $holder > "$t/lock/run"; : > "$t/order"
