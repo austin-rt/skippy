@@ -201,6 +201,13 @@ class HeavyRunCalls(unittest.TestCase):
     def test_a_heavy_command_after_a_read_variable_goes_through_heavy_run_with_it(self):
         self.assertEqual(reaches("read D < .app; npm ci --prefix $D"), through_heavy_run("read D < .app; npm ci --prefix $D"))
 
+    def test_a_read_behind_an_assignment_keeps_the_line_whole(self):
+        self.assertEqual(reaches("IFS= read -r D < .app; npm ci --prefix $D"),
+                         through_heavy_run("IFS= read -r D < .app; npm ci --prefix $D"))
+
+    def test_an_eval_behind_command_keeps_the_line_whole(self):
+        self.assertEqual(reaches("command eval D=web; npm ci --prefix $D"), through_heavy_run("command eval D=web; npm ci --prefix $D"))
+
     def test_a_heavy_command_after_printf_v_goes_through_heavy_run_with_it(self):
         self.assertEqual(reaches("printf -v D %s web; npm ci --prefix $D"), through_heavy_run("printf -v D %s web; npm ci --prefix $D"))
 

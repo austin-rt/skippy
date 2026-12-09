@@ -120,8 +120,13 @@ def handed(command):
 
 def keeps_state(command):
     """Whether one command of the line sets something a later command's child shell would not see."""
-    return any(words[0] in STATEFUL or (words[0] == "printf" and "-v" in words) or all(ASSIGNMENT.match(w) for w in words)
-               for words in commands(command))
+    for words in commands(command):
+        i = 0
+        while i < len(words) and (ASSIGNMENT.match(words[i]) or words[i] in ("builtin", "command")):
+            i += 1
+        if i == len(words) or words[i] in STATEFUL or (words[i] == "printf" and "-v" in words[i:]):
+            return True
+    return False
 
 
 def wrapped(command):
