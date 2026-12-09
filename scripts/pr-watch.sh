@@ -44,6 +44,8 @@ while :; do
     case $line in merged | closed) rm -f "$state" ;; *) jq -c "$summary" <<<"$now" >"$state" ;; esac
     echo "$repo#$pr: $line"; exit 0
   fi
+  # A conflict reported once is known until the pull request reads mergeable again, so the next one sends a notice.
+  known=$(jq -c --argjson k "$known" '$k + {conflict: ($k.conflict and .mergeable != "MERGEABLE")}' <<<"$now")
   if [ $((SECONDS - start)) -ge "$limit" ]; then
     echo "$known" >"$state"
     echo "$repo#$pr: no change in $((limit / 60)) minutes, gave up${err:+. Last gh error: $err}"; exit 3

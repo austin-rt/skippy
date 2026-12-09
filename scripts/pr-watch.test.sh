@@ -88,4 +88,8 @@ answers "$open" "$(with "$review")"; run >/dev/null
 KEEP=1 answers "$(with '.state = "MERGED"')"; run >/dev/null
 check "a merge clears what the watch knew" "$(ls "$PR_WATCH_STATE")" ""
 
+answers "$open" "$(with '.mergeable = "CONFLICTING"')"; run >/dev/null
+KEEP=1 answers "$open" "$(with '.mergeable = "CONFLICTING"')"
+check "a conflict that returns after it was fixed is reported again" "$(run)" "0|acme/app#7: merge conflict"
+
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
