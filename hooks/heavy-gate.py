@@ -32,8 +32,10 @@ SEPARATOR = re.compile(r"&&|\|\||;|\n|(?<![>&|])&(?![>&])")
 # A line whose commands nest (a subshell, a group, a substitution, a heredoc, an if or a loop) is not split into commands.
 NESTED = re.compile(r"[(){}`]|<<|(?:^|[;&|\n])\s*(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function)(?!\S)")
 BRACED_VARIABLE = re.compile(r"\$\{[^{}]*\}")
-# Commands whose effect a later command's child shell would not see: an unexported variable, a sourced file, an alias.
-STATEFUL = {"source", ".", "alias", "declare", "typeset", "local", "readonly"}
+# The builtins whose effect a later command's child shell would not see (an unexported variable, a sourced file, an
+# alias, a shell option). Only a builtin can change the shell itself, so any other command is safe to split from.
+STATEFUL = {"source", ".", "alias", "declare", "typeset", "local", "readonly", "read", "mapfile", "readarray", "eval",
+            "let", "getopts", "shopt"}
 # A runner's own options and arguments before the command it runs: -k, 30, 30s.
 RUNNER_ARGUMENT = re.compile(r"-.*|\d+[smhd]?")
 # down, stop and kill go through heavy-run.sh too, which refuses them on a stack another session started and holds.
@@ -118,7 +120,8 @@ def handed(command):
 
 def keeps_state(command):
     """Whether one command of the line sets something a later command's child shell would not see."""
-    return any(words[0] in STATEFUL or all(ASSIGNMENT.match(w) for w in words) for words in commands(command))
+    return any(words[0] in STATEFUL or (words[0] == "printf" and "-v" in words) or all(ASSIGNMENT.match(w) for w in words)
+               for words in commands(command))
 
 
 def wrapped(command):

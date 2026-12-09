@@ -198,6 +198,16 @@ class HeavyRunCalls(unittest.TestCase):
     def test_a_heavy_command_after_a_sourced_file_goes_through_heavy_run_with_it(self):
         self.assertEqual(reaches("source .env && npm ci"), through_heavy_run("source .env && npm ci"))
 
+    def test_a_heavy_command_after_a_read_variable_goes_through_heavy_run_with_it(self):
+        self.assertEqual(reaches("read D < .app; npm ci --prefix $D"), through_heavy_run("read D < .app; npm ci --prefix $D"))
+
+    def test_a_heavy_command_after_printf_v_goes_through_heavy_run_with_it(self):
+        self.assertEqual(reaches("printf -v D %s web; npm ci --prefix $D"), through_heavy_run("printf -v D %s web; npm ci --prefix $D"))
+
+    def test_an_exported_variable_still_lets_the_line_split(self):
+        self.assertEqual(reaches("export D=web; npm ci --prefix $D && bash queue.sh"),
+                         "export D=web; " + through_heavy_run("npm ci --prefix $D") + " && bash queue.sh")
+
     def test_a_light_call_after_an_unexported_variable_runs_without_heavy_run(self):
         self.assertEqual(reaches("D=apps/web; heavy-run.sh bash queue.sh $D"), "D=apps/web; " + UNWRAPPED + " bash queue.sh $D")
 
