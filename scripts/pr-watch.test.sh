@@ -14,10 +14,10 @@ f=$GH_DIR/$n; [ -e "$f" ] || f=$(ls "$GH_DIR" | grep -E '^[0-9]+$' | sort -n | t
 cat "$f"
 EOF
 chmod +x "$t/bin/gh"
-export PATH=$t/bin:$PATH PR_WATCH_INTERVAL=0 GH_DIR=$t/answers
+export PATH=$t/bin:$PATH PR_WATCH_INTERVAL=0 GH_DIR=$t/answers PR_WATCH_STATE=$t/state
 open='{"state":"OPEN","mergeable":"MERGEABLE","reviews":[],"comments":[],"statusCheckRollup":[]}'
-# answers <json>...: the stand-in's answers, one per call.
-answers() { rm -rf "$GH_DIR"; mkdir -p "$GH_DIR"; local i=0; for a in "$@"; do i=$((i + 1)); printf %s "$a" > "$GH_DIR/$i"; done; }
+# answers <json>...: the stand-in's answers, one per call. A fresh watch each time, unless KEEP is set.
+answers() { [ -n "$KEEP" ] || rm -rf -- "${PR_WATCH_STATE:?}"; rm -rf -- "${GH_DIR:?}"; mkdir -p "$GH_DIR"; local i=0; for a in "$@"; do i=$((i + 1)); printf %s "$a" > "$GH_DIR/$i"; done; }
 with() { jq -c "$1" <<<"$open"; }
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
 run() { out=$(PR_WATCH_LIMIT=${limit:-60} bash "$here/pr-watch.sh" acme/app 7); printf '%s|%s' "$?" "$out"; }
@@ -75,5 +75,17 @@ check "a notice from gh on stderr does not spoil its answer" "$(run)" "0|acme/ap
 
 answers "not json"
 check "an answer that is not JSON at the start" "$(run)" "2|acme/app#7: cannot read the pull request: gh answered without JSON"
+
+answers "$open" "$(with '.reviews = [{"author":{"login":"review-bot"},"state":"COMMENTED"}] | .comments = [{"author":{"login":"ada-rt"}}]')"
+check "everything new goes in one line" "$(run)" "0|acme/app#7: new review by review-bot: COMMENTED, new comment by ada"
+
+review='.reviews = [{"author":{"login":"review-bot"},"state":"COMMENTED"}]'
+answers "$open" "$(with "$review")"; run >/dev/null
+KEEP=1 answers "$(with "$review | .comments = [{\"author\":{\"login\":\"ada-rt\"}}]")"
+check "a restart reports what landed after the last notice" "$(run)$(cat "$GH_DIR/calls")" "0|acme/app#7: new comment by ada1"
+
+answers "$open" "$(with "$review")"; run >/dev/null
+KEEP=1 answers "$(with '.state = "MERGED"')"; run >/dev/null
+check "a merge clears what the watch knew" "$(ls "$PR_WATCH_STATE")" ""
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
