@@ -8,7 +8,7 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Words that open a command position, so the command after one is the one a hook is after.
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "{"}
 # Words that run the command after them, with options of their own.
-RUNNERS = {"sudo", "env", "time", "command", "exec", "nohup", "timeout", "xargs", "nice"}
+RUNNERS = {"sudo", "env", "time", "command", "exec", "nohup", "timeout", "xargs", "nice", "time-limit.sh"}
 
 
 def commands(line):
@@ -40,7 +40,7 @@ def command_index(words, names, start=0):
     i = start
     while i < len(words) and (words[i] == "!" or words[i] in KEYWORDS or ASSIGNMENT.match(words[i])):
         i += 1
-    if i < len(words) and words[i] in RUNNERS:
+    if i < len(words) and os.path.basename(words[i]) in RUNNERS:
         return next((j for j in range(i + 1, len(words)) if os.path.basename(words[j]) in names), len(words))
     return i
 
