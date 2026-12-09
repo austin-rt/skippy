@@ -1,7 +1,9 @@
 import json
+import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -64,6 +66,21 @@ class HeavyCommandsGoThroughHeavyRun(unittest.TestCase):
     def test_fastlane(self):
         self.assertEqual(reaches("fastlane ios beta"), through_heavy_run("fastlane ios beta"))
 
+    def test_fastlane_through_bundle_exec(self):
+        self.assertEqual(reaches("bundle exec fastlane ios beta"), through_heavy_run("bundle exec fastlane ios beta"))
+
+    def test_eas_local_build_through_npx(self):
+        self.assertEqual(reaches("npx eas build --local -p ios"), through_heavy_run("npx eas build --local -p ios"))
+
+    def test_adding_the_eas_package_is_an_install(self):
+        self.assertEqual(reaches("yarn add eas"), through_heavy_run("yarn add eas"))
+
+    def test_xcodebuild_through_xcrun(self):
+        self.assertEqual(reaches("xcrun xcodebuild -scheme App build"), through_heavy_run("xcrun xcodebuild -scheme App build"))
+
+    def test_compose_run(self):
+        self.assertEqual(reaches("docker compose run --rm app npm ci"), through_heavy_run("docker compose run --rm app npm ci"))
+
     def test_simulator_boot(self):
         command = "xcrun simctl boot 00000001-0000-4000-8000-000000000000"
         self.assertEqual(reaches(command), through_heavy_run(command))
@@ -117,8 +134,17 @@ class LightCommandsRunAsTheyAre(unittest.TestCase):
     def test_eas_cloud_build(self):
         self.assertEqual(answer("eas build -p ios"), {})
 
+    def test_eas_without_a_build_through_npx(self):
+        self.assertEqual(answer("npx eas whoami"), {})
+
+    def test_bundle_exec_of_a_light_tool(self):
+        self.assertEqual(answer("bundle exec rake test"), {})
+
     def test_gradlew_tasks(self):
         self.assertEqual(answer("./gradlew tasks"), {})
+
+
+UNWRAPPED = "bash -c 'eval \"$*\"' bash"
 
 
 class HeavyRunCalls(unittest.TestCase):
@@ -127,21 +153,46 @@ class HeavyRunCalls(unittest.TestCase):
 
     def test_a_device_script_runs_without_heavy_run(self):
         self.assertEqual(reaches("bash ~/.claude/skills/team-system/scripts/heavy-run.sh bash wait-queue.sh"),
-                         "eval bash wait-queue.sh")
+                         UNWRAPPED + " bash wait-queue.sh")
 
     def test_a_test_run_runs_without_heavy_run(self):
         self.assertEqual(reaches("cd ~/code/web-app && heavy-run.sh 'npx playwright test' > run.log"),
-                         "cd ~/code/web-app && eval 'npx playwright test' > run.log")
+                         "cd ~/code/web-app && " + UNWRAPPED + " 'npx playwright test' > run.log")
+
+    def test_an_unwrapped_command_runs_in_a_child_shell(self):
+        with tempfile.TemporaryDirectory() as here:
+            out = subprocess.run(["bash", "-c", reaches("heavy-run.sh 'cd / && echo moved'") + "; pwd"], cwd=here,
+                                 capture_output=True, text=True).stdout.split()
+        self.assertEqual(out, ["moved", os.path.realpath(here)])
+
+    def test_a_call_behind_time_limit_runs_without_heavy_run(self):
+        self.assertEqual(reaches("time-limit.sh 3600 bash ~/.claude/skills/team-system/scripts/heavy-run.sh bash wait-queue.sh"),
+                         "time-limit.sh 3600 " + UNWRAPPED + " bash wait-queue.sh")
 
     def test_a_quoted_mention_of_heavy_run_stays(self):
         self.assertEqual(reaches("git commit -m 'retry; heavy-run.sh adb' && heavy-run.sh adb devices"),
-                         "git commit -m 'retry; heavy-run.sh adb' && eval adb devices")
+                         "git commit -m 'retry; heavy-run.sh adb' && " + UNWRAPPED + " adb devices")
 
-    def test_a_heavy_command_beside_an_unwrapped_call_goes_through_heavy_run(self):
-        self.assertEqual(reaches("heavy-run.sh adb devices && npm ci"), through_heavy_run("eval adb devices && npm ci"))
+    def test_each_call_is_routed_by_its_own_command(self):
+        self.assertEqual(reaches("heavy-run.sh 'npm ci' && heavy-run.sh 'npx playwright test'"),
+                         "heavy-run.sh 'npm ci' && " + UNWRAPPED + " 'npx playwright test'")
 
-    def test_a_call_behind_a_runner_is_never_wrapped_again(self):
-        self.assertEqual(answer("nohup bash heavy-run.sh adb devices && npm ci"), {})
+    def test_only_the_heavy_command_of_a_line_goes_through_heavy_run(self):
+        self.assertEqual(reaches("cd app && npm ci && npx playwright test"),
+                         "cd app && " + through_heavy_run("npm ci") + " && npx playwright test")
+
+    def test_an_unwrapped_call_beside_a_heavy_command_stays_out_of_heavy_run(self):
+        self.assertEqual(reaches("heavy-run.sh bash wait-queue.sh; npm ci"),
+                         UNWRAPPED + " bash wait-queue.sh; " + through_heavy_run("npm ci"))
+
+    def test_a_redirect_to_stdout_does_not_split_the_command(self):
+        self.assertEqual(reaches("npm ci > ci.log 2>&1"), through_heavy_run("npm ci > ci.log 2>&1"))
+
+    def test_a_nested_line_goes_through_heavy_run_whole(self):
+        self.assertEqual(reaches("if true; then npm ci; fi"), through_heavy_run("if true; then npm ci; fi"))
+
+    def test_a_nested_line_with_a_heavy_run_call_is_never_wrapped_again(self):
+        self.assertEqual(answer("( heavy-run.sh adb devices ) && npm ci"), {})
 
 
 if __name__ == "__main__":
