@@ -7,7 +7,6 @@ fails=0
 mkdir -p "$t/bin"
 cat > "$t/bin/gh" <<'EOF'
 #!/bin/bash
-[ "$1" = api ] && { echo ada; exit 0; }
 n=$(cat "$GH_DIR/calls" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$GH_DIR/calls"
 f=$GH_DIR/$n; [ -e "$f" ] || f=$(ls "$GH_DIR" | grep -E '^[0-9]+$' | sort -n | tail -1 | sed "s|^|$GH_DIR/|")
 [ -e "$f.fail" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
@@ -61,10 +60,6 @@ check "giving up names the last gh error" "$(PR_WATCH_INTERVAL=1 limit=1 run)" \
 
 answers "x"; touch "$GH_DIR/1.fail"
 check "an unreadable pull request at the start" "$(run)" "2|acme/app#7: cannot read the pull request: HTTP 502: Bad Gateway"
-
-answers "$open" "$(with '.comments = [{"author":{"login":"ada-rt"}}]')" \
-  "$(with '.comments = [{"author":{"login":"ada-rt"}},{"author":{"login":"review-bot"}}]')"
-check "the signed-in user's own comment does not end the wait" "$(run)" "0|acme/app#7: new comment by review-bot"
 
 failing='.statusCheckRollup = [{"name":"test","conclusion":"FAILURE","detailsUrl":"https://ci/run/1"}]'
 answers "$(with "$failing")" "$(with "$failing")" \

@@ -3,8 +3,8 @@
 # Waits on one pull request and exits with one line when it changes: a new review, a new comment, a newly failed
 # check, a new merge conflict, merged or closed. Run it in the background and start it again each time it exits while
 # the pull request is open: the session that starts it spends nothing until it exits, and its exit is the notice.
-# Reviews, comments, failed checks and a conflict already there at the start are known, and so are the signed-in gh
-# user's own reviews and comments. GitHub cannot push to this Mac, so the script asks it every PR_WATCH_INTERVAL
+# Reviews, comments, failed checks and a conflict already there at the start are known, so start it after posting
+# your own answer. GitHub cannot push to this Mac, so the script asks it every PR_WATCH_INTERVAL
 # seconds (60) and gives up after PR_WATCH_LIMIT seconds (7200) with a line saying so. A failed gh call is retried on the
 # next round. Exits 0 on a change, 1 on bad usage, 2 when the pull request cannot be read at the start, 3 on giving up.
 [ $# -eq 2 ] || { echo "usage: pr-watch.sh <owner/repo> <number>"; exit 1; }
@@ -23,14 +23,13 @@ failed='[.statusCheckRollup[]?
   | {name: (.name // .context), run: ((.name // .context) + " " + (.detailsUrl // .targetUrl // .startedAt // ""))}]'
 
 now=$(view) || { echo "$repo#$pr: cannot read the pull request: $(error)"; exit 2; }
-me=$(gh api user -q .login 2>/dev/null)
 known=$(jq -c "{reviews: (.reviews | length), comments: (.comments | length), failed: [$failed[].run],
   conflict: (.mergeable == \"CONFLICTING\")}" <<<"$now")
 start=$SECONDS err=
 while :; do
-  line=$(jq -r --argjson k "$known" --arg me "$me" "
-    ([.reviews[\$k.reviews:][] | select(.author.login != \$me)][0]) as \$review
-    | ([.comments[\$k.comments:][] | select(.author.login != \$me)][0]) as \$comment
+  line=$(jq -r --argjson k "$known" "
+    (.reviews[\$k.reviews]) as \$review
+    | (.comments[\$k.comments]) as \$comment
     | [$failed[] | select(.run | IN(\$k.failed[]) | not) | .name] as \$new
     | if .state == \"MERGED\" then \"merged\"
       elif .state == \"CLOSED\" then \"closed\"
