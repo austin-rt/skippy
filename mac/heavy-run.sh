@@ -2,7 +2,8 @@
 # heavy-run.sh <command...>
 # Runs one heavy command (an install, a build, an image or a stack) when the Mac has room: it waits until the load
 # check says OK and no other heavy command is running, runs the command, and frees the lock. One command at a time on
-# the Mac. Exits with the command's own status. heavy-gate.py sends heavy commands here.
+# the Mac. Waiters take the slot in the order they arrived, the earliest one the rules let run first. Exits with the
+# command's own status. heavy-gate.py sends heavy commands here.
 # A stack started detached (`docker compose ... up -d`) or a simulator booted (`xcrun simctl boot`, `expo run:ios`)
 # stays recorded as held by the Claude session that started it, until that session takes it down through here
 # (`docker compose ... down` or `stop`, `xcrun simctl shutdown`) or ends. A held stack does not stop other sessions'
@@ -19,7 +20,8 @@ wait_s=${HEAVY_WAIT:-30}
 since_dir=$held.since                          # when each session's first held stack started, so the oldest is known
 max_devices=${HEAVY_MAX_DEVICES:-2}            # 10 cores and 24 GB fit two capped emulators or simulators beside the rest
 device_cpu=${HEAVY_DEVICE_CPU:-60}             # a device starts only below this CPU share, so it lands under load.sh's 80
-mkdir -p "$(dirname "$lock")" "$held" "$since_dir"
+waiting=$lock.waiting                          # one ticket per waiter: <arrival time>.<waiter pid>
+mkdir -p "$(dirname "$lock")" "$held" "$since_dir" "$waiting"
 cmd="$*"
 
 # The Claude session this runs under: the nearest `claude` process above this one, or this script when there is none.
@@ -92,6 +94,10 @@ clear_stale() {
     [ -s "$f" ] && echo "heavy-run: the session that started $(tr '\n' ' ' < "$f")ended without taking it down; its record is cleared"
     rm -f "$f" "$since_dir/$p"
   done
+  for f in "$waiting"/*; do  # a dead waiter's pid can be reused, so a live one must still have the start time it wrote
+    [ -f "$f" ] || continue
+    p=$(ps -o lstart= -p "${f##*.}" 2>/dev/null); [ -n "$p" ] && [ "$p" = "$(sed -n 3p "$f")" ] || rm -f "$f"
+  done
   [ -d "$lock" ] || return
   run=$(cat "$lock/run" 2>/dev/null)
   [ -n "$run" ] && ! alive "$run" && free_lock
@@ -157,21 +163,44 @@ if [ "$kind" = down ]; then
   run_cmd; exit $?
 fi
 
+# The verdict for a command of session $1, a device when $2 is 1, from this round's load check.
+verdict_for() {
+  local v n busy
+  if [ -s "$held/$1" ] && [ "$(oldest_holder)" = "$1" ]; then v="OK: this session holds the oldest run, $(tr '\n' ' ' < "$held/$1")"
+  else v=$load_verdict; fi
+  if [ "$2" = 1 ]; then  # a device needs room for itself, not only a Mac under its line
+    n=$(held_devices); busy=$(sed -n 's/^[A-Z]*: CPU \([0-9]*\)% busy.*/\1/p' <<<"$v")
+    if [ "$n" -ge "$max_devices" ]; then v="FULL: $n devices held, at most $max_devices"
+    elif [ -n "$busy" ] && [ "$busy" -ge "$device_cpu" ]; then v="FULL: CPU ${busy}% busy, a device starts under ${device_cpu}%"
+    fi
+  fi
+  echo "$v"
+}
+# Prints the command of the earliest waiter ahead of this one that the rules let run now, and fails when there is none.
+# A waiter they refuse, such as a device while two are held, does not hold up the ones behind it.
+ahead() {
+  local f s d v
+  for f in "$waiting"/*; do
+    [ "$f" = "$ticket" ] && return 1
+    [ -f "$f" ] && read -r s d < "$f" || continue
+    v=$(verdict_for "$s" "$d"); [ "${v%%:*}" = OK ] && { sed -n 2p "$f"; return 0; }
+  done
+  return 1
+}
+
+# First come, first served: the slot goes to the earliest waiter the rules let run, not to whoever polls first.
+ticket=$waiting/$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
+printf '%s %s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(ps -o lstart= -p $$)" > "$ticket"
+trap 'rm -f "$ticket"; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock' EXIT
 i=0
 while :; do
   i=$((i + 1))
   clear_stale
-  if [ -s "$mine" ] && [ "$(oldest_holder)" = "$me" ]; then verdict="OK: this session holds the oldest run, $(tr '\n' ' ' < "$mine")"
-  else verdict=$(bash "$load" --top 0 | head -1); fi
-  if [ -n "$device" ]; then  # a device needs room for itself, not only a Mac under its line
-    n=$(held_devices); busy=$(sed -n 's/^[A-Z]*: CPU \([0-9]*\)% busy.*/\1/p' <<<"$verdict")
-    if [ "$n" -ge "$max_devices" ]; then verdict="FULL: $n devices held, at most $max_devices"
-    elif [ -n "$busy" ] && [ "$busy" -ge "$device_cpu" ]; then verdict="FULL: CPU ${busy}% busy, a device starts under ${device_cpu}%"
-    fi
-  fi
+  load_verdict=$(bash "$load" --top 0 | head -1)
+  verdict=$(verdict_for "$me" "${device:-0}")
+  [ "${verdict%%:*}" = OK ] && first=$(ahead) && verdict="WAIT: an earlier waiter goes first: $first"
   if [ "${verdict%%:*}" = OK ] && mkdir "$lock" 2>/dev/null; then
-    echo "$me" > "$lock/pid"; echo $$ > "$lock/run"; echo "$cmd" > "$lock/what"
-    trap '[ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock' EXIT
+    echo "$me" > "$lock/pid"; echo $$ > "$lock/run"; echo "$cmd" > "$lock/what"; rm -f "$ticket"
     echo "heavy-run: go ($verdict)"
     run_cmd; exit $?
   fi

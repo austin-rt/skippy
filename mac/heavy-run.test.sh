@@ -73,4 +73,39 @@ check "a plain command runs at the same load" "$(run $$ "true")" 0
 reset
 check "a short job frees the lock when it ends" "$(run $$ "true"; [ -d "$t/lock" ] && echo held || echo free)" 0free
 
+# Waiters take the slot in the order they asked for it. A ticket is named <arrival time>.<waiter pid> and holds the
+# waiter's session and whether its command is a device, the command, and the waiter's start time.
+sleep 300 & queued=$!; trap 'kill $other $third $queued 2>/dev/null; rm -rf "$t"' EXIT
+ticket() {  # pid session device [start time], the start time read from the pid when not given
+  mkdir -p "$t/lock.waiting"
+  printf '%s %s\n%s\n%s\n' "$2" "$3" "waiting command" "${4-$(ps -o lstart= -p "$1")}" > "$t/lock.waiting/1000000000.000000.$1"
+}
+reset() { rm -rf "$t/lock" "$t/lock.waiting" "$t/held" "$t/held.since"; : > "$t/stacks"; load OK; }
+tickets() { ls "$t/lock.waiting" 2>/dev/null | wc -l | tr -d ' '; }
+
+reset; sleep 300 & holder=$!; mkdir -p "$t/lock"; echo $holder > "$t/lock/run"; : > "$t/order"
+HEAVY_WAIT=3 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" "echo first >> $t/order" >/dev/null 2>&1 & first=$!
+until [ "$(tickets)" = 1 ]; do sleep 0.1; done
+HEAVY_WAIT=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" "echo second >> $t/order" >/dev/null 2>&1 & second=$!
+until [ "$(tickets)" = 2 ]; do sleep 0.1; done
+kill $holder; wait $first $second
+check "a later waiter that polls first still goes after an earlier one, once a killed holder frees the slot" \
+  "$(tr '\n' ' ' < "$t/order")" "first second "
+
+reset; ticket 999999 $other 0 "Wed Dec  9 10:00:00 2026"
+check "a dead waiter's ticket is skipped and cleared" \
+  "$(run $$ true)$([ -e "$t/lock.waiting/1000000000.000000.999999" ] && echo kept || echo cleared)" 0cleared
+
+reset; ticket $queued $other 0 "Thu Jan  1 00:00:00 1970"
+check "a ticket whose pid was reused by another process is skipped" "$(run $$ true)" 0
+
+reset; hold $other "simulator A" 100; hold $third "emulator emulator-5554" 200; ticket $queued $other 1
+check "an earlier device waiter the device rules refuse does not hold up a plain command" "$(run $$ true)" 0
+
+reset; hold $$ "simulator A" 100; load FULL; ticket $queued $other 0
+check "the oldest holder goes ahead of an earlier waiter on a full Mac" "$(run $$ true)" 0
+
+reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"
+check "a waiter that gives up leaves no ticket" "$(run $$ true)$(tickets)" 30
+
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
