@@ -164,7 +164,7 @@ run_cmd() {
   else
     bash -c "$cmd"; rc=$?
   fi
-  [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash ~/.config/docker-prune/prune.sh >/dev/null 2>&1 & }
+  [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash ~/.claude/disk-guard/prune.sh >/dev/null 2>&1 & }
   after=$(running_stacks)
   if [ "$kind" = up ]; then
     started=$(comm -13 <(echo "$before") <(echo "$after") | sed '/^$/d')
