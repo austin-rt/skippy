@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import type { BuiltChart, BuiltNode, PageData } from '../skills/ux-flowchart/build.ts';
-import { start } from '../skills/ux-flowchart/page.ts';
+import { load, start } from '../skills/ux-flowchart/page.ts';
 
 // The page as build.ts writes it, minus its scripts, which jsdom does not run: start() runs here instead, against the
 // same dagre 0.8.5 the page loads from cdnjs, from node_modules so the tests stay offline.
@@ -68,6 +68,39 @@ const all = (dom: JSDOM, selector: string): HTMLElement[] => [...dom.window.docu
 const pressed = (dom: JSDOM): (string | undefined)[] =>
   all(dom, '#views button[aria-pressed="true"]').map((b) => b.dataset['v']);
 const pick = (dom: JSDOM, view: string): void => { one(dom, `#views [data-v="${view}"]`).click(); };
+
+void describe('load', () => {
+  interface Loaded { dom: JSDOM; asked: string[] }
+  /** A fresh page with load() run on it against `get` in place of fetch, and the urls it asked for. */
+  async function loaded(get: () => Promise<Response>): Promise<Loaded> {
+    const dom = new JSDOM(TEMPLATE, { url: 'http://127.0.0.1/' });
+    useWindow(dom, 'kept');
+    const asked: string[] = [];
+    await load(async (url) => { asked.push(url); return get(); });
+    return { dom, asked };
+  }
+
+  void it('draws the charts from data.json when it answers', async () => {
+    const { dom, asked } = await loaded(() => Promise.resolve(new Response(JSON.stringify(DATA))));
+    assert.deepEqual([asked, all(dom, '#views button').length], [['data.json'], 4]);
+  });
+
+  void it('says what data.json answered in place of the charts when it answers an error', async () => {
+    const { dom } = await loaded(() => Promise.resolve(new Response('', { status: 404 })));
+    assert.equal(one(dom, '#charts').textContent, 'The charts did not load: data.json answered 404.');
+  });
+
+  void it('says data.json holds no charts when it answers something else', async () => {
+    const { dom } = await loaded(() => Promise.resolve(new Response(JSON.stringify({ charts: [] }))));
+    assert.equal(one(dom, '#charts').textContent, 'The charts did not load: data.json holds no charts and views.');
+  });
+
+  void it('says the fetch failed in place of the charts when it cannot be made', async () => {
+    const { dom } = await loaded(() => Promise.reject(new TypeError('Failed to fetch')));
+    assert.equal(one(dom, '#charts').textContent,
+      'The charts did not load: data.json could not be fetched (Failed to fetch), as when the page is opened from disk.');
+  });
+});
 
 void describe('start', () => {
   void it('opens at phone light with its button pressed', () => {

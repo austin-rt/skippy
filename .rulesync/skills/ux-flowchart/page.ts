@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
-// The flowchart page's script. build.ts strips its types and inlines it in template.html as a module that calls
-// start(DATA). Everything but start() and its dagre adapter is pure, so the tests run it in Node.
+// The flowchart page's script. build.ts strips its types and inlines it in template.html as a module that fetches
+// data.json and passes it to start(). Everything but start() and its dagre adapter is pure, so the tests run it in Node.
 import type { BuiltChart, BuiltNode, ChartEdge, PageData, View, Views } from './build.ts';
 
 export interface ViewGraph { nodes: BuiltNode[]; edges: ChartEdge[] }
@@ -198,7 +198,33 @@ function find(root: ParentNode, selector: string): HTMLElement {
   return el;
 }
 
-/** Draws the page from DATA and wires the view and zoom controls. */
+/** Fetches data.json and draws the page from it, or says in place of the charts why it could not. */
+export async function load(get: (url: string) => Promise<Response>): Promise<void> {
+  const fail = (why: string): void => {
+    const charts = document.getElementById('charts');
+    if (charts) charts.textContent = `The charts did not load: ${why}.`;
+  };
+  let answer: Response;
+  try {
+    answer = await get('data.json');
+  } catch (error) {
+    fail(`data.json could not be fetched (${error instanceof Error ? error.message : String(error)}), as when the page is opened from disk`);
+    return;
+  }
+  if (!answer.ok) {
+    fail(`data.json answered ${String(answer.status)}`);
+    return;
+  }
+  const data: unknown = await answer.json();
+  if (isPageData(data)) start(data);
+  else fail('data.json holds no charts and views');
+}
+
+const isPageData = (value: unknown): value is PageData =>
+  typeof value === 'object' && value !== null && 'charts' in value && Array.isArray(value.charts)
+  && 'views' in value && Array.isArray(value.views) && value.views.length > 0 && 'checks' in value && typeof value.checks === 'object';
+
+/** Draws the page from the charts and checks in data.json and wires the view and zoom controls. */
 export function start(data: PageData): void {
   const read = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
   const write = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch { /* a private window keeps nothing */ } };

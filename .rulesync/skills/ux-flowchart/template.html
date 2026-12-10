@@ -82,8 +82,6 @@ details.checks ul { margin: 0; padding-left: 18px; color: var(--muted); font-fam
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dagre/0.8.5/dagre.min.js"></script>
 <script type="module">
 /*__PAGE__*/
-const answer = await fetch('data.json');
-if (answer.ok) start(await answer.json());
-else document.getElementById('charts').textContent = `The charts did not load: data.json answered ${answer.status}.`;
+await load(fetch);
 </script>
 
