@@ -47,6 +47,24 @@ class Asks(unittest.TestCase):
         self.assertTrue(writes(f"cat > {MEM}/a.md <<'EOF'\nhello\nEOF"))
 
 
+def file_tool_answer(role):
+    import contextlib, io, json, sys
+    sys.stdin = io.StringIO(json.dumps({"agent_type": role, "tool_name": "Write",
+                                        "tool_input": {"file_path": "/Users/x/.claude/projects/p/memory/a.md"}}))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        hook.main()
+    return out.getvalue()
+
+
+class FileTools(unittest.TestCase):
+    def test_the_lead_is_asked(self):
+        self.assertIn('"ask"', file_tool_answer("lead"))
+
+    def test_an_engineer_writes_with_no_prompt(self):
+        self.assertEqual(file_tool_answer("engineer"), "")
+
+
 class Runs(unittest.TestCase):
     def test_reading_a_memory_file_into_elsewhere(self):
         self.assertIsNone(writes(f"cat {MEM}/a.md > /tmp/out.txt"))
