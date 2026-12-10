@@ -21,7 +21,9 @@ after(() => {
 const bin = path.join(base, 'bin');
 const magickLog = path.join(base, 'magick.log');
 fs.mkdirSync(bin);
-fs.writeFileSync(path.join(bin, 'magick'), '#!/bin/sh\necho "$@" >> "$MAGICK_LOG"\nfor last; do :; done\n: > "$last"\n', { mode: 0o755 });
+// It fails, making nothing, on an output path that holds MAGICK_FAIL when that is set.
+fs.writeFileSync(path.join(bin, 'magick'), '#!/bin/sh\necho "$@" >> "$MAGICK_LOG"\nfor last; do :; done\n'
+  + 'if [ -n "$MAGICK_FAIL" ]; then case "$last" in *"$MAGICK_FAIL"*) exit 1;; esac; fi\n: > "$last"\n', { mode: 0o755 });
 process.env['PATH'] = `${bin}${path.delimiter}${process.env['PATH'] ?? ''}`;
 process.env['MAGICK_LOG'] = magickLog;
 const magickCalls = (): string[] => (fs.existsSync(magickLog) ? fs.readFileSync(magickLog, 'utf8').trim().split('\n') : []);
@@ -364,6 +366,28 @@ void describe('build', () => {
       await build({ RUN: run, CHARTS: charts }, out);
       await build({ RUN: run, CHARTS: charts }, out);
       assert.deepEqual(changedIn(out), ['img/start--open--phone-light.webp', 'index.html', 'data.json']);
+    });
+
+    void it('lists the images a build made before it stopped, so the next build still sends them', async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png', 'phone-dark/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-changed-stopped');
+      process.env['MAGICK_FAIL'] = 'phone-dark';
+      try {
+        await assert.rejects(build({ RUN: run, CHARTS: charts }, out));
+      } finally {
+        delete process.env['MAGICK_FAIL'];
+      }
+      await build({ RUN: run, CHARTS: charts }, out);
+      assert.deepEqual(changedIn(out), ['img/start--open--phone-light.webp', 'img/start--open--phone-dark.webp', 'index.html', 'data.json']);
+    });
+
+    void it('refuses a changed.json that is not a list of paths before making any image', async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-changed-bad-first');
+      fs.mkdirSync(out);
+      fs.writeFileSync(path.join(out, 'changed.json'), '{}');
+      await assert.rejects(build({ RUN: run, CHARTS: charts }, out));
+      assert.equal(fs.existsSync(path.join(out, 'img/start--open--phone-light.webp')), false);
     });
 
     void it('refuses a changed.json that is not a list of paths, naming it', async () => {

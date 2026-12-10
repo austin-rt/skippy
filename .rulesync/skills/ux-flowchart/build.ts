@@ -187,20 +187,25 @@ export async function build(env: NodeJS.ProcessEnv, outArg: string | undefined):
   if (!isChartsModule(mod)) throw new Error(`${chartsPath} must export CHARTS, a Chart[]`);
   const { charts, images } = planCharts(mod.CHARTS, run, readShots(run, views));
   mkdirSync(`${out}/img`, { recursive: true });
-  const written: string[] = [];
-  for (const [img, source] of images) {
-    const dest = `${out}/${img}`;
-    if (existsSync(dest) && statSync(source).mtimeMs <= statSync(dest).mtimeMs) continue;
-    execFileSync('magick', [source, '-resize', '50%', '-quality', '80', dest]);
-    written.push(img);
-  }
-  const template = readFileSync(new URL('template.html', import.meta.url), 'utf8');
-  const logs = readLogs(run);
-  const data: PageData = { charts, checks: parseChecks(logs), views, ...(aspect === undefined ? {} : { aspect }) };
-  if (writeIfChanged(`${out}/index.html`, fillPage(template, title, intro, pageScript()))) written.push('index.html');
-  if (writeIfChanged(`${out}/data.json`, JSON.stringify(data))) written.push('data.json');
   const changedFile = `${out}/changed.json`;
-  writeFileSync(changedFile, JSON.stringify(addChanged(readChanged(changedFile), written)));
+  const listed = readChanged(changedFile);
+  const logs = readLogs(run);
+  const written: string[] = [];
+  // Written even when a build stops partway, since a file made now is newer than its source and the next build skips it.
+  try {
+    for (const [img, source] of images) {
+      const dest = `${out}/${img}`;
+      if (existsSync(dest) && statSync(source).mtimeMs <= statSync(dest).mtimeMs) continue;
+      execFileSync('magick', [source, '-resize', '50%', '-quality', '80', dest]);
+      written.push(img);
+    }
+    const template = readFileSync(new URL('template.html', import.meta.url), 'utf8');
+    const data: PageData = { charts, checks: parseChecks(logs), views, ...(aspect === undefined ? {} : { aspect }) };
+    if (writeIfChanged(`${out}/index.html`, fillPage(template, title, intro, pageScript()))) written.push('index.html');
+    if (writeIfChanged(`${out}/data.json`, JSON.stringify(data))) written.push('data.json');
+  } finally {
+    writeFileSync(changedFile, JSON.stringify(addChanged(listed, written)));
+  }
   const missing = missingScreens(charts, views);
   const summary = `${String(images.size)} images; missing: ${missing.length ? missing.join(', ') : 'none'}`;
   return logs.length || views.some(([v]) => v === LOG_VIEW) ? summary : `${summary}\nno checks read: the run's log goes in ${run}/${LOG_VIEW}, whichever views VIEWS names`;
