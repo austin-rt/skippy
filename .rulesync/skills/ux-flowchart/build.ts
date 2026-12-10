@@ -133,13 +133,30 @@ export const missingScreens = (charts: readonly BuiltChart[], views: Views): str
 /** page.ts as the JavaScript the page runs. */
 export const pageScript = (): string => stripTypeScriptTypes(readFileSync(new URL('page.ts', import.meta.url), 'utf8'));
 
-// Replacer functions, since a replacement string expands `$&` and its kin. `<` is escaped so a `</script>` in the
-// data cannot end the page's script.
-export const fillPage = (template: string, title: string, intro: string, data: PageData, script: string): string => template
+// Replacer functions, since a replacement string expands `$&` and its kin.
+export const fillPage = (template: string, title: string, intro: string, script: string): string => template
   .replaceAll('__TITLE__', () => esc(title))
   .replace('__INTRO__', () => esc(intro))
-  .replace('/*__DATA__*/null', () => JSON.stringify(data).replace(/</g, '\\u003c'))
   .replace('/*__PAGE__*/', () => script);
+
+/** The files to send at the next publish: those listed already, then those just written, each once. */
+export const addChanged = (listed: readonly string[], written: readonly string[]): string[] => [...new Set([...listed, ...written])];
+
+const isPathList = (value: unknown): value is string[] => Array.isArray(value) && value.every((p) => typeof p === 'string');
+
+function readChanged(file: string): string[] {
+  if (!existsSync(file)) return [];
+  const listed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  if (!isPathList(listed)) throw new Error(`${file} must be a list of file paths`);
+  return listed;
+}
+
+/** Writes `text` to `file` unless the file holds it already, and says whether it wrote. */
+function writeIfChanged(file: string, text: string): boolean {
+  if (existsSync(file) && readFileSync(file, 'utf8') === text) return false;
+  writeFileSync(file, text);
+  return true;
+}
 
 const isChartsModule = (mod: unknown): mod is ChartsModule =>
   typeof mod === 'object' && mod !== null && 'CHARTS' in mod && Array.isArray(mod.CHARTS);
@@ -158,7 +175,8 @@ function readLogs(run: string): string[] {
   return logFiles(readdirSync(dir)).map((f) => readFileSync(`${dir}/${f}`, 'utf8'));
 }
 
-/** Writes `<out>/flowchart.html`, `<out>/files.json` and the images, and says how many images and which screens are missing. */
+/** Writes `<out>/index.html`, `<out>/data.json` and the images, adds each file it changed to `<out>/changed.json`, and
+ * says how many images and which screens are missing. */
 export async function build(env: NodeJS.ProcessEnv, outArg: string | undefined): Promise<string> {
   const { RUN: run, CHARTS: chartsPath, TITLE: title = 'Flowchart', INTRO: intro = '' } = env;
   const out = resolve(outArg ?? '.');
@@ -169,15 +187,20 @@ export async function build(env: NodeJS.ProcessEnv, outArg: string | undefined):
   if (!isChartsModule(mod)) throw new Error(`${chartsPath} must export CHARTS, a Chart[]`);
   const { charts, images } = planCharts(mod.CHARTS, run, readShots(run, views));
   mkdirSync(`${out}/img`, { recursive: true });
+  const written: string[] = [];
   for (const [img, source] of images) {
     const dest = `${out}/${img}`;
-    if (!existsSync(dest) || statSync(source).mtimeMs > statSync(dest).mtimeMs) execFileSync('magick', [source, '-resize', '50%', '-quality', '80', dest]);
+    if (existsSync(dest) && statSync(source).mtimeMs <= statSync(dest).mtimeMs) continue;
+    execFileSync('magick', [source, '-resize', '50%', '-quality', '80', dest]);
+    written.push(img);
   }
   const template = readFileSync(new URL('template.html', import.meta.url), 'utf8');
   const logs = readLogs(run);
   const data: PageData = { charts, checks: parseChecks(logs), views, ...(aspect === undefined ? {} : { aspect }) };
-  writeFileSync(`${out}/flowchart.html`, fillPage(template, title, intro, data, pageScript()));
-  writeFileSync(`${out}/files.json`, JSON.stringify([...images.keys()]));
+  if (writeIfChanged(`${out}/index.html`, fillPage(template, title, intro, pageScript()))) written.push('index.html');
+  if (writeIfChanged(`${out}/data.json`, JSON.stringify(data))) written.push('data.json');
+  const changedFile = `${out}/changed.json`;
+  writeFileSync(changedFile, JSON.stringify(addChanged(readChanged(changedFile), written)));
   const missing = missingScreens(charts, views);
   const summary = `${String(images.size)} images; missing: ${missing.length ? missing.join(', ') : 'none'}`;
   return logs.length || views.some(([v]) => v === LOG_VIEW) ? summary : `${summary}\nno checks read: the run's log goes in ${run}/${LOG_VIEW}, whichever views VIEWS names`;

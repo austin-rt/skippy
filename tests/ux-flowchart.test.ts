@@ -6,8 +6,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  build, fillPage, indexShots, logFiles, missingScreens, pageScript, parseAspect, parseChecks, parseViews, pickShot, planCharts, shotRef,
-  type BuiltChart, type Chart, type PageData, type Shots, type Views,
+  addChanged, build, fillPage, indexShots, logFiles, missingScreens, pageScript, parseAspect, parseChecks, parseViews, pickShot, planCharts, shotRef,
+  type BuiltChart, type Chart, type Shots, type Views,
 } from '../skills/ux-flowchart/build.ts';
 import { esc } from '../skills/ux-flowchart/page.ts';
 
@@ -29,10 +29,8 @@ const magickCalls = (): string[] => (fs.existsSync(magickLog) ? fs.readFileSync(
 const EMPTY = new Map<string, string>();
 const noShots: Shots = { 'phone-light': EMPTY, 'phone-dark': EMPTY, 'desktop-light': EMPTY, 'desktop-dark': EMPTY };
 const chart = (nodes: Chart['nodes']): Chart => ({ id: 'main', title: 'Main', about: 'About', clusters: {}, nodes, edges: [] });
-const builtChart = (label: string): BuiltChart => ({ ...chart([]), nodes: [{ id: 'n', label, img: {} }] });
 const FOUR_VIEWS: Views = [['phone-light', 'Phone light'], ['phone-dark', 'Phone dark'], ['desktop-light', 'Desktop light'], ['desktop-dark', 'Desktop dark']];
 const IOS_VIEWS: Views = [['ios-light', 'iOS light'], ['ios-dark', 'iOS dark']];
-const pageData = (parts: Partial<PageData> = {}): PageData => ({ charts: [], checks: {}, views: [['v', 'V']], ...parts });
 
 let runs = 0;
 interface RunFiles { run: string; charts: string }
@@ -244,44 +242,40 @@ void describe('missingScreens', () => {
 });
 
 void describe('fillPage', () => {
-  const template = '<title>__TITLE__</title><h1>__TITLE__</h1><p>__INTRO__</p><script>const DATA = /*__DATA__*/null;</script>'
-    + '<script type="module">/*__PAGE__*/</script>';
+  const template = '<title>__TITLE__</title><h1>__TITLE__</h1><p>__INTRO__</p><script type="module">/*__PAGE__*/</script>';
 
   void it("puts the page's script in", () => {
-    assert.ok(fillPage(template, '', '', pageData(), 'start(DATA);').includes('<script type="module">start(DATA);</script>'));
+    assert.ok(fillPage(template, '', '', 'start(data);').includes('<script type="module">start(data);</script>'));
   });
 
   void it("keeps a $& in the page's script as written", () => {
-    assert.ok(fillPage(template, '', '', pageData(), "s.replace(x, '$&')").includes("<script type=\"module\">s.replace(x, '$&')</script>"));
+    assert.ok(fillPage(template, '', '', "s.replace(x, '$&')").includes("<script type=\"module\">s.replace(x, '$&')</script>"));
   });
 
   void it('puts the escaped title in every place the template names it', () => {
-    assert.equal(fillPage(template, 'A & B', '', pageData(), '').split('A &amp; B').length, 3);
+    assert.equal(fillPage(template, 'A & B', '', '').split('A &amp; B').length, 3);
   });
 
   void it('puts the escaped intro in', () => {
-    assert.match(fillPage(template, '', 'Made-up <data>', pageData(), ''), /<p>Made-up &lt;data&gt;<\/p>/);
-  });
-
-  void it('puts the data in as JSON', () => {
-    assert.match(fillPage(template, '', '', pageData({ checks: { start: ['ok'] } }), ''), /const DATA = \{"charts":\[\],"checks":\{"start":\["ok"\]\},"views":\[\["v","V"\]\]\};/);
+    assert.match(fillPage(template, '', 'Made-up <data>', ''), /<p>Made-up &lt;data&gt;<\/p>/);
   });
 
   void it('keeps a $& in the intro as typed', () => {
-    assert.match(fillPage(template, '', 'Costs $& more', pageData(), ''), /<p>Costs \$&amp; more<\/p>/);
+    assert.match(fillPage(template, '', 'Costs $& more', ''), /<p>Costs \$&amp; more<\/p>/);
   });
 
   void it('keeps a $& in the title as typed, in every place', () => {
-    assert.equal(fillPage(template, 'Costs $& more', '', pageData(), '').split('Costs $&amp; more').length, 3);
+    assert.equal(fillPage(template, 'Costs $& more', '', '').split('Costs $&amp; more').length, 3);
+  });
+});
+
+void describe('addChanged', () => {
+  void it('keeps the files listed already and adds those just written', () => {
+    assert.deepEqual(addChanged(['data.json'], ['img/a.webp']), ['data.json', 'img/a.webp']);
   });
 
-  void it("keeps a $' in the data as typed", () => {
-    assert.ok(fillPage(template, '', '', pageData({ charts: [builtChart("it's $' off")] }), '').includes(`"label":"it's $' off","img"`));
-  });
-
-  void it('escapes < in the data, so a </script> in a label cannot end the script', () => {
-    const page = fillPage(template, '', '', pageData({ charts: [builtChart('</script><b>x')] }), '');
-    assert.ok(page.includes('"label":"\\u003c/script>\\u003cb>x"'));
+  void it('lists a file written again once', () => {
+    assert.deepEqual(addChanged(['data.json', 'img/a.webp'], ['img/a.webp', 'data.json']), ['data.json', 'img/a.webp']);
   });
 });
 
@@ -323,11 +317,62 @@ void describe('build', () => {
     assert.equal(await build({ RUN: run, CHARTS: charts }, path.join(base, 'out-all')), '4 images; missing: none');
   });
 
-  void it('lists the images in files.json', async () => {
-    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
-    const out = path.join(base, 'out-files');
-    await build({ RUN: run, CHARTS: charts }, out);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'files.json'), 'utf8')), ['img/start--open--phone-light.webp']);
+  void describe('changed.json', () => {
+    const changedIn = (out: string): unknown => JSON.parse(fs.readFileSync(path.join(out, 'changed.json'), 'utf8'));
+
+    void it('lists every file of a first build', async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-changed-first');
+      await build({ RUN: run, CHARTS: charts }, out);
+      assert.deepEqual(changedIn(out), ['img/start--open--phone-light.webp', 'index.html', 'data.json']);
+    });
+
+    void it('lists nothing new when a rebuild changes nothing', async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-changed-same');
+      await build({ RUN: run, CHARTS: charts }, out);
+      fs.rmSync(path.join(out, 'changed.json'));
+      await build({ RUN: run, CHARTS: charts }, out);
+      assert.deepEqual(changedIn(out), []);
+    });
+
+    void it('lists only the image of a retaken screenshot', async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png', 'phone-dark/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-changed-retaken');
+      await build({ RUN: run, CHARTS: charts }, out);
+      fs.rmSync(path.join(out, 'changed.json'));
+      const later = new Date(Date.now() + 60_000);
+      fs.utimesSync(path.join(run, 'phone-dark/start--01-open.png'), later, later);
+      await build({ RUN: run, CHARTS: charts }, out);
+      assert.deepEqual(changedIn(out), ['img/start--open--phone-dark.webp']);
+    });
+
+    void it('lists only data.json when a label changes', async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-changed-label');
+      await build({ RUN: run, CHARTS: charts }, out);
+      fs.rmSync(path.join(out, 'changed.json'));
+      const relabeled = charts.replace(/\.ts$/, '-relabeled.ts');
+      fs.writeFileSync(relabeled, ONE_CHART.replace("label: 'Open'", "label: 'Opened'"));
+      await build({ RUN: run, CHARTS: relabeled }, out);
+      assert.deepEqual(changedIn(out), ['data.json']);
+    });
+
+    void it('keeps the files an earlier build listed', async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-changed-kept');
+      await build({ RUN: run, CHARTS: charts }, out);
+      await build({ RUN: run, CHARTS: charts }, out);
+      assert.deepEqual(changedIn(out), ['img/start--open--phone-light.webp', 'index.html', 'data.json']);
+    });
+
+    void it('refuses a changed.json that is not a list of paths, naming it', async () => {
+      const { run, charts } = makeRun([], ONE_CHART);
+      const out = path.join(base, 'out-changed-bad');
+      fs.mkdirSync(out);
+      fs.writeFileSync(path.join(out, 'changed.json'), '{}');
+      await assert.rejects(build({ RUN: run, CHARTS: charts }, out), { message: `${out}/changed.json must be a list of file paths` });
+    });
   });
 
   void it('makes each image with magick at half size', async () => {
@@ -370,13 +415,15 @@ void describe('build', () => {
     assert.deepEqual(magickCalls(), []);
   });
 
-  void describe("the skill's filled template", () => {
+  void describe("the skill's page and its data", () => {
     let page = '';
+    let data = '';
     before(async () => {
       const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART, { 'log.txt': '== start\nsaw it' });
       const out = path.join(base, 'out-page');
       await build({ RUN: run, CHARTS: charts, TITLE: 'Sign-in flow', INTRO: 'Made-up data.' }, out);
-      page = fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8');
+      page = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+      data = fs.readFileSync(path.join(out, 'data.json'), 'utf8');
     });
 
     void it('has TITLE as the page title', () => {
@@ -387,22 +434,26 @@ void describe('build', () => {
       assert.ok(page.includes('Made-up data. Each box'));
     });
 
+    void it('keeps the charts out of the page, in data.json', () => {
+      assert.deepEqual([page.includes('"label":"Open"'), data.includes('"label":"Open"')], [false, true]);
+    });
+
     void it('has what the logs checked in its data', () => {
-      assert.ok(page.includes('"checks":{"start":["saw it"]}'));
+      assert.ok(data.includes('"checks":{"start":["saw it"]}'));
     });
 
     void it('has the four phone and desktop views in its data when VIEWS is unset', () => {
-      assert.ok(page.includes(`"views":${JSON.stringify(FOUR_VIEWS)}`));
+      assert.ok(data.includes(`"views":${JSON.stringify(FOUR_VIEWS)}`));
     });
 
     void it('has no aspect in its data when ASPECT is unset', () => {
-      assert.doesNotMatch(page, /"aspect"/);
+      assert.doesNotMatch(data, /"aspect"/);
     });
   });
 
   void describe('a run with its own VIEWS', () => {
     const ios = { VIEWS: 'ios-light:iOS light,ios-dark:iOS dark' };
-    const pageOf = (out: string): string => fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8');
+    const dataOf = (out: string): string => fs.readFileSync(path.join(out, 'data.json'), 'utf8');
 
     void it('reads the screenshots of the views VIEWS names and lists the screens missing at them', async () => {
       const { run, charts } = makeRun(['ios-light/start--01-open.png', 'desktop-dark/start--01-open.png'], ONE_CHART);
@@ -414,21 +465,21 @@ void describe('build', () => {
       const { run, charts } = makeRun(['ios-light/start--01-open.png'], ONE_CHART);
       const out = path.join(base, 'out-ios-views');
       await build({ RUN: run, CHARTS: charts, ...ios }, out);
-      assert.ok(pageOf(out).includes('"views":[["ios-light","iOS light"],["ios-dark","iOS dark"]]'));
+      assert.ok(dataOf(out).includes('"views":[["ios-light","iOS light"],["ios-dark","iOS dark"]]'));
     });
 
     void it('has ASPECT in its data', async () => {
       const { run, charts } = makeRun(['ios-light/start--01-open.png'], ONE_CHART);
       const out = path.join(base, 'out-ios-aspect');
       await build({ RUN: run, CHARTS: charts, ...ios, ASPECT: '2.1641' }, out);
-      assert.ok(pageOf(out).includes('"aspect":2.1641'));
+      assert.ok(dataOf(out).includes('"aspect":2.1641'));
     });
 
     void it('reads the log from phone-light, which VIEWS does not name, and says nothing more', async () => {
       const { run, charts } = makeRun(['ios-light/start--01-open.png'], ONE_CHART, { 'log.txt': '== start\nsaw it' });
       const out = path.join(base, 'out-ios-log');
       const summary = await build({ RUN: run, CHARTS: charts, ...ios }, out);
-      assert.deepEqual([summary, pageOf(out).includes('"checks":{"start":["saw it"]}')], ['1 images; missing: main/open@ios-dark', true]);
+      assert.deepEqual([summary, dataOf(out).includes('"checks":{"start":["saw it"]}')], ['1 images; missing: main/open@ios-dark', true]);
     });
 
     void it('says where the log goes when VIEWS names no phone-light and no log was read', async () => {
@@ -452,7 +503,7 @@ void describe('build', () => {
     const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART, { 'notes.txt': '== start\nnot a check' });
     const out = path.join(base, 'out-notes');
     await build({ RUN: run, CHARTS: charts }, out);
-    assert.ok(fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8').includes('"checks":{}'));
+    assert.ok(fs.readFileSync(path.join(out, 'data.json'), 'utf8').includes('"checks":{}'));
   });
 
   void it('titles the page Flowchart and writes to the working folder when neither is given', async () => {
@@ -466,7 +517,7 @@ void describe('build', () => {
     } finally {
       process.chdir(cwd);
     }
-    assert.ok(fs.readFileSync(path.join(out, 'flowchart.html'), 'utf8').includes('<title>Flowchart</title>'));
+    assert.ok(fs.readFileSync(path.join(out, 'index.html'), 'utf8').includes('<title>Flowchart</title>'));
   });
 });
 
@@ -479,7 +530,7 @@ void describe('build.ts run as a script', () => {
   });
 
   void it('writes to the out folder named on the command line', () => {
-    assert.ok(fs.existsSync(path.join(out, 'flowchart.html')));
+    assert.ok(fs.existsSync(path.join(out, 'index.html')));
   });
 
   void it("prints the build's summary as one line", () => {
