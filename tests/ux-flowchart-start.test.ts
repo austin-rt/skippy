@@ -95,6 +95,11 @@ void describe('load', () => {
     assert.equal(one(dom, '#charts').textContent, 'The charts did not load: data.json holds no charts and views.');
   });
 
+  void it('says data.json is not JSON when it answers a page in its place', async () => {
+    const { dom } = await loaded(() => Promise.resolve(new Response('<html>')));
+    assert.equal(one(dom, '#charts').textContent, 'The charts did not load: data.json is not JSON.');
+  });
+
   void it('says the fetch failed in place of the charts when it cannot be made', async () => {
     const { dom } = await loaded(() => Promise.reject(new TypeError('Failed to fetch')));
     assert.equal(one(dom, '#charts').textContent,

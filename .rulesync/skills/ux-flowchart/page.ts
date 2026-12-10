@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
 // The flowchart page's script. build.ts strips its types and inlines it in template.html as a module that fetches
-// data.json and passes it to start(). Everything but start() and its dagre adapter is pure, so the tests run it in Node.
+// data.json and passes it to start(). Everything but load(), start() and its dagre adapter is pure, so the tests run it in Node.
 import type { BuiltChart, BuiltNode, ChartEdge, PageData, View, Views } from './build.ts';
 
 export interface ViewGraph { nodes: BuiltNode[]; edges: ChartEdge[] }
@@ -215,7 +215,13 @@ export async function load(get: (url: string) => Promise<Response>): Promise<voi
     fail(`data.json answered ${String(answer.status)}`);
     return;
   }
-  const data: unknown = await answer.json();
+  let data: unknown;
+  try {
+    data = await answer.json();
+  } catch {
+    fail('data.json is not JSON');
+    return;
+  }
   if (isPageData(data)) start(data);
   else fail('data.json holds no charts and views');
 }
