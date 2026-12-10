@@ -103,8 +103,9 @@ void describe('load', () => {
   void it('says the fetch failed in place of the charts when it cannot be made', async () => {
     const { dom } = await loaded(() => Promise.reject(new TypeError('Failed to fetch')));
     assert.equal(one(dom, '#charts').textContent,
-      'The charts did not load: data.json could not be fetched (Failed to fetch), as when the page is opened from disk.');
+      'The charts did not load: data.json could not be fetched (TypeError: Failed to fetch), as when the page is opened from disk.');
   });
+
 });
 
 void describe('start', () => {

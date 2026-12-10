@@ -208,7 +208,7 @@ export async function load(get: (url: string) => Promise<Response>): Promise<voi
   try {
     answer = await get('data.json');
   } catch (error) {
-    fail(`data.json could not be fetched (${error instanceof Error ? error.message : String(error)}), as when the page is opened from disk`);
+    fail(`data.json could not be fetched (${String(error)}), as when the page is opened from disk`);
     return;
   }
   if (!answer.ok) {
