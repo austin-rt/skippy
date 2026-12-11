@@ -36,10 +36,7 @@ def main():
         return
     name = killer((data.get("tool_input") or {}).get("command", ""))
     if name:
-        hold(data, "it runs %s, and ending a process needs the user's go" % name,
-             "%s is refused while nobody can answer a prompt, since a wrong kill can take every session down. Stop "
-             "your own background task with TaskStop, and run anything that could hang through "
-             "~/.claude/skills/team-system/scripts/time-limit.sh." % name)
+        hold(data, "it runs %s, and ending a process needs the user's go" % name)
 
 
 if __name__ == "__main__":

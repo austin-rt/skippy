@@ -16,7 +16,7 @@ import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from plain_ask import hold, unattended  # noqa: E402
+from plain_ask import hold  # noqa: E402
 
 MEMORY =re.compile(r"\.claude/projects/[^\s'\"]*/memory(?:/|$)")
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -148,7 +148,7 @@ def main():
     cwd = data.get("cwd") or os.getcwd()
     if tool in FILE_TOOLS:
         path = tin.get("file_path") or tin.get("notebook_path") or ""
-        if MEMORY.search(path) and not unattended(data):
+        if MEMORY.search(path):
             ask("%s writes the memory file %s" % (tool, path))
     elif tool == "Bash":
         target = shell_write(tin.get("command", ""), cwd)
