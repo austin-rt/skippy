@@ -1,6 +1,6 @@
 ---
 name: generated-messages
-description: Write any message the user will send to another person, in their voice, as one plain codeblock. Use whenever the user asks to generate, write, draft, word, or sum something up for someone to read, in any phrasing, including an email, a direct message, a pull request or inline code comment, a comment on a ticket, a reply or response, a question to ask a teammate, a blurb, a note, a one-liner, a description, or an explanation for the BE, FE, or QA team. Also triggers on "so i can paste this", "so i can send it to", "explain it in a dm", "how do i ask", and "in a single codeblock".
+description: Write any message the user will send to another person, in their voice, as one markdown block quote. Use whenever the user asks to generate, write, draft, word, or sum something up for someone to read, in any phrasing, including an email, a direct message, a pull request or inline code comment, a comment on a ticket, a reply or response, a question to ask a teammate, a blurb, a note, a one-liner, a description, or an explanation for the BE, FE, or QA team. Also triggers on "so i can paste this", "so i can send it to", "explain it in a dm", "how do i ask", and "in a block quote".
 ---
 
 Produce the message the user asked for, ready to paste, and nothing else.
@@ -21,12 +21,12 @@ Never ask to confirm something already verifiable, never ask which phrasing is p
 
 ## Output contract
 
-One fenced codeblock. Nothing before it, nothing after it. No preamble, no explanation of choices, no offer to revise.
+One markdown block quote, never a fenced codeblock. Every line of the message starts with `> `, a code snippet's lines included. Nothing before it, nothing after it. No preamble, no explanation of choices, no offer to revise.
 
-## Formatting inside the block
+## Formatting inside the quote
 
 - Plain prose in complete sentences. No headers, bullets, bold, numbering, or blank-line sections.
-- Backticks only on things the reader would grep: `FileName.ts:42`, `methodName`, `variableName`, `column_name`, `ClassName`, endpoint paths. They stay literal so they render wherever the message is pasted.
+- Backticks only on things the reader would grep: `FileName.ts:42`, `methodName`, `variableName`, `column_name`, `ClassName`, endpoint paths. The quote renders them as code, and so does any destination that reads markdown.
 - No backticks on ordinary nouns, feature names, or UI labels. "the orders list" stays bare.
 - Code snippets only when a sentence cannot carry the meaning. Brevity beats completeness.
 - No em dashes, no semicolons, no parentheses. Use a comma or a second sentence.
@@ -67,12 +67,8 @@ Fewest complete sentences that do the job. Two is common, three is the ceiling u
 
 A change summary for a backend dev.
 
-````
-`OrderSummary.tsx:118` computes the total from the line items but never applies the stored discount, which causes the confirmation email to show a higher price than the checkout page, so i point the summary at the `discountedTotal` the API already returns. The invoice PDF reads that same field, so it now matches checkout too.
-````
+> `OrderSummary.tsx:118` computes the total from the line items but never applies the stored discount, which causes the confirmation email to show a higher price than the checkout page, so i point the summary at the `discountedTotal` the API already returns. The invoice PDF reads that same field, so it now matches checkout too.
 
 An inline comment questioning a decision.
 
-````
-i remove this because `formatTotal` now applies the discount itself, but the cart badge still calls the old helper so the two can disagree while both are on screen. is this correct or should the badge switch to `formatTotal` here?
-````
+> i remove this because `formatTotal` now applies the discount itself, but the cart badge still calls the old helper so the two can disagree while both are on screen. is this correct or should the badge switch to `formatTotal` here?
