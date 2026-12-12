@@ -1,6 +1,7 @@
 #!/bin/bash
 # load.sh [--top N]
-# Prints the Mac's load and a verdict: OK (room for more work), FULL (start nothing new), or OVER (bring it down).
+# Prints the Mac's load and a verdict: OK (room for more work), FULL (start nothing new), or OVER (bring it down),
+# judged on macOS and on Docker's VM, whichever is shorter.
 # Then the N heaviest sessions (default 5) by memory footprint, resident plus compressed, of their whole
 # process tree, and the heaviest processes by CPU. Read-only.
 n=5; [ "${1:-}" = "--top" ] && n=$2
@@ -29,8 +30,30 @@ verdict=OK
 [ "$swap_rate" -ge 4000 ] && verdict=OVER
 [ "${free_pct:-100}" -lt 10 ] && verdict=OVER
 [ "$level" -ge 4 ] && verdict=OVER
+verdict=${LOAD_MAC_VERDICT:-$verdict}  # tests fix macOS's verdict to judge the VM's alone
 
-echo "$verdict: CPU ${busy}% busy, ${free_pct:-?}% memory free (pressure $pressure), ${swap_rate} swap-ins/s, swap ${swap_gb} GB, load $load1 on $cores cores, ${ram_gb} GB RAM"
+# Docker runs in colima's VM, whose memory macOS's figures do not show: a VM short of it kills processes in every
+# session's stack while the Mac reads OK. Its MemTotal, MemAvailable (kB), uptime and last out-of-memory kill (s since
+# boot, or none) are read from inside it. LOAD_DOCKER_VM replaces the read in tests.
+vm_read() {
+  PATH=/opt/homebrew/bin:/usr/local/bin:$PATH "$(dirname "$0")/time-limit.sh" 10 colima ssh -- sh -c \
+    "awk '/^(MemTotal|MemAvailable):/{print \$2}' /proc/meminfo; cut -d' ' -f1 /proc/uptime; sudo dmesg | awk '/Killed process/{match(\$0, /[0-9]+[.][0-9]+/); t=substr(\$0, RSTART, RLENGTH)} END{print (t == \"\" ? \"none\" : t)}'" 2>/dev/null
+}
+read -r vm_total vm_avail vm_up vm_kill <<<"$( (if [ -n "${LOAD_DOCKER_VM:-}" ]; then eval "$LOAD_DOCKER_VM"; else vm_read; fi) | tr '\n' ' ')"
+docker_vm="Docker VM unread"
+if [[ ${vm_avail:-} =~ ^[0-9]+$ && ${vm_total:-} =~ ^[0-9]+$ ]]; then
+  kill_min=""
+  [[ $vm_kill =~ ^[0-9.]+$ && $vm_up =~ ^[0-9.]+$ ]] && kill_min=$(awk -v u="$vm_up" -v k="$vm_kill" 'BEGIN{printf "%d", (u - k) / 60}')
+  docker_vm=$(awk -v a="$vm_avail" -v t="$vm_total" 'BEGIN{printf "Docker VM %.1f of %.1f GB free", a / 1048576, t / 1048576}')
+  docker_vm+=${kill_min:+, its last out-of-memory kill $kill_min min ago}
+  # shortcut: first thresholds, set from one day's kills (the VM killed processes with about 1 GB free); a heavy run
+  # takes 1 to 2 GB there. Revisit once a week of verdicts shows whether they hold work too early or too late.
+  [ "$vm_avail" -lt 1572864 ] && [ "$verdict" = OK ] && verdict=FULL
+  [ -n "$kill_min" ] && [ "$kill_min" -lt 15 ] && [ "$verdict" = OK ] && verdict=FULL
+  [ "$vm_avail" -lt 524288 ] && verdict=OVER
+fi
+
+echo "$verdict: CPU ${busy}% busy, ${free_pct:-?}% memory free (pressure $pressure), ${swap_rate} swap-ins/s, swap ${swap_gb} GB, load $load1 on $cores cores, ${ram_gb} GB RAM, $docker_vm"
 [ "$n" = 0 ] && exit 0
 
 # ps, not top: top asks sysmond for every process, and frequent checks kept sysmond busy. Resident memory only.
