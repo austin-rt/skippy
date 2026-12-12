@@ -65,7 +65,7 @@ The build script is `build.ts` in this skill's own folder, written `<skill>/buil
    - A later pass sends only the files `changed.json` lists, in the default patch mode, so every other file stays as it is. Never send `index.html` unless the page itself changed, and the build lists it only then.
    - Other sessions may publish to the same chart, so treat it like a shared branch. Right before publishing, take `version` from `get_artifact`, list the live files with `list_files`, and read each text file you will send with `read_file`. Where a live file holds a change that is not yours, carry it into `charts.ts` or the run and rebuild, so what you send keeps it. Then publish with `base_version` set to that live version. A publish refused as a conflict starts again from reading the live version. Never send a file from your own older copy: the server compares only version ids, not what the files hold.
    - Delete `changed.json` once the publish has sent its files, so the next build lists only what changes after it.
-   - An agent without the claude-artifacts server hands `<out>` to a person to publish.
+   - An agent without the claude-artifacts server hands `<out>` to the developer to publish.
 
 One flowchart per feature. The local run builds it, and dev and prod each put their screenshots into the same chart, published as a new version of the same artifact, so its history keeps each environment's run.
 

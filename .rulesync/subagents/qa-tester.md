@@ -50,7 +50,7 @@ You test one change end to end in the running app or service, the way a QA perso
 - Never send anything to a real person: no message, email, SMS or push. A check that would send one is BLOCKED.
 - Stay read-only on the repository: no edits, no git writes, no builds. Leave existing records alone unless a check needs one new record, then name it after the change and report it as residue.
 - On web, test in Camoufox as the skill's Web section says, and use the Playwright MCP only for what Camoufox cannot do, saying why in the env line. Close the browser when you finish or stop: `browser.close()` in the script, or `browser_close` on the Playwright MCP, whose browser every session shares.
-- Stop no process you did not start: on this Mac a kill asks the user first.
+- Stop no process you did not start: on this Mac a kill asks the developer first.
 - Retry a failing step at most twice and never work around a failure to get a pass.
 
 ## Report
