@@ -48,6 +48,11 @@ check "an emulator launch returns once it boots and is recorded against its sess
   "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel"; cat "$t/held/$$")" "0emulator emulator-5554"
 check "the lock is free while the emulator runs" "$([ -d "$t/lock" ] && echo held || echo free)" free
 
+reset; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-5554"
+PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel" >/dev/null
+check "an emulator booted under the name of one taken down earlier counts its time from the new boot" \
+  "$([ "$(cat "$t/held.devices/emulator_emulator-5554")" -gt 100 ] && echo new || echo old)" new
+
 reset; echo "emulator emulator-5554" > "$t/stacks"; mkdir -p "$t/held"; echo "emulator emulator-5554" > "$t/held/$other"
 check "another session's emu kill is refused while the emulator is held" "$(run $$ "adb -s emulator-5554 emu kill")" 4
 

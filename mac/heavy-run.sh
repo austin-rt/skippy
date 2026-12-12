@@ -166,8 +166,10 @@ run_cmd() {
   fi
   [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash ~/.claude/disk-guard/prune.sh >/dev/null 2>&1 & }
   after=$(running_stacks)
+  started=$(comm -13 <(echo "$before") <(echo "$after") | sed '/^$/d')
+  # A device can come back under the name of one taken down earlier, whose first-seen record may remain.
+  grep -E '^(simulator|emulator) ' <<<"$started" | while read -r d; do date +%s > "$seen_dir/${d// /_}"; done
   if [ "$kind" = up ]; then
-    started=$(comm -13 <(echo "$before") <(echo "$after") | sed '/^$/d')
     [ -n "$started" ] && { [ -s "$mine" ] || date +%s > "$since_dir/$me"; echo "$started" >> "$mine"; }
   fi
   prune_held "$after"; note_devices "$after"
