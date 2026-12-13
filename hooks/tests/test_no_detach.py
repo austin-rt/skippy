@@ -48,30 +48,10 @@ class RefusesDetaching(unittest.TestCase):
     def test_an_ampersand_in_a_heredoc_fed_to_a_shell_is_refused(self):
         self.assertEqual(decision("bash <<'EOF'\nsleep 60 &\nEOF"), "deny")
 
-    def test_a_subshell_job_with_a_wait_outside_it_is_refused(self):
-        self.assertEqual(decision("( sleep 100 & ); wait"), "deny")
-
-    def test_a_wait_in_another_subshell_is_refused(self):
-        self.assertEqual(decision("( sleep 100 & ); ( wait )"), "deny")
-
-    def test_a_wait_in_a_nested_subshell_is_refused(self):
-        self.assertEqual(decision("sleep 100 & ( wait )"), "deny")
-
-    def test_a_wait_that_names_other_jobs_is_refused(self):
-        self.assertEqual(decision("sleep 100 & echo started; wait 999"), "deny")
-        self.assertEqual(decision("sleep 100 & sleep 1 & wait $!"), "deny")
-
-    def test_a_wait_the_shell_can_skip_is_refused(self):
-        for command in ("sleep 100 & false || wait", "server & sleep 3 && curl -sf localhost:8080 && wait",
-                        "sleep 100 & if true; then wait; fi", "sleep 100 & echo x | wait"):
+    def test_an_ampersand_with_a_wait_is_refused(self):
+        for command in ("a & b & wait", "( sleep 100 & ); wait", "server & sleep 3 && curl -sf localhost:8080 && wait",
+                        "sleep 100 & if false; then wait; fi"):
             self.assertEqual(decision(command), "deny", command)
-
-    def test_a_wait_in_a_case_branch_is_refused(self):
-        self.assertEqual(decision("sleep 100 & ( case x in a) wait;; esac )"), "deny")
-        self.assertEqual(decision("sleep 100 & ( case x in a) ;; esac; wait )"), "deny")
-
-    def test_a_wait_before_the_job_is_refused(self):
-        self.assertEqual(decision("wait; sleep 100 &"), "deny")
 
     def test_zsh_ampersand_bang_is_refused(self):
         self.assertEqual(decision("sleep 60 &!"), "deny")
@@ -97,11 +77,6 @@ class LetsTheRestRun(unittest.TestCase):
     def test_arithmetic_runs(self):
         self.assertEqual(decision("echo $(( 6 & 3 ))"), "allow")
 
-    def test_jobs_that_are_waited_for_run(self):
-        self.assertEqual(decision("a & b & wait"), "allow")
-        self.assertEqual(decision("for f in a b; do convert $f & done; wait"), "allow")
-        self.assertEqual(decision("( a & b & wait ); echo both"), "allow")
-
     def test_an_ampersand_in_a_heredoc_fed_to_cat_runs(self):
         self.assertEqual(decision("cat > f.md <<'EOF'\nTesting & infra\nserver &\nEOF"), "allow")
 
@@ -110,11 +85,6 @@ class LetsTheRestRun(unittest.TestCase):
 
     def test_nohup_as_an_argument_runs(self):
         self.assertEqual(decision("git grep -n nohup"), "allow")
-
-    def test_a_scratch_script_that_waits_runs(self):
-        with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "both.sh").write_text("a &\nb &\nwait\n")
-            self.assertEqual(decision("bash both.sh", cwd=folder), "allow")
 
     def test_a_tracked_script_runs_as_written(self):
         with tempfile.TemporaryDirectory() as folder:
