@@ -42,6 +42,20 @@ class RefusesDetaching(unittest.TestCase):
     def test_an_ampersand_after_an_ansi_c_escaped_quote_is_refused(self):
         self.assertEqual(decision("echo $'\\'' ; sleep 60 & echo"), "deny")
 
+    def test_an_ampersand_in_a_command_expansion_with_braces_or_quotes_is_refused(self):
+        for command in ('echo ${ echo "}"; sleep 60 & }', "echo \"${ echo '}'; sleep 60 & }\"",
+                        'echo "${ { { sleep 60 & }; }; }"', "echo ${ echo \\}; sleep 60 & }"):
+            self.assertEqual(decision(command), "deny", command)
+
+    def test_a_command_inside_arithmetic_is_read(self):
+        for command in ("echo $(( $(true; sleep 60 &) + 1 ))", "echo $(( ${ sleep 60 & } + 1 ))",
+                        'echo "$(( ${ sleep 60 & } + 1 ))"'):
+            self.assertEqual(decision(command), "deny", command)
+
+    def test_an_ampersand_in_a_substitution_in_an_unquoted_heredoc_is_refused(self):
+        for command in ("cat <<EOF\n$(sleep 60 &)\nEOF", "cat <<EOF\n${ sleep 60 & }\nEOF"):
+            self.assertEqual(decision(command), "deny", command)
+
     def test_an_ampersand_after_a_pid_and_brace_is_refused(self):
         self.assertEqual(decision("echo $${x ; sleep 60 & echo }"), "deny")
 
@@ -106,7 +120,8 @@ class LetsTheRestRun(unittest.TestCase):
     def test_arithmetic_runs(self):
         for command in ("echo $(( 6 & 3 ))", 'echo "$(( 6 & 3 ))"', "echo $$$(( 6 & 3 ))", "(( x = 6 & 3 ))",
                         "echo $(( 6 &\n3 ))", "echo $(( 6 & \\\n3 ))",
-                        "for (( i=0; (i & 4) == 0 && i<2; i++ )); do echo $i; done"):
+                        "for (( i=0; (i & 4) == 0 && i<2; i++ )); do echo $i; done", "echo $(( $x & 3 ))",
+                        'echo "$(( ${x:-6} & 3 ))"'):
             self.assertEqual(decision(command), "allow", command)
 
     def test_an_ampersand_in_a_parameter_expansion_runs(self):
@@ -115,6 +130,14 @@ class LetsTheRestRun(unittest.TestCase):
 
     def test_an_ampersand_in_a_heredoc_fed_to_cat_runs(self):
         self.assertEqual(decision("cat > f.md <<'EOF'\nTesting & infra\nserver &\nEOF"), "allow")
+
+    def test_a_substitution_in_a_quoted_heredoc_runs(self):
+        for command in ("cat > f.md <<'EOF'\nRun `$(server &)` then `npm run dev &`\nEOF", "cat <<EOF\n\\$(sleep 60 &)\nEOF"):
+            self.assertEqual(decision(command), "allow", command)
+
+    def test_a_literal_brace_after_an_escape_or_a_pid_runs(self):
+        for command in ('echo "\\${ a & b }"', 'echo "$${ a & b }"'):
+            self.assertEqual(decision(command), "allow", command)
 
     def test_an_ampersand_in_a_comment_runs(self):
         self.assertEqual(decision("ls # start it with server &"), "allow")

@@ -68,7 +68,7 @@ def split_heredocs(line):
     """The line without its comments and with each heredoc body replaced by a marker word <<HEREDOC<n>, and the bodies
     by n. Only a << outside quotes opens a heredoc, so a shift or a quoted << leaves the lines after it alone, and a #
     that starts a word outside quotes ends its line, so an apostrophe in a comment opens no quote."""
-    kept, bodies, end, stack = [], [], None, ()
+    kept, bodies, quoted, end, stack = [], [], [], None, ()
     for text in line.split("\n"):
         if end is not None:
             if text.strip() == end:
@@ -86,9 +86,19 @@ def split_heredocs(line):
             end = found.group(2)
             text = f"{text[:found.start()]} <<HEREDOC{len(bodies)} {text[found.end():]}"
             bodies.append([])
+            quoted.append(bool(found.group(1)))
         stack = blank_quotes(text, blank_double=True, stack=stack)[1]
         kept.append(text)
-    return "\n".join(kept), ["\n".join(body) for body in bodies]
+    return "\n".join(kept), [HeredocBody("\n".join(body), q) for body, q in zip(bodies, quoted)]
+
+
+class HeredocBody(str):
+    """A heredoc body as text, with whether its delimiter was quoted, which stops the shell expanding anything in it."""
+
+    def __new__(cls, text, quoted):
+        body = super().__new__(cls, text)
+        body.quoted = quoted
+        return body
 
 
 def restore_heredocs(text, bodies):
