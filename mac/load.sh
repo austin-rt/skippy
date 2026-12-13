@@ -1,6 +1,7 @@
 #!/bin/bash
 # load.sh [--top N]
-# Prints the Mac's load and a verdict: OK (room for more work), FULL (start nothing new), or OVER (bring it down),
+# Prints the Mac's load and a verdict: OK (room for more work), FULL (no new work starts, in a new session or a
+# running one), or OVER (the same, and bring it down),
 # judged on macOS and on Docker's VM, whichever is shorter.
 # Then the N heaviest sessions (default 5) by memory footprint, resident plus compressed, of their whole
 # process tree, and the heaviest processes by CPU. Read-only.
