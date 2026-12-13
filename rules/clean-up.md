@@ -13,6 +13,7 @@ When a change replaces or retires something, delete the old thing in the same ta
 
 - **Code and config:** dead code, unused files, vendored libraries, flags, env vars, endpoints, scripts and cron or launchd entries the change stopped using.
 - **Credentials and accounts:** revoke the API tokens, keys, webhooks and OAuth grants the change replaced, and delete their vault items and any login or account made only for them. This is the user's standing go for revoking or deleting a credential that the task itself made obsolete. A credential something else may still use is checked first, and kept if anything does.
+- **Data and storage:** dead data and a retired service's leftovers, on live, dev or local, are deleted in the same task with no ask when the removal is recoverable or reversible: a copy exists that the user could restore from later, and where none does, the session makes one first and checks it against the original. Dead means the code and the system's own record show that nothing reads or writes it. Data a running system still uses keeps the user's go for that exact removal (`persistence.md`, Irreversible actions).
 - **Docs and memory:** the notes, memories and docs that describe the old way.
 
 The handoff or final reply lists what was removed.
