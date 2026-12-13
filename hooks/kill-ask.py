@@ -2,7 +2,8 @@
 """PreToolUse guard: a session ends its own processes by pid, and every other kill waits for the user at a prompt.
 
 A Bash call whose every kill is `kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid> ...`, with literal positive pids that are
-all this session's own, runs. A pid is the session's own when both hold:
+all this session's own, on a plain line (no quotes, escapes, comments, substitutions, heredocs or globs, so the shell
+reads it exactly as the hook does), runs. A pid is the session's own when both hold:
 
 1. It carries the session's mark: its environment has CLAUDE_CODE_SESSION_ID equal to the hook's session_id, or its
    stdout or stderr is open on a file under /private/tmp/claude-<uid>/<project>/<session_id>/tasks/.
@@ -27,8 +28,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from plain_ask import hold  # noqa: E402
-from shell_words import (  # noqa: E402
-    ASSIGNMENT, HEREDOC_MARKER, KEYWORDS, blank_quotes, command_index, expanded, split_heredocs)
+from shell_words import ASSIGNMENT, KEYWORDS, command_index, commands, expanded  # noqa: E402
 
 KILLERS = {"kill", "pkill", "killall"}
 PID = re.compile(r"[1-9][0-9]*")
@@ -36,6 +36,10 @@ PID = re.compile(r"[1-9][0-9]*")
 REDIRECT_WITH_TARGET = re.compile(r"\d*(?:>>?|<|&>)\S+")
 REDIRECT_ALONE = re.compile(r"\d*(?:>>?|<|&>)")
 SIGNAL_NAMES = {s.name[3:] for s in signal.Signals}
+# The characters of a line the hook lets a kill run from: words, assignments, paths and the ; & | > operators.
+PLAIN = re.compile(r"[A-Za-z0-9 \t\n_\-./:,+@=~;&|>]*")
+# 2>&1 and &> copy a descriptor, and the & in them would split the line where the shell does not.
+DESCRIPTOR_COPY = re.compile(r">&|&>")
 CTL_KERN, KERN_PROCARGS2 = 1, 49
 
 
@@ -79,9 +83,9 @@ def kills(command):
     """Each kill the command runs as ("pids", [pid, ...]), or ("hold", reason) for one only the user can let run."""
     for words in expanded(command):
         j = command_index(words, KILLERS)
-        if j >= len(words) or os.path.basename(words[j]) not in KILLERS:
+        if j >= len(words) or os.path.basename(words[j].lstrip("=")) not in KILLERS:
             continue
-        name = os.path.basename(words[j])
+        name = os.path.basename(words[j].lstrip("="))
         args = without_redirections(words[j + 1:])
         # kill -0 delivers no signal: it only checks that the process exists.
         if name == "kill" and args[:1] == ["-0"]:
@@ -99,12 +103,21 @@ def kills(command):
         yield ("hold", pids) if isinstance(pids, str) else ("pids", pids)
 
 
-def unquoted(command):
-    """The command with every quoted span and backslash escape blanked to underscores, so a quoted or escaped `;`
-    or `>` reads as a word, the way the shell passes it to kill, and not as an operator that ends the kill. Comments
-    and heredoc bodies go first, as the first read drops them, so an apostrophe in one opens no quote."""
-    kept = HEREDOC_MARKER.sub(lambda m: "_" * len(m.group(0)), split_heredocs(command)[0])
-    return re.sub(r"\\.", "__", blank_quotes(kept, blank_double=True, fill="_")[0], flags=re.S)
+def plain(command):
+    """Why a line the hook would let run is not plain enough to read for certain, or None. On a plain line, one
+    with no quotes, escapes, comments, substitutions, heredocs, globs or descriptor copies, the shell splits words
+    and commands exactly as shell_words does, and every kill runs as the command word itself."""
+    if not PLAIN.fullmatch(command) or DESCRIPTOR_COPY.search(command):
+        return "the line has quotes, escapes, comments, substitutions, globs or descriptor copies, and only a plain line is read for a kill it lets run"
+    for words in commands(command):
+        start = 0
+        while start < len(words) and (words[start] in KEYWORDS or ASSIGNMENT.match(words[start])):
+            start += 1
+        # zsh runs =kill as the kill binary, wherever the word stands.
+        if any(os.path.basename(w.lstrip("=")) in KILLERS and (k != start or w.startswith("="))
+               for k, w in enumerate(words)):
+            return "it names kill past a command's first word"
+    return None
 
 
 def processes():
@@ -208,8 +221,9 @@ def reason(command, session_id, claude_pid=None, table=None):
     held = next((why for kind, why in found if kind == "hold"), None)
     if held:
         return held
-    if found != list(kills(unquoted(command))):
-        return "its kill has quotes or escapes the hook cannot read for certain"
+    not_plain = plain(command)
+    if not_plain:
+        return not_plain
     if not session_id:
         return "the hook was given no session id"
     try:

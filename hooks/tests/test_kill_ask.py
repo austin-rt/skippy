@@ -63,10 +63,18 @@ class Parsing(unittest.TestCase):
         self.assertEqual(parsed("kill -9")[0][0], "hold")
         self.assertEqual(parsed("kill -s")[0][0], "hold")
 
-    def test_a_quoted_or_escaped_operator_between_pids_is_held(self):
-        for command in ("kill 111 ';' 222", "kill 111 '>' 222", "kill 111 '2>' 222", 'kill 111 "(" 222',
-                        "kill 111 \\; 222", "kill 111 \\> 222", "kill 111 \\\n 222", "bash -c 'kill 111'"):
-            self.assertIn("quotes or escapes", hook.reason(command, SESSION, os.getpid(), table={}), command)
+    def test_a_line_that_is_not_plain_is_held(self):
+        for command in ("kill 111 ';' 222", "kill 111 '>' 222", 'kill 111 "(" 222', "kill 111 \\; 222",
+                        "kill 111 \\\n 222", "bash -c 'kill 111'", 'kill 111; echo "ended"', "# note\nkill 111",
+                        "kill 111; echo a\\ #; kill 222", "kill 111; echo $(true)#; kill 222",
+                        "kill 111\ncat <<E\\OF\nx\nEOF\nkill 222", "kill 111; ls 2*", "kill 111 2>&1 222",
+                        "kill 111 &> 222"):
+            self.assertIn("only a plain line", hook.reason(command, SESSION, os.getpid(), table={}), command)
+
+    def test_kill_past_a_command_word_is_held(self):
+        for command in ("kill 111; builtin kill 222", "kill 111; noglob kill 222", "kill 111; =kill 222",
+                        "=kill 111"):
+            self.assertIn("past a command's first word", hook.reason(command, SESSION, os.getpid(), table={}), command)
 
 
 class Ownership(unittest.TestCase):
@@ -140,14 +148,10 @@ class Ownership(unittest.TestCase):
         own, other = self.start(), self.start(session=OTHER)
         self.assertIn(OTHER, hook.reason("kill %d %d" % (own, other), SESSION, os.getpid()))
 
-    def test_quotes_elsewhere_in_the_line_leave_its_own_kill_running(self):
+    def test_a_plain_line_with_redirections_and_operators_leaves_its_own_kill_running(self):
         pid = self.start()
-        self.assertIsNone(hook.reason('kill %d 2>/dev/null && echo "ended"' % pid, SESSION, os.getpid()))
-
-    def test_an_apostrophe_in_a_comment_or_heredoc_leaves_its_own_kill_running(self):
-        pid = self.start()
-        for command in ("# don't wait\nkill %d" % pid, "cat <<EOF\nit's done\nEOF\nkill %d" % pid):
-            self.assertIsNone(hook.reason(command, SESSION, os.getpid()), command)
+        command = "kill -TERM %d 2>/dev/null || true; sleep 0; ps -p %d >/dev/null && echo up" % (pid, pid)
+        self.assertIsNone(hook.reason(command, SESSION, os.getpid()))
 
     def test_another_session_marked_only_by_its_task_file_is_named(self):
         self.tasks = Path("/private/tmp/claude-%d/test-kill-ask-%s/%s/tasks" % (os.getuid(), uuid.uuid4(), OTHER))
