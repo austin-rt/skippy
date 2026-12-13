@@ -23,9 +23,13 @@ from shell_words import (ASSIGNMENT, HEREDOC_MARKER, KEYWORDS, MAX_DEPTH, RUNNER
                          split_heredocs)
 
 DETACHERS = {"nohup", "disown", "setsid"}
-# A lone &: not part of &&, |&, >&, <&, &>, ;& or an escaped \&.
-BACKGROUND = re.compile(r"(?<![&>|<;\\])&(?![&>])")
-ARITHMETIC = re.compile(r"\$\(\((?:[^()]|\([^()]*\))*\)\)")
+# A lone &: not part of &&, |&, >&, <&, &> or ;&. Escaped pairs are blanked first, since \\& backgrounds and \& does not.
+BACKGROUND = re.compile(r"(?<![&>|<;])&(?![&>])")
+# $(( )) or a bare (( )), which bash and zsh parse as arithmetic even when it fails. <(( stays a process substitution.
+ARITHMETIC = re.compile(r"(?:\$|(?<![<>]))\(\((?:[^()]|\([^()]*\))*\)\)")
+ESCAPED = re.compile(r"\\.", re.S)
+# ${...}, such as ${x//&/and}. A substitution inside it is still read on its own by sources().
+EXPANSION = re.compile(r"\$\{[^{}]*\}")
 SOURCE_COMMANDS = {"source", "."}
 MAX_SCRIPT_BYTES = 200_000
 
@@ -103,6 +107,7 @@ def sources(line, cwd, depth=0):
 def detaches(code):
     """What in one piece of shell code leaves a process running after it ends, or None."""
     masked = blank_quotes(ARITHMETIC.sub(blank, code), blank_double=True)[0]
+    masked = EXPANSION.sub(blank, ESCAPED.sub(blank, masked))
     runs = list(commands(code))
     for words in runs:
         i = start_index(words)

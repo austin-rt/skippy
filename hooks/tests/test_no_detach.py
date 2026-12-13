@@ -21,6 +21,13 @@ class RefusesDetaching(unittest.TestCase):
     def test_an_ampersand_in_a_subshell_is_refused(self):
         self.assertEqual(decision("( vite preview > log 2>&1 & echo $! > server.pid )"), "deny")
 
+    def test_an_ampersand_after_an_escaped_backslash_is_refused(self):
+        self.assertEqual(decision("sleep 60 \\\\&"), "deny")
+
+    def test_an_ampersand_in_a_process_substitution_or_expansion_substitution_is_refused(self):
+        for command in ("cat <((sleep 60 &))", "echo ${x:-$(sleep 60 &)}"):
+            self.assertEqual(decision(command), "deny", command)
+
     def test_an_ampersand_between_commands_is_refused(self):
         self.assertEqual(decision("npx http-server out & sleep 2; curl -s localhost:8080"), "deny")
 
@@ -75,7 +82,11 @@ class LetsTheRestRun(unittest.TestCase):
             self.assertEqual(decision(command), "allow", command)
 
     def test_arithmetic_runs(self):
-        self.assertEqual(decision("echo $(( 6 & 3 ))"), "allow")
+        for command in ("echo $(( 6 & 3 ))", "(( x = 6 & 3 ))"):
+            self.assertEqual(decision(command), "allow", command)
+
+    def test_an_ampersand_in_a_parameter_expansion_runs(self):
+        self.assertEqual(decision("echo ${x//&/and}"), "allow")
 
     def test_an_ampersand_in_a_heredoc_fed_to_cat_runs(self):
         self.assertEqual(decision("cat > f.md <<'EOF'\nTesting & infra\nserver &\nEOF"), "allow")
