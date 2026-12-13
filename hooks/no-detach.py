@@ -5,8 +5,8 @@ A backgrounding & (not &&, |&, >&, &> or 2>&1), nohup, disown or setsid hands th
 exits, so no task holds it and only a kill stops it. The check reads the line, its $(...) substitutions, eval strings,
 bash, sh or zsh -c strings, heredocs fed to a shell, and a script the line runs that no git repository tracks, such as
 one written to a scratch folder. A repository's own scripts, ~/.claude's included, are reviewed in their pull requests
-or commits and run as written. A line or script that runs wait after its & passes, since the shell waits for its children
-before it ends.
+or commits and run as written. An & followed by a bare wait in the same subshell passes, since the shell
+waits for that job before it ends.
 
 Fails open: any exception exits 0 with no decision.
 """
@@ -24,9 +24,36 @@ from shell_words import (ASSIGNMENT, HEREDOC_MARKER, KEYWORDS, MAX_DEPTH, RUNNER
 DETACHERS = {"nohup", "disown", "setsid"}
 # A lone &: not part of &&, |&, >&, <&, &>, ;& or an escaped \&.
 BACKGROUND = re.compile(r"(?<![&>|<;\\])&(?![&>])")
+# wait with no arguments as a command of its own, which waits for every job its shell started.
+BARE_WAIT = re.compile(r"(?:^|(?<=[;&|\n(){}])|(?<=\bdo)|(?<=\bthen)|(?<=\belse))[ \t]*(wait)[ \t]*(?=$|[;&|\n)}])",
+                       re.M)
 ARITHMETIC = re.compile(r"\$\(\((?:[^()]|\([^()]*\))*\)\)")
 SOURCE_COMMANDS = {"source", "."}
 MAX_SCRIPT_BYTES = 200_000
+
+
+def depths(text):
+    """The parenthesis depth at each character of the text, a ( and its ) counted at the outer depth."""
+    level, depth = [], 0
+    for c in text:
+        if c == ")":
+            depth -= 1
+        level.append(depth)
+        if c == "(":
+            depth += 1
+    return level
+
+
+def waited(masked, level, at):
+    """Whether a bare wait follows the & at position at in the same subshell, so the shell waits for that job before
+    it ends. A wait with arguments waits only for the jobs it names, and a subshell's job outlives a wait outside it."""
+    for found in BARE_WAIT.finditer(masked, at + 1):
+        position = found.start(1)
+        if min(level[at:position + 1]) < level[at]:
+            return False
+        if level[position] == level[at]:
+            return True
+    return False
 
 
 def blank(match):
@@ -114,10 +141,9 @@ def detaches(code):
             j = command_index(words, DETACHERS)
             if j < len(words):
                 return os.path.basename(words[j])
-    if BACKGROUND.search(masked):
-        waits = any(start_index(w) < len(w) and w[start_index(w)] == "wait" for w in runs)
-        if not waits:
-            return "a backgrounding &"
+    level = depths(masked)
+    if any(not waited(masked, level, found.start()) for found in BACKGROUND.finditer(masked)):
+        return "a backgrounding &"
     return None
 
 

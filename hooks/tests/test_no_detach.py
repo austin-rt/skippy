@@ -48,6 +48,22 @@ class RefusesDetaching(unittest.TestCase):
     def test_an_ampersand_in_a_heredoc_fed_to_a_shell_is_refused(self):
         self.assertEqual(decision("bash <<'EOF'\nsleep 60 &\nEOF"), "deny")
 
+    def test_a_subshell_job_with_a_wait_outside_it_is_refused(self):
+        self.assertEqual(decision("( sleep 100 & ); wait"), "deny")
+
+    def test_a_wait_in_another_subshell_is_refused(self):
+        self.assertEqual(decision("( sleep 100 & ); ( wait )"), "deny")
+
+    def test_a_wait_in_a_nested_subshell_is_refused(self):
+        self.assertEqual(decision("sleep 100 & ( wait )"), "deny")
+
+    def test_a_wait_that_names_other_jobs_is_refused(self):
+        self.assertEqual(decision("sleep 100 & echo started; wait 999"), "deny")
+        self.assertEqual(decision("sleep 100 & sleep 1 & wait $!"), "deny")
+
+    def test_a_wait_before_the_job_is_refused(self):
+        self.assertEqual(decision("wait; sleep 100 &"), "deny")
+
     def test_zsh_ampersand_bang_is_refused(self):
         self.assertEqual(decision("sleep 60 &!"), "deny")
 
@@ -75,6 +91,7 @@ class LetsTheRestRun(unittest.TestCase):
     def test_jobs_that_are_waited_for_run(self):
         self.assertEqual(decision("a & b & wait"), "allow")
         self.assertEqual(decision("for f in a b; do convert $f & done; wait"), "allow")
+        self.assertEqual(decision("( a & b & wait ); echo both"), "allow")
 
     def test_an_ampersand_in_a_heredoc_fed_to_cat_runs(self):
         self.assertEqual(decision("cat > f.md <<'EOF'\nTesting & infra\nserver &\nEOF"), "allow")
