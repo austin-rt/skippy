@@ -144,6 +144,11 @@ class Ownership(unittest.TestCase):
         pid = self.start()
         self.assertIsNone(hook.reason('kill %d 2>/dev/null && echo "ended"' % pid, SESSION, os.getpid()))
 
+    def test_an_apostrophe_in_a_comment_or_heredoc_leaves_its_own_kill_running(self):
+        pid = self.start()
+        for command in ("# don't wait\nkill %d" % pid, "cat <<EOF\nit's done\nEOF\nkill %d" % pid):
+            self.assertIsNone(hook.reason(command, SESSION, os.getpid()), command)
+
     def test_another_session_marked_only_by_its_task_file_is_named(self):
         self.tasks = Path("/private/tmp/claude-%d/test-kill-ask-%s/%s/tasks" % (os.getuid(), uuid.uuid4(), OTHER))
         self.tasks.mkdir(parents=True)

@@ -27,7 +27,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from plain_ask import hold  # noqa: E402
-from shell_words import ASSIGNMENT, KEYWORDS, blank_quotes, command_index, expanded  # noqa: E402
+from shell_words import (  # noqa: E402
+    ASSIGNMENT, HEREDOC_MARKER, KEYWORDS, blank_quotes, command_index, expanded, split_heredocs)
 
 KILLERS = {"kill", "pkill", "killall"}
 PID = re.compile(r"[1-9][0-9]*")
@@ -100,8 +101,10 @@ def kills(command):
 
 def unquoted(command):
     """The command with every quoted span and backslash escape blanked to underscores, so a quoted or escaped `;`
-    or `>` reads as a word, the way the shell passes it to kill, and not as an operator that ends the kill."""
-    return re.sub(r"\\.", "__", blank_quotes(command, blank_double=True, fill="_")[0], flags=re.S)
+    or `>` reads as a word, the way the shell passes it to kill, and not as an operator that ends the kill. Comments
+    and heredoc bodies go first, as the first read drops them, so an apostrophe in one opens no quote."""
+    kept = HEREDOC_MARKER.sub(lambda m: "_" * len(m.group(0)), split_heredocs(command)[0])
+    return re.sub(r"\\.", "__", blank_quotes(kept, blank_double=True, fill="_")[0], flags=re.S)
 
 
 def processes():
