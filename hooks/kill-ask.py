@@ -2,7 +2,8 @@
 """PreToolUse guard: a session ends its own processes by pid, and every other kill waits for the user at a prompt.
 
 A Bash call whose every kill is `kill [-SIGNAL | -s SIGNAL | -n NUMBER] <pid> ...`, with literal positive pids that are
-all this session's own, on a plain line (no quotes, escapes, comments, substitutions, heredocs or globs, so the shell
+all this session's own, on a plain line (no quotes, escapes, comments, substitutions, heredocs, globs or
+redirections, so the shell
 reads it exactly as the hook does), runs. A pid is the session's own when both hold:
 
 1. It carries the session's mark: its environment has CLAUDE_CODE_SESSION_ID equal to the hook's session_id, or its
@@ -32,14 +33,10 @@ from shell_words import ASSIGNMENT, KEYWORDS, command_index, commands, expanded 
 
 KILLERS = {"kill", "pkill", "killall"}
 PID = re.compile(r"[1-9][0-9]*")
-# A redirection word: one that names its target (2>/dev/null) or one whose target is the next word (2> file).
-REDIRECT_WITH_TARGET = re.compile(r"\d*(?:>>?|<|&>)\S+")
-REDIRECT_ALONE = re.compile(r"\d*(?:>>?|<|&>)")
 SIGNAL_NAMES = {s.name[3:] for s in signal.Signals}
-# The characters of a line the hook lets a kill run from: words, assignments, paths and the ; & | > operators.
-PLAIN = re.compile(r"[A-Za-z0-9 \t\n_\-./:,+@=~;&|>]*")
-# 2>&1 and &> copy a descriptor, and the & in them would split the line where the shell does not.
-DESCRIPTOR_COPY = re.compile(r">&|&>")
+# The characters of a line the hook lets a kill run from: words, assignments, paths and the ; & | operators. A > is
+# left out: zsh passes the digits before it to kill as a pid, and the shared parser keeps it inside a word.
+PLAIN = re.compile(r"[A-Za-z0-9 \t\n_\-./:,+@=~;&|]*")
 CTL_KERN, KERN_PROCARGS2 = 1, 49
 
 
@@ -66,19 +63,6 @@ def kill_pids(args):
     return [int(a) for a in args]
 
 
-def without_redirections(words):
-    """The words with each redirection and its target left out."""
-    kept, skip = [], False
-    for word in words:
-        if skip:
-            skip = False
-        elif REDIRECT_ALONE.fullmatch(word):
-            skip = True
-        elif not REDIRECT_WITH_TARGET.fullmatch(word):
-            kept.append(word)
-    return kept
-
-
 def kills(command):
     """Each kill the command runs as ("pids", [pid, ...]), or ("hold", reason) for one only the user can let run."""
     for words in expanded(command):
@@ -86,7 +70,7 @@ def kills(command):
         if j >= len(words) or os.path.basename(words[j].lstrip("=")) not in KILLERS:
             continue
         name = os.path.basename(words[j].lstrip("="))
-        args = without_redirections(words[j + 1:])
+        args = words[j + 1:]
         # kill -0 delivers no signal: it only checks that the process exists.
         if name == "kill" and args[:1] == ["-0"]:
             continue
@@ -105,10 +89,10 @@ def kills(command):
 
 def plain(command):
     """Why a line the hook would let run is not plain enough to read for certain, or None. On a plain line, one
-    with no quotes, escapes, comments, substitutions, heredocs, globs or descriptor copies, the shell splits words
+    with no quotes, escapes, comments, substitutions, heredocs, globs or redirections, the shell splits words
     and commands exactly as shell_words does, and every kill runs as the command word itself."""
-    if not PLAIN.fullmatch(command) or DESCRIPTOR_COPY.search(command):
-        return "the line has quotes, escapes, comments, substitutions, globs or descriptor copies, and only a plain line is read for a kill it lets run"
+    if not PLAIN.fullmatch(command):
+        return "the line has quotes, escapes, comments, substitutions, globs or redirections, and only a plain line is read for a kill it lets run"
     for words in commands(command):
         start = 0
         while start < len(words) and (words[start] in KEYWORDS or ASSIGNMENT.match(words[start])):
@@ -218,12 +202,12 @@ def reason(command, session_id, claude_pid=None, table=None):
     found = list(kills(command))
     if not found:
         return None
-    held = next((why for kind, why in found if kind == "hold"), None)
-    if held:
-        return held
     not_plain = plain(command)
     if not_plain:
         return not_plain
+    held = next((why for kind, why in found if kind == "hold"), None)
+    if held:
+        return held
     if not session_id:
         return "the hook was given no session id"
     try:

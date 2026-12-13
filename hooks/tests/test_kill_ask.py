@@ -31,8 +31,9 @@ class Parsing(unittest.TestCase):
         for command in ("kill -9 123", "kill -TERM 123", "kill -SIGTERM 123", "kill -s TERM 123", "kill -n 9 123"):
             self.assertEqual(parsed(command), [("pids", [123])], command)
 
-    def test_a_redirection_is_not_a_pid(self):
-        self.assertEqual(parsed("kill 123 2>/dev/null || true"), [("pids", [123])])
+    def test_operators_end_a_kill(self):
+        self.assertEqual(parsed("kill 123 || true && kill 456 | cat & kill 789"),
+                         [("pids", [123]), ("pids", [456]), ("pids", [789])])
 
     def test_each_kill_of_the_line_is_read(self):
         self.assertEqual(parsed("kill 1234; sleep 1; kill -9 5678"), [("pids", [1234]), ("pids", [5678])])
@@ -68,7 +69,8 @@ class Parsing(unittest.TestCase):
                         "kill 111 \\\n 222", "bash -c 'kill 111'", 'kill 111; echo "ended"', "# note\nkill 111",
                         "kill 111; echo a\\ #; kill 222", "kill 111; echo $(true)#; kill 222",
                         "kill 111\ncat <<E\\OF\nx\nEOF\nkill 222", "kill 111; ls 2*", "kill 111 2>&1 222",
-                        "kill 111 &> 222"):
+                        "kill 111 &> 222", "kill 111 2>/dev/null", "kill 111 222>/dev/null",
+                        "kill 111 >| x 222", "kill 111; kill>x 222"):
             self.assertIn("only a plain line", hook.reason(command, SESSION, os.getpid(), table={}), command)
 
     def test_kill_past_a_command_word_is_held(self):
@@ -148,9 +150,9 @@ class Ownership(unittest.TestCase):
         own, other = self.start(), self.start(session=OTHER)
         self.assertIn(OTHER, hook.reason("kill %d %d" % (own, other), SESSION, os.getpid()))
 
-    def test_a_plain_line_with_redirections_and_operators_leaves_its_own_kill_running(self):
+    def test_a_plain_line_with_operators_leaves_its_own_kill_running(self):
         pid = self.start()
-        command = "kill -TERM %d 2>/dev/null || true; sleep 0; ps -p %d >/dev/null && echo up" % (pid, pid)
+        command = "kill -TERM %d || true; sleep 0; ps -p %d && echo up" % (pid, pid)
         self.assertIsNone(hook.reason(command, SESSION, os.getpid()))
 
     def test_another_session_marked_only_by_its_task_file_is_named(self):
