@@ -179,8 +179,12 @@ def scoped_rules(home):
     return out
 
 
-def codex_agent(text, name):
+def codex_agent(text, name, home=Path.home()):
+    """Codex has no hook to add a profile's `extends` file at session start, so the file goes in ahead of the body."""
     fields, body = frontmatter(text)
+    if fields.get("extends"):
+        core = Path(re.sub(r"^~", str(home), fields["extends"]))
+        body = core.read_text().strip() + "\n\n" + body.strip()
     return "\n".join([
         "# Written by ~/.claude/agent-layer/sync.py from ~/.claude/agents/%s.md. Change it there." % name,
         "name = %s" % json.dumps(fields.get("name", name)),
@@ -321,7 +325,7 @@ def expected(home):
         {"name": "ada", "description": "the user's own subagents for Cursor. " + WRITTEN_BY}, indent=2) + "\n")}
     out.update({path: Link(home / target) for path, target in LINKS.items()})
     for path in sorted((claude / "agents").glob("*.md")):
-        out[".codex/agents/%s.toml" % path.stem] = File(codex_agent(path.read_text(), path.stem))
+        out[".codex/agents/%s.toml" % path.stem] = File(codex_agent(path.read_text(), path.stem, home))
     out.update(scoped_rules(home))
     out[".codex/hooks.json"] = File(json.dumps(codex_hooks(home), indent=2) + "\n")
     for path, config in translated_hooks(home).items():

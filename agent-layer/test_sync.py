@@ -78,6 +78,12 @@ class Instructions(Home):
         agent = tomllib.loads(sync.codex_agent((self.home / ".claude/agents/locate.md").read_text(), "locate"))
         self.assertEqual(agent, {"name": "locate", "description": "Finds things", "developer_instructions": "Body.\n"})
 
+    def test_a_codex_agent_carries_the_file_its_profile_extends_ahead_of_its_body(self):
+        self.put(".claude/roles/core.md", "# Core\n")
+        text = "---\nname: spike\ndescription: d\nextends: ~/.claude/roles/core.md\n---\n# Spike\n"
+        agent = tomllib.loads(sync.codex_agent(text, "spike", self.home))
+        self.assertEqual(agent["developer_instructions"], "# Core\n\n# Spike\n")
+
 
 class ScopedRules(Home):
     SCOPED = "---\npaths:\n  - \"**/*.test.ts\"\n  - '**/e2e/**'\n---\n# Tests only\n"
