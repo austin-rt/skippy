@@ -145,9 +145,9 @@ run ends:
     SIM=<udid>; rm -f /tmp/idb/${SIM}_companion.sock; mkdir -p /tmp/idb
     idb_companion --udid "$SIM" --grpc-domain-sock /tmp/idb/${SIM}_companion.sock
 
-Wait for its socket before the first tap:
+Wait for its socket before the first tap. The wait is its own Bash call, so it sets `SIM` again, and it fails after 30 seconds when the companion died on start (read the companion task's output):
 
-    until [ -S /tmp/idb/${SIM}_companion.sock ]; do sleep 1; done
+    SIM=<udid>; for i in $(seq 30); do [ -S /tmp/idb/${SIM}_companion.sock ] && break; sleep 1; done; [ -S /tmp/idb/${SIM}_companion.sock ]
 
 ### Coordinates: idb takes POINTS, screenshots are PIXELS
 
