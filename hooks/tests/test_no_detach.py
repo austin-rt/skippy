@@ -61,6 +61,15 @@ class RefusesDetaching(unittest.TestCase):
         self.assertEqual(decision("sleep 100 & echo started; wait 999"), "deny")
         self.assertEqual(decision("sleep 100 & sleep 1 & wait $!"), "deny")
 
+    def test_a_wait_the_shell_can_skip_is_refused(self):
+        for command in ("sleep 100 & false || wait", "server & sleep 3 && curl -sf localhost:8080 && wait",
+                        "sleep 100 & if true; then wait; fi", "sleep 100 & echo x | wait"):
+            self.assertEqual(decision(command), "deny", command)
+
+    def test_a_wait_in_a_case_branch_is_refused(self):
+        self.assertEqual(decision("sleep 100 & ( case x in a) wait;; esac )"), "deny")
+        self.assertEqual(decision("sleep 100 & ( case x in a) ;; esac; wait )"), "deny")
+
     def test_a_wait_before_the_job_is_refused(self):
         self.assertEqual(decision("wait; sleep 100 &"), "deny")
 

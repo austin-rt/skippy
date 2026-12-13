@@ -24,9 +24,9 @@ from shell_words import (ASSIGNMENT, HEREDOC_MARKER, KEYWORDS, MAX_DEPTH, RUNNER
 DETACHERS = {"nohup", "disown", "setsid"}
 # A lone &: not part of &&, |&, >&, <&, &>, ;& or an escaped \&.
 BACKGROUND = re.compile(r"(?<![&>|<;\\])&(?![&>])")
-# wait with no arguments as a command of its own, which waits for every job its shell started.
-BARE_WAIT = re.compile(r"(?:^|(?<=[;&|\n(){}])|(?<=\bdo)|(?<=\bthen)|(?<=\belse))[ \t]*(wait)[ \t]*(?=$|[;&|\n)}])",
-                       re.M)
+# wait with no arguments as a command of its own that always runs: after ;, a newline, a lone &, ( or {, or do, never
+# behind && or ||, in a pipeline or in an if or case branch, which the shell can skip.
+BARE_WAIT = re.compile(r"(?:^|(?<=[;\n({])|(?<=[^&]&)|(?<=\bdo))[ \t]*(wait)[ \t]*(?=$|[;&\n)}])", re.M)
 ARITHMETIC = re.compile(r"\$\(\((?:[^()]|\([^()]*\))*\)\)")
 SOURCE_COMMANDS = {"source", "."}
 MAX_SCRIPT_BYTES = 200_000
@@ -46,7 +46,10 @@ def depths(text):
 
 def waited(masked, level, at):
     """Whether a bare wait follows the & at position at in the same subshell, so the shell waits for that job before
-    it ends. A wait with arguments waits only for the jobs it names, and a subshell's job outlives a wait outside it."""
+    it ends. A wait with arguments waits only for the jobs it names, and a subshell's job outlives a wait outside it.
+    Unbalanced parentheses, such as a case pattern's ), leave the subshells unknown, and no wait counts."""
+    if masked.count("(") != masked.count(")"):
+        return False
     for found in BARE_WAIT.finditer(masked, at + 1):
         position = found.start(1)
         if min(level[at:position + 1]) < level[at]:
