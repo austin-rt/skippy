@@ -51,12 +51,12 @@ class RefusesDetaching(unittest.TestCase):
     def test_a_command_inside_arithmetic_is_read(self):
         for command in ("echo $(( $(true; sleep 60 &) + 1 ))", "echo $(( ${ sleep 60 & } + 1 ))",
                         'echo "$(( ${ sleep 60 & } + 1 ))"', "(( ${a[$(sleep 60 &)]} ))",
-                        "echo $(( ${a[$(sleep 60 &)]} ))"):
+                        "echo $(( ${a[$(sleep 60 &)]} ))", "echo $(( sleep 60 & ${x-$y)} ))"):
             self.assertEqual(decision(command), "deny", command)
 
     def test_an_ampersand_in_a_substitution_in_an_unquoted_heredoc_is_refused(self):
         for command in ("cat <<EOF\n$(sleep 60 &)\nEOF", "cat <<EOF\n${ sleep 60 & }\nEOF",
-                        "cat <<EOF\n$(( a & b )) $(sleep 60 &)\nEOF"):
+                        "cat <<EOF\n$(( a & b )) $(sleep 60 &)\nEOF", "cat <<EOF\n$(( sleep 60 & ${x-)} ))\nEOF"):
             self.assertEqual(decision(command), "deny", command)
 
     def test_an_ampersand_after_a_pid_and_brace_is_refused(self):

@@ -28,7 +28,7 @@ BACKGROUND = re.compile(r"(?<![&>|<;])&(?![&>])")
 # An arithmetic span is blanked only when it holds nothing that can run a command: names, numbers, operators,
 # whitespace, a line continuation, $name, $$ or ${name...}. Anything else, such as $( ${ cmd; } a backtick or a quote,
 # keeps it as written.
-PLAIN = r"(?:[\w\s+\-*/%<>=!&|^~?:,.;#\[\]]|\\\n|\$[\w#?@*!$-]|\$\{[\w#!@*?-](?:[^{}$`'\"\\\n]|\$[\w#?@*!-])*\})"
+PLAIN = r"(?:[\w\s+\-*/%<>=!&|^~?:,.;#\[\]]|\\\n|\$[\w#?@*!$-]|\$\{[\w#!@*?-](?:[^{}()$`'\"\\\n]|\$[\w#?@*!-])*\})"
 ARITHMETIC = re.compile(r"\$\(\((?:%s|\(%s*\))*\)\)" % (PLAIN, PLAIN))
 # A bare (( )) outside quotes, which bash and zsh parse as arithmetic even when it fails. <(( stays a process substitution.
 BARE_ARITHMETIC = re.compile(r"(?<![<>$])\(\((?:%s|\(%s*\))*\)\)" % (PLAIN, PLAIN))
