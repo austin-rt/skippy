@@ -25,16 +25,17 @@ from shell_words import (ASSIGNMENT, HEREDOC_MARKER, KEYWORDS, MAX_DEPTH, RUNNER
 DETACHERS = {"nohup", "disown", "setsid"}
 # A lone &: not part of &&, |&, >&, <&, &> or ;&. Escaped pairs are blanked first, since \\& backgrounds and \& does not.
 BACKGROUND = re.compile(r"(?<![&>|<;])&(?![&>])")
-# Arithmetic spans are blanked only when their body is plain: no quote, backslash, backtick, ; or newline. A span with
-# any of them is left as written, so a lookalike can never hide a real & and the call is refused instead.
-PLAIN = r"[^()'\"\\`;\n]"
+# Arithmetic spans are blanked only when their body is plain: no quote, backtick or backslash but a line continuation.
+# A span with any of them is left as written, so a lookalike can never hide a real & and the call is refused instead.
+PLAIN = r"(?:[^()'\"\\`]|\\\n)"
 ARITHMETIC = re.compile(r"\$\(\((?:%s|\(%s*\))*\)\)" % (PLAIN, PLAIN))
 # A bare (( )) outside quotes, which bash and zsh parse as arithmetic even when it fails. <(( stays a process substitution.
 BARE_ARITHMETIC = re.compile(r"(?<![<>$])\(\((?:%s|\(%s*\))*\)\)" % (PLAIN, PLAIN))
 ESCAPED = re.compile(r"\\.", re.S)
-# ${...}, such as ${x//&/and}, where $$ does not swallow the $. bash 5.3 runs ${ cmd; } and ${| cmd; } as commands, so a
-# brace followed by a space or | is not blanked. A substitution inside one is read on its own by sources().
-EXPANSION = re.compile(r"(?<!\$)(?:\$\$)*\$\{(?![\s|])[^{}]*\}")
+# ${...}, such as ${x//&/and}, where $$ does not swallow the $.
+EXPANSION = re.compile(r"(?<!\$)(?:\$\$)*\$\{[^{}]*\}")
+# The command inside bash 5.3's ${ cmd; } or ${| cmd; }, read on its own like a $(...), even within double quotes.
+COMMAND_EXPANSION = re.compile(r"\$\{[\s|]((?:[^{}]|\{[^{}]*\})*)\}")
 SOURCE_COMMANDS = {"source", "."}
 MAX_SCRIPT_BYTES = 200_000
 
@@ -91,6 +92,8 @@ def sources(line, cwd, depth=0):
     for found in SUBSTITUTION.finditer(masked):
         start, stop = found.span(1) if found.group(1) is not None else found.span(2)
         yield from sources(restore_heredocs(kept[start:stop], bodies), cwd, depth + 1)
+    for found in COMMAND_EXPANSION.finditer(masked):
+        yield from sources(restore_heredocs(kept[found.start(1):found.end(1)], bodies), cwd, depth + 1)
     for words in commands(kept):
         j = command_index(words, SHELLS | {"eval"})
         name = os.path.basename(words[j]) if j < len(words) else ""

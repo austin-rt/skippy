@@ -46,7 +46,8 @@ class RefusesDetaching(unittest.TestCase):
         self.assertEqual(decision("echo $${x ; sleep 60 & echo }"), "deny")
 
     def test_an_ampersand_in_a_bash_command_expansion_is_refused(self):
-        for command in ("echo ${ sleep 60 & }", "echo ${| sleep 60 & REPLY=x; }"):
+        for command in ("echo ${ sleep 60 & }", "echo ${| sleep 60 & REPLY=x; }", 'echo "${ sleep 60 & }"',
+                        'echo "${| sleep 60 & REPLY=x; }"', 'echo "${x:-${ sleep 60 & }}"', "echo ${ nohup sleep 60; }"):
             self.assertEqual(decision(command), "deny", command)
 
     def test_an_ampersand_between_commands_is_refused(self):
@@ -103,7 +104,9 @@ class LetsTheRestRun(unittest.TestCase):
             self.assertEqual(decision(command), "allow", command)
 
     def test_arithmetic_runs(self):
-        for command in ("echo $(( 6 & 3 ))", 'echo "$(( 6 & 3 ))"', "echo $$$(( 6 & 3 ))", "(( x = 6 & 3 ))"):
+        for command in ("echo $(( 6 & 3 ))", 'echo "$(( 6 & 3 ))"', "echo $$$(( 6 & 3 ))", "(( x = 6 & 3 ))",
+                        "echo $(( 6 &\n3 ))", "echo $(( 6 & \\\n3 ))",
+                        "for (( i=0; (i & 4) == 0 && i<2; i++ )); do echo $i; done"):
             self.assertEqual(decision(command), "allow", command)
 
     def test_an_ampersand_in_a_parameter_expansion_runs(self):
