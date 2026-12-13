@@ -29,6 +29,8 @@ the `ux-flowchart` skill's step 2 says.
 Confirm the app is running and serving the change before delegating (for web,
 `lsof -iTCP:<port> -sTCP:LISTEN`). If the user runs the dev server and it is
 down, ask them to start it and stop. Never start or kill a server the user runs.
+A server the run needs that nobody runs starts as its own Bash call with
+`run_in_background` and stops with TaskStop as soon as the run ends.
 
 ## Step 2. Delegate the testing, keep the fixing
 
@@ -58,8 +60,11 @@ tester to:
   events, inject cookies or storage, or call the API to set up, skip a step of
   or check state in a UI check. Test an endpoint or a service with no screen with requests to the
   running service.
-- Stay read-only on the repo: no edits, no git writes, no builds, no starting or
-  stopping processes. Leave existing data alone unless the check needs one new
+- Stay read-only on the repo: no edits, no git writes, no builds, and no starting
+  or stopping processes except what the brief tells it to start. A server,
+  Metro, an idb companion or an emulator it starts runs as its own Bash call
+  with `run_in_background`, and before its report it stops each with TaskStop
+  and shuts down a simulator it booted. Leave existing data alone unless the check needs one new
   record, then name it after the change and report it as residue.
 - Never enter credentials. A login screen with no session is BLOCKED.
 - Retry a failing step at most twice and never work around a failure to get a pass.
@@ -115,24 +120,34 @@ no code change until the user replies.
 ### Boot and launch
 
     SIM=$(xcrun simctl list devices available | grep "iPhone 17 Pro Max" | grep -oE "[0-9A-F-]{36}" | head -1)
-    xcrun simctl boot "$SIM" 2>/dev/null
+    xcrun simctl boot "$SIM"
     xcrun simctl status_bar "$SIM" override --time "9:41" \
       --cellularBars 4 --wifiBars 3 --batteryState charged --batteryLevel 100
     xcrun simctl launch "$SIM" <bundle.id>
+
+`simctl boot` answers "Unable to boot device in current state: Booted" for a
+device that was already up, and the run leaves that one as it was. A device the
+run booted shuts down as soon as the run ends: `xcrun simctl shutdown "$SIM"`.
 
 `status_bar override` is required for App Store screenshots and makes any
 screenshot diff stable. For anything location-driven:
 
     xcrun simctl location "$SIM" set 37.7749,-122.4194
 
-### Start the idb companion explicitly
+### Start the idb companion as a task
 
-`idb ui tap` fails with "Connection refused" if no companion owns the UDID:
+`idb ui tap` fails with "Connection refused" if no companion owns the UDID.
+`pgrep -f "idb_companion --udid $SIM"` prints the pid of one that does, and the
+run uses it. When it prints nothing, start one as its own Bash call with
+`run_in_background`, so it is a task, and stop it with TaskStop as soon as the
+run ends:
 
-    pkill -f "idb_companion --udid $SIM"; rm -f /tmp/idb/${SIM}_companion.sock; mkdir -p /tmp/idb
-    nohup idb_companion --udid "$SIM" \
-      --grpc-domain-sock /tmp/idb/${SIM}_companion.sock > /tmp/idb-companion.log 2>&1 &
-    sleep 5
+    SIM=<udid>; rm -f /tmp/idb/${SIM}_companion.sock; mkdir -p /tmp/idb
+    idb_companion --udid "$SIM" --grpc-domain-sock /tmp/idb/${SIM}_companion.sock
+
+Wait for its socket before the first tap:
+
+    until [ -S /tmp/idb/${SIM}_companion.sock ]; do sleep 1; done
 
 ### Coordinates: idb takes POINTS, screenshots are PIXELS
 
@@ -163,8 +178,9 @@ Crop the region under test and read that, rather than a full screenshot:
     from PIL import Image
     Image.open('/tmp/s.png').crop((30,1060,800,1220)).save('/tmp/crop.png')"
 
-For Expo dev builds, Metro must be running (`npx expo start --port 8081`) and a
-dev build installed. Relaunch the app to pick up a change if Fast Refresh missed it.
+For Expo dev builds, Metro must be running (`npx expo start --port 8081`, as its
+own Bash call with `run_in_background`, stopped with TaskStop once the run ends)
+and a dev build installed. Relaunch the app to pick up a change if Fast Refresh missed it.
 
 ---
 
@@ -176,6 +192,10 @@ dev build installed. Relaunch the app to pick up a change if Fast Refresh missed
     adb shell input text "hello"
     adb shell input swipe <x1> <y1> <x2> <y2> 300
     adb exec-out screencap -p > /tmp/a.png
+
+An emulator the run starts (`emulator -avd <name>`) runs as its own Bash call
+with `run_in_background` and stops with TaskStop as soon as the run ends. One
+`adb devices` already listed is left running.
 
 Find elements without guessing pixels — **but only if the app labels them**:
 
