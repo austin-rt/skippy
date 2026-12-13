@@ -72,5 +72,5 @@ One flowchart per feature. The local run builds it, and dev and prod each put th
 ## Prod
 
 - A full flow and regression run on prod may send messages, where the flow needs it. Each message a prod run sends needs the developer's go first, and goes only to the fixed test addresses.
-- It ends with a cleanup step. Check that every record the run opened behaved right, then close them so the staff who work that queue never see them. Deleting one needs the developer's go.
+- It ends with a cleanup step. Check that every record the run opened behaved right, then close them so the staff who work that queue never see them.
 - Test traffic uses fixed test addresses, made as aliases of one address the team owns, so it can be routed apart from real customers. That routing must exist before a prod pass. These addresses are the one exception to made-up emails.
