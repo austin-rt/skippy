@@ -28,13 +28,13 @@ BACKGROUND = re.compile(r"(?<![&>|<;])&(?![&>])")
 # An arithmetic span is blanked only when it holds nothing that can run a command: names, numbers, operators,
 # whitespace, a line continuation, $name, $$ or ${name...}. Anything else, such as $( ${ cmd; } a backtick or a quote,
 # keeps it as written.
-PLAIN = r"(?:[\w\s+\-*/%<>=!&|^~?:,.;#\[\]]|\\\n|\$[\w#?@*!$-]|\$\{[\w#!@*?-][^{}$`'\"\\\n]*\})"
+PLAIN = r"(?:[\w\s+\-*/%<>=!&|^~?:,.;#\[\]]|\\\n|\$[\w#?@*!$-]|\$\{[\w#!@*?-](?:[^{}$`'\"\\\n]|\$[\w#?@*!-])*\})"
 ARITHMETIC = re.compile(r"\$\(\((?:%s|\(%s*\))*\)\)" % (PLAIN, PLAIN))
 # A bare (( )) outside quotes, which bash and zsh parse as arithmetic even when it fails. <(( stays a process substitution.
 BARE_ARITHMETIC = re.compile(r"(?<![<>$])\(\((?:%s|\(%s*\))*\)\)" % (PLAIN, PLAIN))
 ESCAPED = re.compile(r"\\.", re.S)
 # ${name...}, such as ${x//&/and}, where $$ does not swallow the $.
-EXPANSION = re.compile(r"(?<!\$)(?:\$\$)*\$\{[^{}$`\n]*\}")
+EXPANSION = re.compile(r"(?<!\$)(?:\$\$)*\$\{(?:[^{}$`\n]|\$[\w#?@*!-])*\}")
 # bash 5.3's ${ cmd; } or ${| cmd; }. No pattern can find where it ends, so the rest of the code after it is read as its
 # own piece.
 COMMAND_EXPANSION = re.compile(r"(?<!\$)(?:\$\$)*\$\{[\s|]")
@@ -98,7 +98,7 @@ def sources(line, cwd, depth=0):
         yield from sources(restore_heredocs(kept[found.end():], bodies), cwd, depth + 1)
     # The shell runs substitutions in a heredoc body whose delimiter is unquoted, quotes in it included.
     for body in (b for b in bodies if not b.quoted):
-        plain = ESCAPED.sub(blank, body)
+        plain = ESCAPED.sub(blank, ARITHMETIC.sub(blank, body))
         for found in SUBSTITUTION.finditer(plain):
             start, stop = found.span(1) if found.group(1) is not None else found.span(2)
             yield from sources(body[start:stop], cwd, depth + 1)
