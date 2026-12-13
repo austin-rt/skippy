@@ -43,6 +43,41 @@ check "stacks under the old lock move to their session's record" "$(run $$ "true
 reset; mkdir -p "$t/lock"; echo $other > "$t/lock/pid"; echo $other > "$t/lock/run"
 check "a command waits while another command holds the lock" "$(run $$ true)" 3
 
+lockstate() { [ -d "$t/lock" ] && echo held || echo free; }
+reset; mkdir -p "$t/lock"
+check "an empty lock left by a holder that died is reclaimed" "$(run $$ true)$(lockstate)" 0free
+
+reset; mkdir -p "$t/lock"; echo $other > "$t/lock/pid"; echo "a build" > "$t/lock/what"
+check "a lock with no run file is reclaimed though its session lives" "$(run $$ true)$(lockstate)" 0free
+
+reset; mkdir -p "$t/lock"; echo 999999 > "$t/lock/run"
+check "a lock whose run names a dead process is reclaimed" "$(run $$ true)$(lockstate)" 0free
+
+reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"; echo "Thu Jan  1 00:00:00 1970" > "$t/lock/start"
+check "a lock whose run pid now belongs to another process is reclaimed" "$(run $$ true)$(lockstate)" 0free
+
+reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"; LC_ALL=C TZ=UTC ps -o lstart= -p $other > "$t/lock/start"
+check "a live holder's lock is not taken" "$(run $$ true)$(lockstate)" 3held
+
+reset; TZ=UTC HEAVY_SESSION=$other bash "$here/heavy-run.sh" "sleep 3" >/dev/null 2>&1 & holder=$!
+until [ -s "$t/lock/run" ]; do sleep 0.1; done
+check "a waiter in another time zone does not take a live holder's lock" "$(TZ=Asia/Tokyo run $$ true)" 3
+wait $holder
+
+# A process that takes the guard and an empty lock the way take_lock does, then runs $1 while it still holds the guard.
+holding() {
+  rm -f "$t/lock.taken"
+  bash -c 'exec 9>>"$1.guard"; perl -MFcntl=:flock -e "open(my \$f, q(>&=), 9) or exit 1; flock(\$f, LOCK_EX) or exit 1"
+    mkdir "$1"; : > "$1.taken"; eval "$2"' _ "$t/lock" "$1" &
+  until [ -e "$t/lock.taken" ]; do sleep 0.1; done
+}
+reset; holding "sleep 2; echo $other > $t/lock/run; LC_ALL=C TZ=UTC ps -o lstart= -p $other > $t/lock/start"
+check "a lock still being written by its holder is not reclaimed" "$(run $$ true)$(lockstate)" 3held
+wait $!
+
+reset; holding "exec sleep 300"; kill -9 $!
+check "a holder killed before it writes the lock does not stop the queue" "$(run $$ true)$(lockstate)" 0free
+
 reset; mkdir -p "$t/bin"; printf '#!/bin/bash\necho 1\n' > "$t/bin/adb"; chmod +x "$t/bin/adb"
 check "an emulator launch returns once it boots and is recorded against its session" \
   "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel"; cat "$t/held/$$")" "0emulator emulator-5554"
@@ -101,7 +136,7 @@ check "a short job frees the lock when it ends" "$(run $$ "true"; [ -d "$t/lock"
 sleep 300 & queued=$!; trap 'kill $other $third $queued 2>/dev/null; rm -rf "$t"' EXIT
 ticket() {  # pid session device [start time], the start time read from the pid when not given
   mkdir -p "$t/lock.waiting"
-  printf '%s %s\n%s\n%s\n' "$2" "$3" "waiting command" "${4-$(ps -o lstart= -p "$1")}" > "$t/lock.waiting/1000000000.000000.$1"
+  printf '%s %s\n%s\n%s\n' "$2" "$3" "waiting command" "${4-$(LC_ALL=C TZ=UTC ps -o lstart= -p "$1")}" > "$t/lock.waiting/1000000000.000000.$1"
 }
 reset() { rm -rf "$t/lock" "$t/lock.waiting" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
 tickets() { ls "$t/lock.waiting" 2>/dev/null | wc -l | tr -d ' '; }

@@ -39,6 +39,8 @@ session_pid() {
 me=${HEAVY_SESSION:-$(session_pid)}
 mine=$held/$me
 alive() { [ -n "$1" ] && ps -p "$1" >/dev/null 2>&1; }
+# A process's start time, the same whatever time zone and locale the reader runs in.
+started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null; }
 # What can stay up once its command ends: running compose projects and booted simulators, one per line.
 running_stacks() {
   if [ -n "${HEAVY_STACKS:-}" ]; then sort "$HEAVY_STACKS" 2>/dev/null; return; fi
@@ -46,7 +48,17 @@ running_stacks() {
     xcrun simctl list devices booted 2>/dev/null | sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/simulator \1/p'
     adb devices 2>/dev/null | awk '$1 ~ /^emulator-[0-9]+$/ {print "emulator " $1}'; } | sort
 }
-free_lock() { rm -f "$lock/pid" "$lock/run" "$lock/what" "$lock/stacks"; rmdir "$lock" 2>/dev/null; }
+free_lock() { rm -f "$lock/pid" "$lock/run" "$lock/start" "$lock/what" "$lock/stacks"; rmdir "$lock" 2>/dev/null; }
+# The lock folder is taken, freed and reclaimed only under this flock, which the kernel releases when its holder dies, so a
+# folder seen under it with no live run was abandoned part way, and no reclaim acts on a reading another process outdated.
+guard() { exec 9>>"$lock.guard"; perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX) or exit 1'; }
+unguard() { exec 9>&-; }
+# The lock's run is alive and is the process that took the lock, not a later one given its pid. A lock written before
+# the start file existed has only its pid to go on.
+holder_alive() {
+  local run start; run=$(cat "$lock/run" 2>/dev/null); start=$(cat "$lock/start" 2>/dev/null)
+  alive "$run" && { [ -z "$start" ] || [ "$(started "$run")" = "$start" ]; }
+}
 
 compose='(docker[[:space:]]+compose|docker-compose)([[:space:]]|$)'
 kind=plain
@@ -84,7 +96,7 @@ fi
 if [ -s "$lock/stacks" ]; then
   owner=$(cat "$lock/pid" 2>/dev/null)
   [ -n "$owner" ] && { cat "$lock/stacks" "$held/$owner" 2>/dev/null | sort -u > "$held/$owner.tmp"; mv "$held/$owner.tmp" "$held/$owner"; }
-  rm -f "$lock/stacks"; alive "$(cat "$lock/run" 2>/dev/null)" || free_lock
+  rm -f "$lock/stacks"
 fi
 
 # Records whose session ended, and a lock whose command's script died.
@@ -99,11 +111,10 @@ clear_stale() {
   done
   for f in "$waiting"/*; do  # a dead waiter's pid can be reused, so a live one must still have the start time it wrote
     [ -f "$f" ] || continue
-    p=$(ps -o lstart= -p "${f##*.}" 2>/dev/null); [ -n "$p" ] && [ "$p" = "$(sed -n 3p "$f")" ] || rm -f "$f"
+    p=$(started "${f##*.}"); [ -n "$p" ] && [ "$p" = "$(sed -n 3p "$f")" ] || rm -f "$f"
   done
   [ -d "$lock" ] || return
-  run=$(cat "$lock/run" 2>/dev/null)
-  [ -n "$run" ] && ! alive "$run" && free_lock
+  guard; [ -d "$lock" ] && ! holder_alive && free_lock; unguard
 }
 # Every emulator and simulator up on the Mac counts, however it started. A physical phone is neither.
 held_devices() { running_stacks | grep -cE '^(simulator|emulator) '; }
@@ -215,8 +226,13 @@ ahead() {
 
 # First come, first served: the slot goes to the earliest waiter the rules let run, not to whoever polls first.
 ticket=$waiting/$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
-printf '%s %s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(ps -o lstart= -p $$)" > "$ticket"
-trap 'rm -f "$ticket"; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock' EXIT
+printf '%s %s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" > "$ticket"
+trap 'rm -f "$ticket"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
+take_lock() {
+  local rc=1; guard
+  mkdir "$lock" 2>/dev/null && { started $$ > "$lock/start"; echo $$ > "$lock/run"; echo "$me" > "$lock/pid"; echo "$cmd" > "$lock/what"; rc=0; }
+  unguard; return $rc
+}
 i=0
 while :; do
   i=$((i + 1))
@@ -228,8 +244,8 @@ while :; do
   fi
   verdict=$(verdict_for "$me" "${device:-0}")
   [ "${verdict%%:*}" = OK ] && first=$(ahead) && verdict="WAIT: an earlier waiter goes first: $first"
-  if [ "${verdict%%:*}" = OK ] && mkdir "$lock" 2>/dev/null; then
-    echo "$me" > "$lock/pid"; echo $$ > "$lock/run"; echo "$cmd" > "$lock/what"; rm -f "$ticket"
+  if [ "${verdict%%:*}" = OK ] && take_lock; then
+    rm -f "$ticket"
     echo "heavy-run: go ($verdict)"
     run_cmd; exit $?
   fi
