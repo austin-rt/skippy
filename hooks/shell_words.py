@@ -106,22 +106,37 @@ def restore_heredocs(text, bodies):
 def blank_quotes(text, blank_double=False, stack=(), fill=" "):
     """The text with every single-quoted span blanked to fill, and double-quoted ones too when blank_double is set,
     keeping its length, and the stack of quotes and $( still open at its end. Inside $(...) the shell starts unquoted
-    again, even within double quotes, and a backslash outside single quotes escapes the next character."""
-    stack, out, i = list(stack), [], 0
+    again, even within double quotes, and a backslash outside single quotes escapes the next character. A $'...' span
+    blanks like a single-quoted one, except that a backslash inside it escapes the next character, \\' included."""
+    stack, out, i, run = list(stack), [], 0, 0
     while i < len(text):
         c, top = text[i], stack[-1] if stack else None
+        # $$ is one word (the shell's pid), so only a $ after an even run of plain $ can start $' or $(.
+        dollar, before, run = c == "$" and run % 2 == 0, run, 0
         if top == "'":
             if c == "'":
                 stack.pop()
             out.append(fill)
             i += 1
             continue
+        if top == "$'":
+            if c == "'":
+                stack.pop()
+            step = 2 if c == "\\" else 1
+            out.append(fill * len(text[i:i + step]))
+            i += step
+            continue
         if c == "\\":
             pair = text[i:i + 2]
             out.append(fill * len(pair) if top == '"' and blank_double else pair)
             i += 2
             continue
-        if text.startswith("$(", i):
+        if dollar and top != '"' and text.startswith("$'", i):
+            stack.append("$'")
+            out.append(fill * 2)
+            i += 2
+            continue
+        if dollar and text.startswith("$(", i):
             stack.append("$(")
             out.append("$(")
             i += 2
@@ -140,6 +155,7 @@ def blank_quotes(text, blank_double=False, stack=(), fill=" "):
             if c == ")" and top == "$(":
                 stack.pop()
             out.append(c)
+        run = before + 1 if c == "$" else 0
         i += 1
     return "".join(out), tuple(stack)
 

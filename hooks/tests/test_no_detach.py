@@ -33,8 +33,21 @@ class RefusesDetaching(unittest.TestCase):
                         "echo '$((' ; sleep 60 & echo '))'"):
             self.assertEqual(decision(command), "deny", command)
 
+    def test_an_ampersand_hidden_by_arithmetic_lookalikes_is_refused(self):
+        for command in ('echo "\\$((" ; sleep 60 & echo "))"', 'echo "$$((" ; sleep 60 & echo "))"',
+                        'echo "\\$((" $(sleep 60 > /dev/null 2>&1 &) "))"',
+                        'echo $(( \\( ) ; sleep 60 > /dev/null 2>&1 & echo "))" )'):
+            self.assertEqual(decision(command), "deny", command)
+
+    def test_an_ampersand_after_an_ansi_c_escaped_quote_is_refused(self):
+        self.assertEqual(decision("echo $'\\'' ; sleep 60 & echo"), "deny")
+
     def test_an_ampersand_after_a_pid_and_brace_is_refused(self):
-        self.assertEqual(decision("echo $${ ; sleep 60 & echo }"), "deny")
+        self.assertEqual(decision("echo $${x ; sleep 60 & echo }"), "deny")
+
+    def test_an_ampersand_in_a_bash_command_expansion_is_refused(self):
+        for command in ("echo ${ sleep 60 & }", "echo ${| sleep 60 & REPLY=x; }"):
+            self.assertEqual(decision(command), "deny", command)
 
     def test_an_ampersand_between_commands_is_refused(self):
         self.assertEqual(decision("npx http-server out & sleep 2; curl -s localhost:8080"), "deny")
@@ -86,7 +99,7 @@ class LetsTheRestRun(unittest.TestCase):
 
     def test_quoted_ampersands_run(self):
         for command in ("echo 'a & b'", 'echo "a & b"', "curl 'https://x.test/?a=1&b=2'",
-                        "gh api 'search?q=a&per_page=5'"):
+                        "gh api 'search?q=a&per_page=5'", "echo $'a & b'", "echo $'it\\'s a & b'"):
             self.assertEqual(decision(command), "allow", command)
 
     def test_arithmetic_runs(self):

@@ -25,13 +25,16 @@ from shell_words import (ASSIGNMENT, HEREDOC_MARKER, KEYWORDS, MAX_DEPTH, RUNNER
 DETACHERS = {"nohup", "disown", "setsid"}
 # A lone &: not part of &&, |&, >&, <&, &> or ;&. Escaped pairs are blanked first, since \\& backgrounds and \& does not.
 BACKGROUND = re.compile(r"(?<![&>|<;])&(?![&>])")
-# $(( )) outside single quotes. An escaped \$(( or $$(( is a syntax error in bash and zsh, so it runs nothing.
-ARITHMETIC = re.compile(r"\$\(\((?:[^()]|\([^()]*\))*\)\)")
+# Arithmetic spans are blanked only when their body is plain: no quote, backslash, backtick, ; or newline. A span with
+# any of them is left as written, so a lookalike can never hide a real & and the call is refused instead.
+PLAIN = r"[^()'\"\\`;\n]"
+ARITHMETIC = re.compile(r"\$\(\((?:%s|\(%s*\))*\)\)" % (PLAIN, PLAIN))
 # A bare (( )) outside quotes, which bash and zsh parse as arithmetic even when it fails. <(( stays a process substitution.
-BARE_ARITHMETIC = re.compile(r"(?<![<>$])\(\((?:[^()]|\([^()]*\))*\)\)")
+BARE_ARITHMETIC = re.compile(r"(?<![<>$])\(\((?:%s|\(%s*\))*\)\)" % (PLAIN, PLAIN))
 ESCAPED = re.compile(r"\\.", re.S)
-# ${...}, such as ${x//&/and}, where $$ does not swallow the $. A substitution inside it is read on its own by sources().
-EXPANSION = re.compile(r"(?<!\$)(?:\$\$)*\$\{[^{}]*\}")
+# ${...}, such as ${x//&/and}, where $$ does not swallow the $. bash 5.3 runs ${ cmd; } and ${| cmd; } as commands, so a
+# brace followed by a space or | is not blanked. A substitution inside one is read on its own by sources().
+EXPANSION = re.compile(r"(?<!\$)(?:\$\$)*\$\{(?![\s|])[^{}]*\}")
 SOURCE_COMMANDS = {"source", "."}
 MAX_SCRIPT_BYTES = 200_000
 
@@ -39,13 +42,6 @@ MAX_SCRIPT_BYTES = 200_000
 def blank(match):
     return " " * len(match.group(0))
 
-
-def without_arithmetic(code):
-    """The code with each $(( )) blanked, found where single quotes do not hide it."""
-    for found in ARITHMETIC.finditer(outside_single_quotes(code)):
-        start, stop = found.span()
-        code = code[:start] + " " * (stop - start) + code[stop:]
-    return code
 
 
 def start_index(words):
@@ -91,7 +87,7 @@ def sources(line, cwd, depth=0):
     yield kept
     if depth >= MAX_DEPTH:
         return
-    masked = outside_single_quotes(without_arithmetic(kept))
+    masked = outside_single_quotes(ARITHMETIC.sub(blank, kept))
     for found in SUBSTITUTION.finditer(masked):
         start, stop = found.span(1) if found.group(1) is not None else found.span(2)
         yield from sources(restore_heredocs(kept[start:stop], bodies), cwd, depth + 1)
@@ -116,7 +112,7 @@ def sources(line, cwd, depth=0):
 
 def detaches(code):
     """What in one piece of shell code leaves a process running after it ends, or None."""
-    masked = blank_quotes(without_arithmetic(code), blank_double=True)[0]
+    masked = blank_quotes(ARITHMETIC.sub(blank, code), blank_double=True)[0]
     masked = EXPANSION.sub(blank, BARE_ARITHMETIC.sub(blank, ESCAPED.sub(blank, masked)))
     runs = list(commands(code))
     for words in runs:
