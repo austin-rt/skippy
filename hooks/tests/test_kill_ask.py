@@ -1,0 +1,146 @@
+import importlib.util
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import unittest
+import uuid
+from pathlib import Path
+
+HOOK = Path(__file__).resolve().parent.parent / "kill-ask.py"
+spec = importlib.util.spec_from_file_location("kill_ask", HOOK)
+hook = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hook)
+
+SESSION = str(uuid.uuid4())
+OTHER = str(uuid.uuid4())
+SLEEPER = "import time; time.sleep(60)"
+
+
+def parsed(command):
+    return list(hook.kills(command))
+
+
+class Parsing(unittest.TestCase):
+    def test_a_plain_kill_names_its_pids(self):
+        self.assertEqual(parsed("kill 123 456"), [("pids", [123, 456])])
+
+    def test_each_signal_form_names_its_pids(self):
+        for command in ("kill -9 123", "kill -TERM 123", "kill -SIGTERM 123", "kill -s TERM 123", "kill -n 9 123"):
+            self.assertEqual(parsed(command), [("pids", [123])], command)
+
+    def test_a_redirection_is_not_a_pid(self):
+        self.assertEqual(parsed("kill 123 2>/dev/null || true"), [("pids", [123])])
+
+    def test_each_kill_of_the_line_is_read(self):
+        self.assertEqual(parsed("kill 1234; sleep 1; kill -9 5678"), [("pids", [1234]), ("pids", [5678])])
+
+    def test_kill_0_only_checks_and_is_not_a_kill(self):
+        self.assertEqual(parsed("kill -0 123 && echo up"), [])
+
+    def test_pkill_and_killall_are_held(self):
+        self.assertEqual(parsed("pkill -f node"), [("hold", "it runs pkill")])
+        self.assertEqual(parsed("killall node"), [("hold", "it runs killall")])
+
+    def test_a_pid_that_is_not_a_literal_is_held(self):
+        for command in ("kill $(lsof -ti :3000)", "kill $PID", "kill %1", "kill `cat pid`"):
+            self.assertEqual(parsed(command)[0][0], "hold", command)
+
+    def test_a_pid_given_a_literal_value_earlier_in_the_line_is_read(self):
+        self.assertEqual(parsed("PID=123; kill $PID"), [("pids", [123])])
+
+    def test_zero_and_negative_pids_are_held(self):
+        for command in ("kill 0", "kill -9 -123", "kill -123", "kill -- -123"):
+            self.assertEqual(parsed(command)[0][0], "hold", command)
+
+    def test_a_kill_through_a_runner_is_held(self):
+        self.assertIn("xargs", parsed("echo 123 | xargs kill 456")[0][1])
+        self.assertIn("sudo", parsed("sudo kill 123")[0][1])
+
+    def test_a_kill_with_no_pid_or_no_signal_is_held(self):
+        self.assertEqual(parsed("kill -9")[0][0], "hold")
+        self.assertEqual(parsed("kill -s")[0][0], "hold")
+
+
+class Ownership(unittest.TestCase):
+    """Real processes, started the way a Bash call starts them: a shell that leads a new process group."""
+
+    def setUp(self):
+        self.pids, self.shells = [], []
+        self.tasks = None
+
+    def tearDown(self):
+        for pid in self.pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        for shell in self.shells:
+            shell.wait()
+        if self.tasks:
+            shutil.rmtree(self.tasks.parent.parent)
+
+    def start(self, code=SLEEPER, session=SESSION, stdout="/dev/null", leader_waits=False):
+        """The pid of a python process started in the background by a shell that leads its own group. The shell
+        exits at once, leaving the process an orphan, unless leader_waits."""
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+        if session:
+            env["CLAUDE_CODE_SESSION_ID"] = session
+        script = "%s -c '%s' >%s 2>&1 & echo $!; %s" % (sys.executable, code, stdout, "wait" if leader_waits else "")
+        shell = subprocess.Popen(["/bin/sh", "-c", script], env=env, stdout=subprocess.PIPE, text=True,
+                                 process_group=0)
+        pid = int(shell.stdout.readline())
+        shell.stdout.close()
+        self.pids.append(pid)
+        self.shells.append(shell)
+        if leader_waits:
+            self.pids.append(shell.pid)
+            self.leader = shell.pid
+        else:
+            shell.wait()
+        time.sleep(0.3)
+        return pid
+
+    def why(self, pid, claude_pid=None):
+        return hook.reason("kill %d" % pid, SESSION, claude_pid or os.getpid())
+
+    def test_an_orphan_carrying_the_session_id_is_its_own(self):
+        self.assertIsNone(self.why(self.start()))
+
+    def test_an_orphan_carrying_another_session_id_is_held_and_named(self):
+        self.assertIn(OTHER, self.why(self.start(session=OTHER)))
+
+    def test_a_process_that_detached_into_its_own_group_is_held(self):
+        pid = self.start(code="import os, time; os.setsid(); time.sleep(60)")
+        self.assertIn("its own process group", self.why(pid))
+
+    def test_an_orphan_writing_to_the_session_task_file_is_its_own(self):
+        self.tasks = Path("/private/tmp/claude-%d/test-kill-ask-%s/%s/tasks" % (os.getuid(), uuid.uuid4(), SESSION))
+        self.tasks.mkdir(parents=True)
+        self.assertIsNone(self.why(self.start(session=None, stdout=self.tasks / "t.output")))
+
+    def test_an_orphan_with_no_mark_is_held(self):
+        self.assertIn("no mark", self.why(self.start(session=None)))
+
+    def test_a_live_group_leader_below_the_claude_process_is_its_own(self):
+        self.assertIsNone(self.why(self.start(leader_waits=True)))
+
+    def test_a_live_group_leader_that_is_the_claude_process_itself_is_held(self):
+        pid = self.start(leader_waits=True)
+        self.assertIn("none of this session's Bash calls made", self.why(pid, claude_pid=self.leader))
+
+    def test_one_pid_not_its_own_holds_the_whole_kill(self):
+        own, other = self.start(), self.start(session=OTHER)
+        self.assertIn(OTHER, hook.reason("kill %d %d" % (own, other), SESSION, os.getpid()))
+
+    def test_a_pid_with_no_process_is_held(self):
+        pid = self.start()
+        os.kill(pid, signal.SIGKILL)
+        time.sleep(0.3)
+        self.assertIn("not a process the hook can read", self.why(pid))
+
+
+if __name__ == "__main__":
+    unittest.main()
