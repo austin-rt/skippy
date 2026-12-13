@@ -27,7 +27,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from plain_ask import hold  # noqa: E402
-from shell_words import ASSIGNMENT, KEYWORDS, command_index, expanded  # noqa: E402
+from shell_words import ASSIGNMENT, KEYWORDS, blank_quotes, command_index, expanded  # noqa: E402
 
 KILLERS = {"kill", "pkill", "killall"}
 PID = re.compile(r"[1-9][0-9]*")
@@ -98,6 +98,12 @@ def kills(command):
         yield ("hold", pids) if isinstance(pids, str) else ("pids", pids)
 
 
+def unquoted(command):
+    """The command with every quoted span and backslash escape blanked to underscores, so a quoted or escaped `;`
+    or `>` reads as a word, the way the shell passes it to kill, and not as an operator that ends the kill."""
+    return re.sub(r"\\.", "__", blank_quotes(command, blank_double=True, fill="_")[0], flags=re.S)
+
+
 def processes():
     """Each live process as pid: (ppid, pgid, command name)."""
     out = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,comm="], capture_output=True, text=True, timeout=10).stdout
@@ -160,18 +166,20 @@ def not_owned(pid, session_id, claude_pid, table):
     env = environment(pid) if pid in table else None
     if env is None:
         return "pid %d is not a process the hook can read" % pid
-    marked = env.get("CLAUDE_CODE_SESSION_ID") == session_id
-    if not marked:
-        tasks = re.compile(r"/private/tmp/claude-%d/.+/%s/tasks/" % (os.getuid(), re.escape(session_id)))
-        marked = any(tasks.match(path) for path in output_files(pid))
-    if not marked:
-        other = env.get("CLAUDE_CODE_SESSION_ID")
-        if other:
-            return "pid %d belongs to session %s, not this one" % (pid, other)
-        return "pid %d carries no mark of this session" % pid
     pgid = table[pid][1]
     if pgid == pid:
         return "pid %d leads its own process group, as a detached service does" % pid
+    marked = env.get("CLAUDE_CODE_SESSION_ID") == session_id
+    owners = set()
+    if not marked:
+        tasks = re.compile(r"/private/tmp/claude-%d/.+/([0-9a-f-]{36})/tasks/" % os.getuid())
+        owners = {m.group(1) for m in map(tasks.match, output_files(pid)) if m}
+        marked = session_id in owners
+    if not marked:
+        other = next(iter(owners), None) or env.get("CLAUDE_CODE_SESSION_ID")
+        if other:
+            return "pid %d belongs to session %s, not this one" % (pid, other)
+        return "pid %d carries no mark of this session" % pid
     if pgid in table and not descends_from(pgid, claude_pid, table):
         return "pid %d sits in process group %d, which none of this session's Bash calls made" % (pid, pgid)
     return None
@@ -197,15 +205,20 @@ def reason(command, session_id, claude_pid=None, table=None):
     held = next((why for kind, why in found if kind == "hold"), None)
     if held:
         return held
+    if found != list(kills(unquoted(command))):
+        return "its kill has quotes or escapes the hook cannot read for certain"
     if not session_id:
         return "the hook was given no session id"
-    table = processes() if table is None else table
-    claude_pid = claude_process(table) if claude_pid is None else claude_pid
-    for _, pids in found:
-        for pid in pids:
-            why = not_owned(pid, session_id, claude_pid, table)
-            if why:
-                return why
+    try:
+        table = processes() if table is None else table
+        claude_pid = claude_process(table) if claude_pid is None else claude_pid
+        for _, pids in found:
+            for pid in pids:
+                why = not_owned(pid, session_id, claude_pid, table)
+                if why:
+                    return why
+    except (OSError, subprocess.SubprocessError) as error:
+        return "the hook could not read the processes it names (%s)" % error
     return None
 
 

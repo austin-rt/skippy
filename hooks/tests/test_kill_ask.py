@@ -63,6 +63,11 @@ class Parsing(unittest.TestCase):
         self.assertEqual(parsed("kill -9")[0][0], "hold")
         self.assertEqual(parsed("kill -s")[0][0], "hold")
 
+    def test_a_quoted_or_escaped_operator_between_pids_is_held(self):
+        for command in ("kill 111 ';' 222", "kill 111 '>' 222", "kill 111 '2>' 222", 'kill 111 "(" 222',
+                        "kill 111 \\; 222", "kill 111 \\> 222", "kill 111 \\\n 222", "bash -c 'kill 111'"):
+            self.assertIn("quotes or escapes", hook.reason(command, SESSION, os.getpid(), table={}), command)
+
 
 class Ownership(unittest.TestCase):
     """Real processes, started the way a Bash call starts them: a shell that leads a new process group."""
@@ -134,6 +139,31 @@ class Ownership(unittest.TestCase):
     def test_one_pid_not_its_own_holds_the_whole_kill(self):
         own, other = self.start(), self.start(session=OTHER)
         self.assertIn(OTHER, hook.reason("kill %d %d" % (own, other), SESSION, os.getpid()))
+
+    def test_quotes_elsewhere_in_the_line_leave_its_own_kill_running(self):
+        pid = self.start()
+        self.assertIsNone(hook.reason('kill %d 2>/dev/null && echo "ended"' % pid, SESSION, os.getpid()))
+
+    def test_another_session_marked_only_by_its_task_file_is_named(self):
+        self.tasks = Path("/private/tmp/claude-%d/test-kill-ask-%s/%s/tasks" % (os.getuid(), uuid.uuid4(), OTHER))
+        self.tasks.mkdir(parents=True)
+        self.assertIn(OTHER, self.why(self.start(session=None, stdout=self.tasks / "t.output")))
+
+    def test_a_group_leader_is_held_as_one_before_its_owner_is_named(self):
+        pid = self.start(code="import os, time; os.setsid(); time.sleep(60)", session=OTHER)
+        self.assertIn("its own process group", self.why(pid))
+
+    def test_a_process_read_that_fails_holds_the_kill(self):
+        pid = self.start(session=None)
+        real = hook.output_files
+
+        def slow(pid):
+            raise subprocess.TimeoutExpired("lsof", 10)
+        hook.output_files = slow
+        try:
+            self.assertIn("could not read", self.why(pid))
+        finally:
+            hook.output_files = real
 
     def test_a_pid_with_no_process_is_held(self):
         pid = self.start()
