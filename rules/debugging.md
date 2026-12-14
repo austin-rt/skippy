@@ -5,7 +5,7 @@
 - Keep the quality and the tests under time pressure, and offer no lower-quality path because of it.
 - When a change needs a second change to repair what the first broke, go back to the last state that worked instead of adding a third.
 - Automation fails loudly: check each step's exit status and log a distinct failure line. A job that logs "finished" without checking its last step hides the failure.
-- Every deploy ends with a dead-weight sweep: remove what the change orphaned (a field nothing reads, a workflow nothing calls, a setting that points at something removed), or name it with the date it can go.
+- Every deploy ends with a dead-weight sweep: remove what the change orphaned (a field nothing reads, a workflow nothing calls, a setting that points at something removed), backed up first where nothing it could be recovered from holds it, such as git or the vault. Archiving or switching it off instead is commenting out code: history is what brings it back.
 
 ## Root cause
 
