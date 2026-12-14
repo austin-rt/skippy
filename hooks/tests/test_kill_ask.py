@@ -234,6 +234,68 @@ class Ownership(unittest.TestCase):
     def test_another_sessions_bash_call_shell_is_named(self):
         self.assertIn(OTHER, self.why(self.leader(self.task_file(OTHER))))
 
+    def pipeline(self, stdout):
+        """The pids of a Bash call's shell, its xargs and the sleep xargs started: Apple binaries, whose environment
+        macOS hides, in the shell's group and writing to pipes, as `... | xargs grep ... 2>/dev/null | head` runs."""
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+        with open(stdout, "w") as out:
+            shell = subprocess.Popen(["/bin/sh", "-c", "echo 60 | /usr/bin/xargs /bin/sleep 2>/dev/null | /bin/cat"],
+                                     stdout=out, stderr=out, env=env, process_group=0)
+        self.shells.append(shell)
+        tree = [shell.pid]
+        for _ in range(50):
+            time.sleep(0.1)
+            children = subprocess.run(["pgrep", "-P", str(tree[-1])], capture_output=True, text=True).stdout.split()
+            named = {int(pid): subprocess.run(["ps", "-o", "comm=", "-p", pid], capture_output=True,
+                                              text=True).stdout.strip() for pid in children}
+            step = next((pid for pid, comm in named.items() if comm.endswith(("xargs", "sleep"))), None)
+            if step:
+                tree.append(step)
+                if len(tree) == 3:
+                    break
+        self.pids.extend(reversed(tree))
+        return tree
+
+    def test_a_grandchild_of_the_sessions_bash_call_shell_is_its_own(self):
+        shell, xargs, sleep = self.pipeline(self.task_file(SESSION))
+        self.assertIsNone(hook.reason("kill %d %d %d" % (sleep, xargs, shell), SESSION, os.getpid()))
+
+    def test_a_descendant_of_another_sessions_bash_call_shell_is_held(self):
+        _, _, sleep = self.pipeline(self.task_file(OTHER))
+        self.assertIn("no mark", self.why(sleep))
+
+    def test_a_descendant_of_a_claude_child_that_is_not_a_bash_call_is_held(self):
+        _, _, sleep = self.pipeline("/dev/null")
+        self.assertIn("no mark", self.why(sleep))
+
+    def test_a_descendant_of_a_session_bash_call_shell_under_another_claude_is_held(self):
+        _, _, sleep = self.pipeline(self.task_file(SESSION))
+        self.assertIn("no mark", self.why(sleep, claude_pid=1))
+
+    def orphan_in_shell_group(self, stdout):
+        """The pid of a sleep left in a live Bash call shell's group once its parent exited, launchd now its parent."""
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+        with open(stdout, "w") as out:
+            script = "/bin/sh -c '/bin/sleep 60 >/dev/null 2>&1 &'; exec /bin/sleep 61"
+            shell = subprocess.Popen(["/bin/sh", "-c", script],
+                                     stdout=out, stderr=out, env=env, process_group=0)
+        self.shells.append(shell)
+        self.pids.append(shell.pid)
+        for _ in range(50):
+            time.sleep(0.1)
+            members = subprocess.run(["pgrep", "-g", str(shell.pid)], capture_output=True, text=True).stdout.split()
+            orphan = next((int(pid) for pid in members if hook.process(int(pid))[0] == 1), None)
+            if orphan:
+                self.pids.append(orphan)
+                return orphan
+        self.fail("no orphan appeared in group %d" % shell.pid)
+
+    def test_an_orphan_in_the_group_of_the_sessions_live_bash_call_shell_is_its_own(self):
+        self.assertIsNone(self.why(self.orphan_in_shell_group(self.task_file(SESSION))))
+
+    def test_an_orphan_in_the_group_of_another_sessions_bash_call_shell_is_held(self):
+        self.assertIn("no mark", self.why(self.orphan_in_shell_group(self.task_file(OTHER))))
+
     def test_no_claude_process_is_known_without_claude_pid(self):
         real = os.environ.pop("CLAUDE_PID", None)
         try:
