@@ -1,4 +1,6 @@
+import errno
 import importlib.util
+import json
 import os
 import shutil
 import signal
@@ -71,12 +73,12 @@ class Parsing(unittest.TestCase):
                         "kill 111\ncat <<E\\OF\nx\nEOF\nkill 222", "kill 111; ls 2*", "kill 111 2>&1 222",
                         "kill 111 &> 222", "kill 111 2>/dev/null", "kill 111 222>/dev/null",
                         "kill 111 >| x 222", "kill 111; kill>x 222"):
-            self.assertIn("only a plain line", hook.reason(command, SESSION, os.getpid(), table={}), command)
+            self.assertIn("only a plain line", hook.reason(command, SESSION, os.getpid()), command)
 
     def test_kill_past_a_command_word_is_held(self):
         for command in ("kill 111; builtin kill 222", "kill 111; noglob kill 222", "kill 111; =kill 222",
                         "=kill 111"):
-            self.assertIn("past a command's first word", hook.reason(command, SESSION, os.getpid(), table={}), command)
+            self.assertIn("past a command's first word", hook.reason(command, SESSION, os.getpid()), command)
 
 
 class Ownership(unittest.TestCase):
@@ -165,23 +167,87 @@ class Ownership(unittest.TestCase):
         self.assertIn("its own process group", self.why(pid))
 
     def test_a_process_read_that_fails_holds_the_kill(self):
-        pid = self.start(session=None)
-        real = hook.output_files
+        pid = self.start()
+        real = hook.process
 
-        def slow(pid):
-            raise subprocess.TimeoutExpired("lsof", 10)
-        hook.output_files = slow
+        def refused(pid):
+            raise OSError(errno.EPERM, "refused")
+        hook.process = refused
         try:
             self.assertIn("could not read", self.why(pid))
         finally:
-            hook.output_files = real
+            hook.process = real
 
-    def test_a_pid_with_no_process_is_held(self):
-        pid = self.start()
-        os.kill(pid, signal.SIGKILL)
+    def task_file(self, session):
+        self.tasks = Path("/private/tmp/claude-%d/test-kill-ask-%s/%s/tasks" % (os.getuid(), uuid.uuid4(), session))
+        self.tasks.mkdir(parents=True)
+        return self.tasks / "t.output"
+
+    def leader(self, stdout, session=None):
+        """The pid of a process that leads its own group as a Bash call's shell does, a child of this test process."""
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+        if session:
+            env["CLAUDE_CODE_SESSION_ID"] = session
+        with open(stdout, "w") as out:
+            shell = subprocess.Popen([sys.executable, "-c", SLEEPER], env=env, stdout=out, process_group=0)
+        self.pids.append(shell.pid)
+        self.shells.append(shell)
         time.sleep(0.3)
-        self.assertIn("not a process the hook can read", self.why(pid))
+        return shell.pid
 
+    def run_hook(self, command, path=None):
+        """The decision the hook prints for a Bash call, as this test process's Claude process would get it."""
+        env = dict(os.environ, PATH=path or os.environ["PATH"], CLAUDE_PID=str(os.getpid()))
+        call = {"tool_name": "Bash", "session_id": SESSION,
+                "tool_input": {"command": command, "description": "End this session's own test sleepers"}}
+        done = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(call), env=env, capture_output=True,
+                              text=True, timeout=5)
+        return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout else None
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_a_pid_with_no_process_is_answered_as_gone(self):
+        own, gone = self.start(), self.start()
+        os.kill(gone, signal.SIGKILL)
+        time.sleep(0.3)
+        decision = self.run_hook("kill %d %d" % (own, gone))
+        self.assertEqual((decision["permissionDecision"], "pid %d has already exited" % gone in
+                          decision["permissionDecisionReason"]), ("deny", True))
+
+    def test_a_pid_whose_arguments_cannot_be_read_is_held(self):
+        real = hook.procargs
+        hook.procargs = lambda pid: None
+        try:
+            self.assertIn("not a process the hook can read", self.why(self.start()))
+        finally:
+            hook.procargs = real
+
+    def test_a_bash_call_shell_that_leads_its_group_below_the_claude_process_is_its_own(self):
+        self.assertIsNone(self.why(self.leader(self.task_file(SESSION))))
+
+    def test_a_group_leader_writing_to_the_session_task_file_under_another_parent_is_held(self):
+        pid = self.leader(self.task_file(SESSION))
+        self.assertIn("its own process group", self.why(pid, claude_pid=1))
+
+    def test_a_group_leader_below_the_claude_process_that_is_not_a_bash_call_is_held(self):
+        pid = self.leader("/dev/null", session=SESSION)
+        self.assertIn("its own process group", self.why(pid))
+
+    def test_another_sessions_bash_call_shell_is_named(self):
+        self.assertIn(OTHER, self.why(self.leader(self.task_file(OTHER))))
+
+    def test_no_claude_process_is_known_without_claude_pid(self):
+        real = os.environ.pop("CLAUDE_PID", None)
+        try:
+            self.assertIsNone(hook.claude_process())
+        finally:
+            if real is not None:
+                os.environ["CLAUDE_PID"] = real
+
+    def test_its_own_kill_runs_while_ps_and_lsof_hang(self):
+        marked_by_file, marked_by_env = self.start(session=None, stdout=self.task_file(SESSION)), self.start()
+        hanging = self.tasks.parent / "bin"
+        hanging.mkdir()
+        for tool in ("ps", "lsof"):
+            (hanging / tool).write_text("#!/bin/sh\nsleep 30\n")
+            (hanging / tool).chmod(0o755)
+        path = "%s:%s" % (hanging, os.environ["PATH"])
+        self.assertIsNone(self.run_hook("kill %d %d" % (marked_by_file, marked_by_env), path))

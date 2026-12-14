@@ -9,10 +9,14 @@ reads it exactly as the hook does), runs. A pid is the session's own when both h
 1. It carries the session's mark: its environment has CLAUDE_CODE_SESSION_ID equal to the hook's session_id, or its
    stdout or stderr is open on a file under /private/tmp/claude-<uid>/<project>/<session_id>/tasks/.
 2. It sits in a process group one of the session's Bash calls made: its process group id is not its own pid, and the
-   group's leader has exited or is a live descendant of the session's Claude process.
+   group's leader has exited or is a live descendant of the session's Claude process (CLAUDE_PID). Or it is a Bash
+   call's own shell: it leads its group, its parent is the session's Claude process and its stdout or stderr is open
+   on the session's task file.
 
 Services a Bash call started (VS Code, the tmux server, Colima, adb) carry a session's id too, but each detached into
-its own group, so the second test keeps them out. Everything else, pkill and killall included, is held at a prompt,
+its own group, so the second test keeps them out. A kill whose pids are all the session's own but some have exited is
+refused with that answer, since a free pid can be reused before the kill runs. Processes are read straight from the
+kernel, never through ps or lsof, which can take longer than a hook may wait on a loaded Mac. Everything else, pkill and killall included, is held at a prompt,
 since a port-based kill once took VS Code's own processes down with every session in them. kill -0 only checks a
 process exists and runs.
 
@@ -20,11 +24,11 @@ Fails open: any exception exits 0 with no decision.
 """
 import ctypes
 import ctypes.util
+import errno
 import json
 import os
 import re
 import signal
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +42,23 @@ SIGNAL_NAMES = {s.name[3:] for s in signal.Signals}
 # left out: zsh passes the digits before it to kill as a pid, and the shared parser keeps it inside a word.
 PLAIN = re.compile(r"[A-Za-z0-9 \t\n_\-./:,+@=~;&|]*")
 CTL_KERN, KERN_PROCARGS2 = 1, 49
+PROC_PIDFDVNODEPATHINFO, PROC_PIDT_SHORTBSDINFO = 2, 13
+GONE = "gone"
+LIBC = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+LIBC.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+LIBC.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+
+
+class ShortInfo(ctypes.Structure):
+    """struct proc_bsdshortinfo from <sys/proc_info.h>, which the kernel gives for any user's process."""
+    _fields_ = ([(name, ctypes.c_uint32) for name in ("pid", "ppid", "pgid", "status")]
+                + [("comm", ctypes.c_char * 16)]
+                + [(name, ctypes.c_uint32) for name in ("flags", "uid", "gid", "ruid", "rgid", "svuid", "svgid", "rfu")])
+
+
+class VnodePath(ctypes.Structure):
+    """struct vnode_fdinfowithpath from <sys/proc_info.h>: the file's path follows 176 bytes of file and vnode info."""
+    _fields_ = [("info", ctypes.c_byte * 176), ("path", ctypes.c_char * 1024)]
 
 
 def signal_word(word):
@@ -104,27 +125,26 @@ def plain(command):
     return None
 
 
-def processes():
-    """Each live process as pid: (ppid, pgid, command name)."""
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,comm="], capture_output=True, text=True, timeout=10).stdout
-    table = {}
-    for line in out.splitlines():
-        parts = line.split(None, 3)
-        if len(parts) == 4:
-            table[int(parts[0])] = (int(parts[1]), int(parts[2]), parts[3])
-    return table
+def process(pid):
+    """The process's (parent pid, process group id), or None when no process has the pid."""
+    info = ShortInfo()
+    if LIBC.proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, ctypes.byref(info), ctypes.sizeof(info)) == ctypes.sizeof(info):
+        return info.ppid, info.pgid
+    error = ctypes.get_errno()
+    if error == errno.ESRCH:
+        return None
+    raise OSError(error, "pid %d: %s" % (pid, os.strerror(error)))
 
 
-def environment(pid):
-    """The process's environment, read through sysctl KERN_PROCARGS2. macOS hides it for Apple's own binaries, and
-    for those this is empty."""
-    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+def procargs(pid):
+    """The process's arguments and environment, read through sysctl KERN_PROCARGS2, or None when they cannot be read.
+    macOS hides the environment of Apple's own binaries, and for those it is empty."""
     mib = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
     size = ctypes.c_size_t(0)
-    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
+    if LIBC.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
         return None
     buffer = ctypes.create_string_buffer(size.value)
-    if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
+    if LIBC.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
         return None
     raw = buffer.raw[:size.value]
     argc = int.from_bytes(raw[:4], sys.byteorder)
@@ -133,6 +153,7 @@ def environment(pid):
     i = 1
     while i < len(parts) and parts[i] == b"":
         i += 1
+    argv = [part.decode(errors="replace") for part in parts[i:i + argc]]
     env = {}
     for part in parts[i + argc:]:
         if not part:
@@ -140,65 +161,72 @@ def environment(pid):
         key, sep, value = part.partition(b"=")
         if sep:
             env[key.decode(errors="replace")] = value.decode(errors="replace")
-    return env
+    return argv, env
 
 
 def output_files(pid):
     """The files the process's stdout and stderr are open on."""
-    out = subprocess.run(["lsof", "-w", "-a", "-p", str(pid), "-d", "1,2", "-Fn"],
-                         capture_output=True, text=True, timeout=10).stdout
-    return [line[1:] for line in out.splitlines() if line.startswith("n")]
+    paths = []
+    for fd in (1, 2):
+        info = VnodePath()
+        size = LIBC.proc_pidfdinfo(pid, fd, PROC_PIDFDVNODEPATHINFO, ctypes.byref(info), ctypes.sizeof(info))
+        if size == ctypes.sizeof(info):
+            paths.append(info.path.decode(errors="replace"))
+    return paths
 
 
-def descends_from(pid, ancestor, table):
+def descends_from(pid, ancestor):
     """Whether pid is a live process below ancestor in the process tree, ancestor itself excluded."""
     seen = set()
-    while pid in table and pid not in seen and pid > 1:
+    while pid > 1 and pid not in seen:
         seen.add(pid)
-        pid = table[pid][0]
+        found = process(pid)
+        if found is None:
+            return False
+        pid = found[0]
         if pid == ancestor:
             return True
     return False
 
 
-def not_owned(pid, session_id, claude_pid, table):
-    """Why the pid is not this session's own, or None when it is."""
-    env = environment(pid) if pid in table else None
-    if env is None:
-        return "pid %d is not a process the hook can read" % pid
-    pgid = table[pid][1]
+def not_owned(pid, session_id, claude_pid):
+    """Why the pid is not this session's own, GONE when no process has it, or None when it is the session's own."""
+    found = process(pid)
+    if found is None:
+        return GONE
+    parent, pgid = found
+    args = procargs(pid)
+    if args is None:
+        return GONE if process(pid) is None else "pid %d is not a process the hook can read" % pid
+    env = args[1]
+    tasks = re.compile(r"/private/tmp/claude-%d/.+/([0-9a-f-]{36})/tasks/" % os.getuid())
+    owners = {m.group(1) for m in map(tasks.match, output_files(pid)) if m}
+    others = owners - {session_id}
     if pgid == pid:
+        if parent == claude_pid and session_id in owners:
+            return None
+        if others:
+            return "pid %d belongs to session %s, not this one" % (pid, next(iter(others)))
         return "pid %d leads its own process group, as a detached service does" % pid
-    marked = env.get("CLAUDE_CODE_SESSION_ID") == session_id
-    owners = set()
-    if not marked:
-        tasks = re.compile(r"/private/tmp/claude-%d/.+/([0-9a-f-]{36})/tasks/" % os.getuid())
-        owners = {m.group(1) for m in map(tasks.match, output_files(pid)) if m}
-        marked = session_id in owners
-    if not marked:
-        other = next(iter(owners), None) or env.get("CLAUDE_CODE_SESSION_ID")
+    if env.get("CLAUDE_CODE_SESSION_ID") != session_id and session_id not in owners:
+        other = next(iter(others), None) or env.get("CLAUDE_CODE_SESSION_ID")
         if other:
             return "pid %d belongs to session %s, not this one" % (pid, other)
         return "pid %d carries no mark of this session" % pid
-    if pgid in table and not descends_from(pgid, claude_pid, table):
+    if process(pgid) is not None and not descends_from(pgid, claude_pid):
         return "pid %d sits in process group %d, which none of this session's Bash calls made" % (pid, pgid)
     return None
 
 
-def claude_process(table):
-    """This session's Claude process: CLAUDE_PID when set, else the hook's nearest ancestor that is the Claude binary."""
-    if os.environ.get("CLAUDE_PID", "").isdigit():
-        return int(os.environ["CLAUDE_PID"])
-    pid = os.getppid()
-    while pid in table and pid > 1:
-        if os.path.basename(table[pid][2]) == "claude":
-            return pid
-        pid = table[pid][0]
-    return None
+def claude_process():
+    """This session's Claude process, from the CLAUDE_PID Claude Code gives every hook, or None without it."""
+    pid = os.environ.get("CLAUDE_PID", "")
+    return int(pid) if pid.isdigit() else None
 
 
-def reason(command, session_id, claude_pid=None, table=None):
-    """Why the command's kills need the user's go, or None when it runs no kill or ends only this session's processes."""
+def reason(command, session_id, claude_pid=None, gone=None):
+    """Why the command's kills need the user's go, or None when it runs no kill or ends only this session's processes.
+    Each pid no process has is added to gone, when given."""
     found = list(kills(command))
     if not found:
         return None
@@ -211,14 +239,16 @@ def reason(command, session_id, claude_pid=None, table=None):
     if not session_id:
         return "the hook was given no session id"
     try:
-        table = processes() if table is None else table
-        claude_pid = claude_process(table) if claude_pid is None else claude_pid
+        claude_pid = claude_process() if claude_pid is None else claude_pid
         for _, pids in found:
             for pid in pids:
-                why = not_owned(pid, session_id, claude_pid, table)
-                if why:
+                why = not_owned(pid, session_id, claude_pid)
+                if why == GONE:
+                    if gone is not None:
+                        gone.append(pid)
+                elif why:
                     return why
-    except (OSError, subprocess.SubprocessError) as error:
+    except OSError as error:
         return "the hook could not read the processes it names (%s)" % error
     return None
 
@@ -227,9 +257,18 @@ def main():
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
         return
-    why = reason((data.get("tool_input") or {}).get("command", ""), data.get("session_id", ""))
+    gone = []
+    why = reason((data.get("tool_input") or {}).get("command", ""), data.get("session_id", ""), gone=gone)
     if why:
         hold(data, "%s, and only a kill by pid of this session's own processes runs without the user's go" % why)
+    elif gone:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "%s already exited, so there is nothing to end. Run the call again without %s." % (
+                "pid %d has" % gone[0] if len(gone) == 1 else "pids %s have" % ", ".join(map(str, gone)),
+                "it" if len(gone) == 1 else "them"),
+        }}))
 
 
 if __name__ == "__main__":
