@@ -316,6 +316,13 @@ Open a new tab, never disturb the others, and close the browser with
 `browser_console_messages` and `browser_network_requests` give the console and
 the requests.
 
+A screenshot of a dev site for a ticket or a flowchart carries the
+`dev-banner=off` cookie here too (Drive it). The MCP has no
+`addCookies`, so open the site first, set the cookie with `browser_evaluate`
+running `() => { document.cookie = 'dev-banner=off; path=/' }`, then
+`browser_navigate` to the page to screenshot. A check of the banner itself runs
+without it.
+
 ---
 
 ## Reporting

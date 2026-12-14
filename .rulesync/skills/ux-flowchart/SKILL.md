@@ -13,7 +13,7 @@ description: >-
 targets:
   - '*'
 ---
-Version 2026-12-13.
+Version 2026-12-14.
 
 ## The order new features are built in
 
@@ -27,7 +27,7 @@ Build every new feature in this order.
    - A finding that a flow or ending is missing runs only that flow.
 
    The recheck is a fresh `chart-check` given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. The pull request opens ready once the check passes.
-4. Merge, and repeat the run and the flowchart on dev, the deployed dev build using the dev environment, never a build served from a local machine. If dev matches local, it is approved. The run's pages carry the session cookie `dev-banner=off`, which hides the dev banner, so the chart shows each page as prod does: a repository's flow run with `FLOW_RUN` sets it, and any other run adds it as `ui-testing` says (Web, Drive it).
+4. Merge, and repeat the run and the flowchart on dev, the deployed dev build using the dev environment, never a build served from a local machine. If dev matches local, it is approved. A banner the site draws only on dev is hidden, as `ui-testing` says (Web, Drive it), so the chart shows each page as prod does.
 5. Merge the release, and repeat it on prod.
 
 A full run of every flow happens twice: once after the code is done, to build the first chart, and once as the last step before the pull request, after every fix is in. Between them, the fixes from a check go in together before anything is rerun, and each round reruns only what those fixes touched. Merge it all once and run the same flows on dev. A point the developer raises during review is taken out of the pull request at once.
