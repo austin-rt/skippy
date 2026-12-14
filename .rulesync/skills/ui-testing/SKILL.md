@@ -287,6 +287,11 @@ with `node <script>.ts`:
 - Print one compact PASS or FAIL line per check, read only after the request or
   element it depends on has settled (`page.waitForResponse`, `locator.waitFor`).
 - Desktop width is a second page with `viewport: { width: 1280, height: 800 }`.
+- Screenshots of a dev site for a ticket or a flowchart carry the session
+  cookie `dev-banner=off`, so they show the page as prod does: it hides
+  the dev banner on every app, and leaves the dev favicon. Add it before the first `goto`, with
+  `await page.context().addCookies([{ name: 'dev-banner', value: 'off', url: '<site>' }])`.
+  A check of the banner itself runs without it.
 - Save screenshots to disk, read them only for a visual question, and delete
   them once read. Delete the scratch folder at the end. The browser stays in
   the cache.

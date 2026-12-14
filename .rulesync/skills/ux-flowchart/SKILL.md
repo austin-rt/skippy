@@ -13,7 +13,7 @@ description: >-
 targets:
   - '*'
 ---
-Version 2026-12-10.
+Version 2026-12-13.
 
 ## The order new features are built in
 
@@ -26,9 +26,9 @@ Build every new feature in this order.
    - A finding that needs a code fix reruns only the flows that fix touched, each flow whole and at every view, so every flow's screenshots come from one run.
    - A finding that a flow or ending is missing runs only that flow.
 
-   The recheck is a fresh `chart-check` given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. Once no finding is open, the last step before the pull request is one full clean rerun of every flow and a full `chart-check` of the chart built from it, so every screen comes from one run and a fix that broke a flow it did not touch shows. That check gets the first round's brief, every flow against the issue, plus the earlier findings and their answers, so a point already answered is not raised again. Its findings are answered the same way as any round's. When one needs a code fix, the fix goes in, and the clean rerun and full check are done again. The pull request opens ready once that check passes.
-4. Merge, and run the same flows on dev, the deployed dev build using the dev environment, never a build served from a local machine. Put the dev screenshots into the existing chart in place of the local ones, with the same nodes, arrows and labels. The issue check is already done, so dev is not checked against the issue again: the `screenshot-reviewer` subagent (in Claude Code, `Agent(subagent_type: "<plugin>:screenshot-reviewer", model: "sonnet", ...)`) checks that each dev screen shows what its label says. A screen that does not is a finding about the deploy or the environment, and only that flow is rerun once it is fixed. When every screen shows its expected result, dev is approved.
-5. Merge the release, and do the same on prod.
+   The recheck is a fresh `chart-check` given the earlier findings and the answers to them, and it checks only those and the screens the fixes changed, not the whole chart again. The pull request opens ready once the check passes.
+4. Merge, and repeat the run and the flowchart on dev, the deployed dev build using the dev environment, never a build served from a local machine. If dev matches local, it is approved. The run's pages carry the session cookie `dev-banner=off`, which hides the dev banner, so the chart shows each page as prod does: a repository's flow run with `FLOW_RUN` sets it, and any other run adds it as `ui-testing` says (Web, Drive it).
+5. Merge the release, and repeat it on prod.
 
 A full run of every flow happens twice: once after the code is done, to build the first chart, and once as the last step before the pull request, after every fix is in. Between them, the fixes from a check go in together before anything is rerun, and each round reruns only what those fixes touched. Merge it all once and run the same flows on dev. A point the developer raises during review is taken out of the pull request at once.
 
