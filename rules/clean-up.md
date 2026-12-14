@@ -9,7 +9,7 @@ Before a task ends, remove what the session made on this Mac and no longer needs
 
 ## Remove what a change replaced
 
-When a change replaces or retires something, delete the old thing, wherever it lives, once its replacement is proven. Archiving it, switching it off or keeping it for later instead is commenting out code: history is what brings it back. Where nothing it could be recovered from holds it, such as git or the vault, back it up first.
+When a change replaces or retires something, delete the old thing, wherever it lives, once its replacement is proven. Archiving it, switching it off or keeping it for later instead is commenting out code: history is what brings it back. Where nothing it could be recovered from holds it, such as git or the vault, back it up first, somewhere it outlasts the task and this Mac's cleanup, check the copy against the original, and name where it is in the handoff.
 
 - **Code and config:** dead code, unused files, vendored libraries, flags, env vars, endpoints, scripts and cron or launchd entries the change stopped using.
 - **Credentials and accounts:** revoke the API tokens, keys, webhooks and OAuth grants the change replaced, and delete their vault items and any login or account made only for them. This is the user's standing go for revoking or deleting a credential that the task itself made obsolete. A credential something else may still use is checked first, and kept if anything does.
