@@ -75,6 +75,31 @@ void describe('graphFor', () => {
     assert.deepEqual(graphFor(chart([shot('a'), hint], [{ from: 'a', to: 'hint', label: 'Wait' }]), 'phone-light').edges, []);
   });
 
+  void it('joins the arrows across two left-out screens in a row, naming each interaction', () => {
+    const edges = [{ from: 'a', to: 'hint', label: 'Wait' }, { from: 'hint', to: 'tip', label: 'Close' }, { from: 'tip', to: 'b', label: 'Send' }];
+    assert.deepEqual(graphFor(chart([shot('a'), hint, { ...hint, id: 'tip' }, shot('b')], edges), 'phone-light').edges,
+      [{ from: 'a', to: 'b', label: 'Wait, then close, then send' }]);
+  });
+
+  void it('joins a screen to the next only by the fewest left-out screens when they form a loop', () => {
+    const edges = [
+      { from: 'a', to: 'hint', label: 'Open Hint' }, { from: 'hint', to: 'tip', label: 'Open Tip' },
+      { from: 'tip', to: 'hint', label: 'Open Hint' }, { from: 'tip', to: 'b', label: 'Go home' }, { from: 'hint', to: 'b', label: 'Leave' },
+    ];
+    assert.deepEqual(graphFor(chart([shot('a'), hint, { ...hint, id: 'tip' }, shot('b')], edges), 'phone-light').edges,
+      [{ from: 'a', to: 'b', label: 'Open Hint, then leave' }]);
+  });
+
+  void it('draws one arrow across left-out screens that all lead to each other', () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `o${String(i)}`);
+    const edges = [
+      { from: 'a', to: 'o0', label: 'Open' }, { from: 'o19', to: 'b', label: 'Leave' },
+      ...ids.flatMap((from) => ids.filter((to) => to !== from).map((to) => ({ from, to, label: `Open ${to}` }))),
+    ];
+    const nodes = [shot('a'), ...ids.map((id) => ({ ...hint, id })), shot('b')];
+    assert.deepEqual(graphFor(chart(nodes, edges), 'phone-light').edges, [{ from: 'a', to: 'b', label: 'Open, then open o19, then leave' }]);
+  });
+
   void it('drops an arrow to a screen the chart does not have', () => {
     assert.deepEqual(graphFor(chart([shot('a')], [{ from: 'a', to: 'typo', label: 'Go' }]), 'phone-light').edges, []);
   });

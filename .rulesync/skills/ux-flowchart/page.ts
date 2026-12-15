@@ -42,20 +42,35 @@ export const viewButtons = (view: View, views: Views): string =>
 export const tocLinks = (charts: readonly BuiltChart[]): string => charts.map((c) => `<a href="#${c.id}">${esc(c.title)}</a>`).join('');
 
 /** The screens a view shows and the arrows between them. A screen marked optional with no screenshot at the view is
- * left out, and each arrow into it is joined to each arrow out of it, so the path stays whole. */
+ * left out, and each screen shown gets one arrow to each shown screen it reached through left-out ones, by the fewest of
+ * them. */
 export function graphFor(chart: BuiltChart, view: View): ViewGraph {
   const present = new Set(chart.nodes.filter((nd) => nd.img[view] !== undefined || nd.optional !== true).map((nd) => nd.id));
-  let edges = chart.edges.slice();
-  for (const nd of chart.nodes) {
-    if (present.has(nd.id)) continue;
-    const ins = edges.filter((x) => x.to === nd.id);
-    const outs = edges.filter((x) => x.from === nd.id);
-    edges = edges.filter((x) => x.to !== nd.id && x.from !== nd.id);
-    for (const i of ins) {
-      for (const o of outs) edges.push({ from: i.from, to: o.to, label: i.label === o.label ? o.label : `${i.label}, then ${o.label.toLowerCase()}` });
+  const outs = new Map<string, ChartEdge[]>();
+  for (const e of chart.edges) outs.set(e.from, [...(outs.get(e.from) ?? []), e]);
+  const edges = chart.edges.filter((x) => present.has(x.from) && present.has(x.to));
+  const joined = new Set<string>();
+  for (const from of present) {
+    // Breadth first, each left-out screen walked once, since left-out screens can lead to each other in a loop.
+    const walked = new Set<string>();
+    let reached = (outs.get(from) ?? []).filter((x) => !present.has(x.to));
+    while (reached.length) {
+      const next: ChartEdge[] = [];
+      for (const i of reached) {
+        if (walked.has(i.to)) continue;
+        walked.add(i.to);
+        for (const o of outs.get(i.to) ?? []) {
+          const label = i.label === o.label ? o.label : `${i.label}, then ${o.label.toLowerCase()}`;
+          if (!present.has(o.to)) next.push({ from, to: o.to, label });
+          else if (!joined.has(`${from}\n${o.to}`)) {
+            joined.add(`${from}\n${o.to}`);
+            edges.push({ from, to: o.to, label });
+          }
+        }
+      }
+      reached = next;
     }
   }
-  edges = edges.filter((x) => present.has(x.from) && present.has(x.to));
   return { nodes: chart.nodes.filter((nd) => present.has(nd.id)), edges };
 }
 
