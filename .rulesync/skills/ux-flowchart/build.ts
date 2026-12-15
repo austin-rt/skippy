@@ -287,11 +287,21 @@ export async function build(env: NodeJS.ProcessEnv, outArg: string | undefined):
       if (existsSync(dest) && statSync(source).mtimeMs <= statSync(dest).mtimeMs) continue;
       execFileSync('magick', [source, '-resize', '50%', '-quality', '80', '-strip', '-alpha', 'off', dest]);
     }
+    const pictureOf = (key: string): Picture => {
+      const file = `${out}/${cached(key)}`;
+      try {
+        return readPicture(readFileSync(file), cached(key));
+      } catch (error) {
+        // Left in place, it is newer than its screenshot, so every later build would skip remaking it and stop again.
+        rmSync(file, { force: true });
+        throw error;
+      }
+    };
     const frames: Record<string, Frame> = {};
     const used = new Set<string>();
     for (const [view] of views) {
       const keys = new Set(charts.flatMap((c) => c.nodes.flatMap((nd) => nd.img[view] ?? [])));
-      const pictures = new Map([...keys].map((key) => [key, readPicture(readFileSync(`${out}/${cached(key)}`), cached(key))]));
+      const pictures = new Map([...keys].map((key) => [key, pictureOf(key)]));
       const made = packPictures(view, pictures);
       for (const [file, pack] of made.packs) {
         used.add(file);

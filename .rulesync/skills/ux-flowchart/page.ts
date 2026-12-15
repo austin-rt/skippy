@@ -251,7 +251,7 @@ export async function load(get: (url: string) => Promise<Response>): Promise<voi
     return;
   }
   if (isPageData(data)) await start(data, get);
-  else fail('data.json holds no charts and views');
+  else fail('data.json holds no charts, views and frames');
 }
 
 const isPageData = (value: unknown): value is PageData =>

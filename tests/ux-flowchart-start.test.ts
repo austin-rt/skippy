@@ -111,7 +111,13 @@ void describe('load', () => {
 
   void it('says data.json holds no charts when it answers something else', async () => {
     const { dom } = await loaded(() => Promise.resolve(new Response(JSON.stringify({ charts: [] }))));
-    assert.equal(one(dom, '#charts').textContent, 'The charts did not load: data.json holds no charts and views.');
+    assert.equal(one(dom, '#charts').textContent, 'The charts did not load: data.json holds no charts, views and frames.');
+  });
+
+  void it('says data.json holds no frames when it has charts and views but no frames', async () => {
+    const { frames: _, ...noFrames } = DATA;
+    const { dom } = await loaded(() => Promise.resolve(new Response(JSON.stringify(noFrames))));
+    assert.equal(one(dom, '#charts').textContent, 'The charts did not load: data.json holds no charts, views and frames.');
   });
 
   void it('says data.json is not JSON when it answers a page in its place', async () => {

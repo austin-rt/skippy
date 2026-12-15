@@ -587,6 +587,15 @@ void describe('build', () => {
       { message: 'cache/start--open--phone-dark.webp is not a simple lossy WebP, as magick makes with -strip -alpha off' }));
   });
 
+  void it('remakes a picture the last build refused, so the next build gets past it', async () => {
+    const { run, charts } = makeRun(['phone-dark/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-junk-again');
+    await withEnv('MAGICK_JUNK', 'phone-dark', () => assert.rejects(build({ RUN: run, CHARTS: charts }, out)));
+    fs.rmSync(magickLog, { force: true });
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.deepEqual(magickCalls().map((call) => call.split(' ').at(-1)), [`${out}/cache/start--open--phone-dark.webp`]);
+  });
+
   void it('removes a file in img the page no longer uses', async () => {
     const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
     const out = path.join(base, 'out-stale');
