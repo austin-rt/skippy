@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
 // The flowchart page's script. build.ts strips its types and inlines it in template.html as a module that fetches
-// data.json and passes it to start(). Everything but load(), start() and its dagre adapter is pure, so the tests run it in Node.
+// data.json and passes it to start(), which fetches the packs the screenshots are cut from. Everything but load(), start() and its dagre adapter is pure, so the tests run it in Node.
 import type { BuiltChart, BuiltNode, ChartEdge, PageData, View, Views } from './build.ts';
 
 export interface ViewGraph { nodes: BuiltNode[]; edges: ChartEdge[] }
@@ -31,6 +31,17 @@ export function checkLineHtml(line: string): string {
     from = m.index + whole.length;
   }
   return html + esc(line.slice(from));
+}
+
+/** A frame of a pack as a WebP file of its own: a simple WebP's RIFF header, then the frame's VP8 chunk. */
+export function frameFile(pack: Uint8Array, at: number, size: number): Uint8Array<ArrayBuffer> {
+  const file = new Uint8Array(12 + size);
+  const ascii = new TextEncoder();
+  file.set(ascii.encode('RIFF'), 0);
+  new DataView(file.buffer).setUint32(4, 4 + size, true);
+  file.set(ascii.encode('WEBP'), 8);
+  file.set(pack.subarray(at, at + size), 12);
+  return file;
 }
 
 /** The view the page opens at: the one stored from the last visit, or the run's first view. */
@@ -141,11 +152,11 @@ export function chartMarkup(chart: BuiltChart, view: View, graph: ViewGraph, lay
   for (const nd of graph.nodes) {
     const p = layout.nodes.get(nd.id);
     if (p === undefined) continue;
-    const src = nd.img[view];
+    const frame = nd.img[view];
     const split = ways(nd.id) > 1 ? `<span class="split">${String(ways(nd.id))} ways on</span>` : '';
-    const body = src === undefined
+    const body = frame === undefined
       ? `<div class="miss" style="height:${String(box.imgHeight)}px">Not reached at this view</div>`
-      : `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${esc(nd.label)}, ${esc(view.replace('-', ' '))}" width="${String(box.width)}" height="${String(box.imgHeight)}" loading="lazy"></a>`;
+      : `<button type="button" class="full"><img data-f="${esc(frame)}" alt="${esc(nd.label)}, ${esc(view.replace('-', ' '))}" width="${String(box.width)}" height="${String(box.imgHeight)}"></button>`;
     const note = nd.note ? `<div class="note">${esc(nd.note)}</div>` : '';
     boxes += `<div class="node" style="left:${String(p.x - box.width / 2)}px;top:${String(p.y - p.height / 2)}px;width:${String(box.width)}px"><div class="cap"><span>${esc(nd.label)}</span>${split}</div>${note}${body}</div>`;
   }
@@ -239,20 +250,65 @@ export async function load(get: (url: string) => Promise<Response>): Promise<voi
     fail('data.json is not JSON');
     return;
   }
-  if (isPageData(data)) start(data);
+  if (isPageData(data)) await start(data, get);
   else fail('data.json holds no charts and views');
 }
 
 const isPageData = (value: unknown): value is PageData =>
   typeof value === 'object' && value !== null && 'charts' in value && Array.isArray(value.charts)
-  && 'views' in value && Array.isArray(value.views) && value.views.length > 0 && 'checks' in value && typeof value.checks === 'object';
+  && 'views' in value && Array.isArray(value.views) && value.views.length > 0 && 'checks' in value && typeof value.checks === 'object'
+  && 'frames' in value && typeof value.frames === 'object' && value.frames !== null;
 
-/** Draws the page from the charts and checks in data.json and wires the view and zoom controls. */
-export function start(data: PageData): void {
+/** Draws the page from the charts and checks in data.json, fills each screen from its pack fetched with `get`, and wires
+ * the view, zoom and full size controls. Resolves once the first view's screens are filled. */
+export function start(data: PageData, get: (url: string) => Promise<Response>): Promise<void> {
   const read = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
   const write = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch { /* a private window keeps nothing */ } };
   let view = pickView(read('view'), data.views);
   let zoom: number | null = null;
+  const packs = new Map<string, Promise<Uint8Array>>();
+  const urls = new Map<string, Promise<string>>();
+
+  const fetchPack = async (file: string): Promise<Uint8Array> => {
+    const answer = await get(file);
+    if (!answer.ok) throw new Error(`${file} answered ${String(answer.status)}`);
+    return new Uint8Array(await answer.arrayBuffer());
+  };
+  const packOf = (file: string): Promise<Uint8Array> => {
+    let pack = packs.get(file);
+    if (pack === undefined) {
+      pack = fetchPack(file);
+      packs.set(file, pack);
+    }
+    return pack;
+  };
+  const cutFrame = async (key: string): Promise<string> => {
+    const frame = data.frames[key];
+    if (frame === undefined) throw new Error(`data.json has no frame ${key}`);
+    const [file, at, size] = frame;
+    return URL.createObjectURL(new Blob([frameFile(await packOf(file), at, size)], { type: 'image/webp' }));
+  };
+  const frameUrl = (key: string): Promise<string> => {
+    let url = urls.get(key);
+    if (url === undefined) {
+      url = cutFrame(key);
+      urls.set(key, url);
+    }
+    return url;
+  };
+  const fill = async (): Promise<void> => {
+    await Promise.all([...document.querySelectorAll<HTMLElement>('img[data-f]')].map(async (img) => {
+      try {
+        img.setAttribute('src', await frameUrl(img.dataset['f'] ?? ''));
+      } catch (error) {
+        const miss = document.createElement('div');
+        miss.className = 'miss';
+        miss.style.height = `${img.getAttribute('height') ?? '0'}px`;
+        miss.textContent = `The screenshot did not load: ${error instanceof Error ? error.message : String(error)}`;
+        (img.closest('button') ?? img).replaceWith(miss);
+      }
+    }));
+  };
 
   const applyZoom = (): void => {
     for (const stage of document.querySelectorAll<HTMLElement>('.stage')) {
@@ -266,7 +322,7 @@ export function start(data: PageData): void {
     }
     find(document, '#zval').textContent = zoomLabel(zoom);
   };
-  const renderAll = (): void => {
+  const renderAll = (): Promise<void> => {
     const charts = find(document, '#charts');
     if (!charts.children.length) charts.innerHTML = data.charts.map((c) => sectionHtml(c, data.checks)).join('');
     for (const chart of data.charts) {
@@ -278,6 +334,7 @@ export function start(data: PageData): void {
       stage.dataset['h'] = String(layout.height);
     }
     applyZoom();
+    return fill();
   };
 
   const views = find(document, '#views');
@@ -289,12 +346,35 @@ export function start(data: PageData): void {
     [view] = picked;
     write('view', view);
     views.querySelectorAll<HTMLElement>('button').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset['v'] === view)); });
-    renderAll();
+    void renderAll();
   });
   find(document, '#toc').innerHTML = tocLinks(data.charts);
   find(document, '#zin').addEventListener('click', () => { zoom = zoomIn(zoom); applyZoom(); });
   find(document, '#zout').addEventListener('click', () => { zoom = zoomOut(zoom); applyZoom(); });
   find(document, '#zfit').addEventListener('click', () => { zoom = null; applyZoom(); });
   addEventListener('resize', () => { if (zoom === null) applyZoom(); });
-  renderAll();
+
+  // A blob URL cannot open in a new tab from the artifact's sandbox, so a screen opens full size over the page.
+  const full = find(document, '#full');
+  const fullImg = find(full, 'img');
+  let opener: HTMLElement | null = null;
+  const closeFull = (): void => {
+    full.hidden = true;
+    opener?.focus();
+    opener = null;
+  };
+  find(document, '#charts').addEventListener('click', (ev) => {
+    const button = ev.target instanceof Element ? ev.target.closest<HTMLElement>('button.full') : null;
+    const img = button?.querySelector('img');
+    const src = img?.getAttribute('src');
+    if (!button || !src) return;
+    fullImg.setAttribute('src', src);
+    fullImg.setAttribute('alt', img?.getAttribute('alt') ?? '');
+    full.hidden = false;
+    opener = button;
+    full.focus();
+  });
+  full.addEventListener('click', closeFull);
+  addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !full.hidden) closeFull(); });
+  return renderAll();
 }

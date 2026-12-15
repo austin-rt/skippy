@@ -55,7 +55,10 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .node .cap { font-size: 12px; font-weight: 600; display: flex; gap: 6px; align-items: baseline; justify-content: space-between; }
 .node .split { font-size: 11px; font-weight: 500; color: var(--branch); white-space: nowrap; }
 .node .note { font-size: 11px; color: var(--muted); }
-.node a { display: block; }
+.node .full { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+#full { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / .82); cursor: zoom-out; }
+#full[hidden] { display: none; }
+#full img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
 .node img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .node .miss { border: 1px dashed var(--branch); border-radius: 6px; color: var(--branch); font-size: 12px; display: grid; place-items: center; text-align: center; padding: 8px; }
 details.checks { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
@@ -79,6 +82,7 @@ details.checks ul { margin: 0; padding-left: 18px; color: var(--muted); font-fam
   </div>
   <div id="charts" style="display:flex;flex-direction:column;gap:40px"></div>
 </div>
+<div id="full" role="dialog" aria-modal="true" aria-label="Screenshot full size" tabindex="-1" hidden><img alt=""></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dagre/0.8.5/dagre.min.js"></script>
 <script type="module">
 /*__PAGE__*/

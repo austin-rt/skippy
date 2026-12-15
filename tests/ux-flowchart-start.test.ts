@@ -1,25 +1,31 @@
 import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import type { BuiltChart, BuiltNode, PageData } from '../skills/ux-flowchart/build.ts';
-import { load, start } from '../skills/ux-flowchart/page.ts';
+import type { BuiltChart, BuiltNode, Frame, PageData } from '../skills/ux-flowchart/build.ts';
+import { frameFile, load, start } from '../skills/ux-flowchart/page.ts';
 
 // The page as build.ts writes it, minus its scripts, which jsdom does not run: start() runs here instead, against the
 // same dagre 0.8.5 the page loads from cdnjs, from node_modules so the tests stay offline.
 const TEMPLATE = readFileSync(new URL('../skills/ux-flowchart/template.html', import.meta.url), 'utf8');
 const dagre: unknown = createRequire(import.meta.url)('dagre');
 
-const shots = (id: string): BuiltNode['img'] => ({
-  'phone-light': `img/${id}-pl.webp`, 'phone-dark': `img/${id}-pd.webp`, 'desktop-light': `img/${id}-dl.webp`, 'desktop-dark': `img/${id}-dd.webp`,
-});
+const shots = (id: string): BuiltNode['img'] => ({ 'phone-light': `${id}-pl`, 'phone-dark': `${id}-pd`, 'desktop-light': `${id}-dl`, 'desktop-dark': `${id}-dd` });
+// Every frame is cut from the same made-up pack, at bytes 2 to 5.
+const PACK = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+const PACK_FILE = 'img/phone-light-1.webp';
+const framesOf = (nodes: readonly BuiltNode[]): PageData['frames'] =>
+  Object.fromEntries(nodes.flatMap((nd) => Object.values(nd.img).flatMap((key) => key ?? [])).map((key): [string, Frame] => [key, [PACK_FILE, 2, 4]]));
+/** Answers the pack, and 404 for any other url. */
+const servePack = (url: string): Promise<Response> => Promise.resolve(url === PACK_FILE ? new Response(PACK) : new Response('', { status: 404 }));
 const CHART: BuiltChart = {
   id: 'signin', title: 'Sign in', about: 'Made up.', clusters: { email: 'Email step' },
   nodes: [
     { id: 'open', label: 'Form', c: 'email', img: shots('open'), flow: 'signin' },
     { id: 'sent', label: 'Sent', note: 'to test@example.com', img: shots('sent'), flow: 'signin' },
-    { id: 'hint', label: 'Hint', optional: true, img: { 'phone-light': 'img/hint-pl.webp' }, flow: 'signin' },
+    { id: 'hint', label: 'Hint', optional: true, img: { 'phone-light': 'hint-pl' }, flow: 'signin' },
     { id: 'done', label: 'Done', img: shots('done'), flow: 'signin' },
   ],
   edges: [
@@ -28,12 +34,13 @@ const CHART: BuiltChart = {
   ],
 };
 const DATA: PageData = {
-  charts: [CHART], checks: { signin: ['saw it'] },
+  charts: [CHART], checks: { signin: ['saw it'] }, frames: framesOf(CHART.nodes),
   views: [['phone-light', 'Phone light'], ['phone-dark', 'Phone dark'], ['desktop-light', 'Desktop light'], ['desktop-dark', 'Desktop dark']],
 };
+const IOS_NODES: BuiltNode[] = [{ id: 'open', label: 'Form', img: { 'ios-light': 'open-il', 'ios-dark': 'open-id' } }];
 const IOS_DATA: PageData = {
-  charts: [{ ...CHART, nodes: [{ id: 'open', label: 'Form', img: { 'ios-light': 'img/open-il.webp', 'ios-dark': 'img/open-id.webp' } }], edges: [] }],
-  checks: {}, views: [['ios-light', 'iOS light'], ['ios-dark', 'iOS dark']], aspect: 2.1641,
+  charts: [{ ...CHART, nodes: IOS_NODES, edges: [] }],
+  checks: {}, frames: framesOf(IOS_NODES), views: [['ios-light', 'iOS light'], ['ios-dark', 'iOS dark']], aspect: 2.1641,
 };
 
 function setGlobal(name: string, descriptor: PropertyDescriptor): void {
@@ -46,7 +53,14 @@ function open(storage: 'kept' | 'refused' = 'kept', stored?: string, data: PageD
   const dom = new JSDOM(TEMPLATE, { url: 'http://127.0.0.1/' });
   if (stored !== undefined) dom.window.localStorage.setItem('view', stored);
   useWindow(dom, storage);
-  start(data);
+  void start(data, servePack);
+  return dom;
+}
+/** A fresh page with start() run on it against `get`, once its first view's screens are filled. */
+async function filled(get: (url: string) => Promise<Response> = servePack, data: PageData = DATA): Promise<JSDOM> {
+  const dom = new JSDOM(TEMPLATE, { url: 'http://127.0.0.1/' });
+  useWindow(dom, 'kept');
+  await start(data, get);
   return dom;
 }
 /** Points the globals page.ts reads at a jsdom window. */
@@ -81,8 +95,13 @@ void describe('load', () => {
   }
 
   void it('draws the charts from data.json when it answers', async () => {
-    const { dom, asked } = await loaded(() => Promise.resolve(new Response(JSON.stringify(DATA))));
-    assert.deepEqual([asked, all(dom, '#views button').length], [['data.json'], 4]);
+    const { dom } = await loaded(() => Promise.resolve(new Response(JSON.stringify(DATA))));
+    assert.equal(all(dom, '#views button').length, 4);
+  });
+
+  void it('fetches the packs with the same fetch, after data.json', async () => {
+    const { asked } = await loaded(() => Promise.resolve(new Response(JSON.stringify(DATA))));
+    assert.deepEqual(asked, ['data.json', PACK_FILE]);
   });
 
   void it('says what data.json answered in place of the charts when it answers an error', async () => {
@@ -132,7 +151,7 @@ void describe('start', () => {
   void it("redraws the chart with the clicked view's screenshots, leaving out the screen it does not have", () => {
     const dom = open();
     pick(dom, 'desktop-dark');
-    assert.deepEqual(all(dom, '.node img').map((i) => i.getAttribute('src')), ['img/open-dd.webp', 'img/sent-dd.webp', 'img/done-dd.webp']);
+    assert.deepEqual(all(dom, '.node img').map((i) => i.dataset['f']), ['open-dd', 'sent-dd', 'done-dd']);
   });
 
   void it('keeps the chart sections when it redraws', () => {
@@ -153,7 +172,7 @@ void describe('start', () => {
     const errors: string[] = [];
     dom.window.addEventListener('error', (ev) => { errors.push(ev.message); });
     useWindow(dom, 'kept');
-    start(DATA);
+    void start(DATA, servePack);
     const label = one(dom, '#views [data-v="desktop-dark"]').firstChild;
     assert.ok(label);
     label.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
@@ -252,7 +271,7 @@ void describe('start', () => {
   void it("draws the screenshots of the run's view clicked", () => {
     const dom = open('kept', undefined, IOS_DATA);
     pick(dom, 'ios-dark');
-    assert.deepEqual(all(dom, '.node img').map((i) => i.getAttribute('src')), ['img/open-id.webp']);
+    assert.deepEqual(all(dom, '.node img').map((i) => i.dataset['f']), ['open-id']);
   });
 
   void it("lays each screen out at the run's ASPECT", () => {
@@ -274,6 +293,86 @@ void describe('start', () => {
   void it('names the element the page is missing', () => {
     const dom = new JSDOM(TEMPLATE.replace('id="views"', 'id="gone"'), { url: 'http://127.0.0.1/' });
     setGlobal('document', { value: dom.window.document, writable: true });
-    assert.throws(() => { start(DATA); }, /the page has no #views/);
+    assert.throws(() => { void start(DATA, servePack); }, /the page has no #views/);
+  });
+});
+
+void describe('the screens', () => {
+  const firstShot = (dom: JSDOM): HTMLElement => one(dom, '.node img');
+  const fullShown = (dom: JSDOM): boolean => !one(dom, '#full').hidden;
+  /** A page, filled, with its first screen selected. */
+  async function selected(): Promise<JSDOM> {
+    const dom = await filled();
+    one(dom, '.node .full').click();
+    return dom;
+  }
+
+  void it('fills each screen with its frame cut from its pack', async () => {
+    const blob = resolveObjectURL(firstShot(await filled()).getAttribute('src') ?? '');
+    assert.ok(blob);
+    assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), frameFile(PACK, 2, 4));
+  });
+
+  void it('fetches each pack once for all the screens it holds', async () => {
+    const asked: string[] = [];
+    await filled(async (url) => { asked.push(url); return servePack(url); });
+    assert.deepEqual(asked, [PACK_FILE]);
+  });
+
+  void it('says why in place of a screen whose pack did not load', async () => {
+    const dom = await filled(() => Promise.resolve(new Response('', { status: 404 })));
+    assert.equal(one(dom, '.node .miss').textContent, `The screenshot did not load: ${PACK_FILE} answered 404`);
+  });
+
+  void it('says why in place of a screen data.json has no frame for', async () => {
+    const dom = await filled(servePack, { ...DATA, frames: {} });
+    assert.equal(one(dom, '.node .miss').textContent, 'The screenshot did not load: data.json has no frame open-pl');
+  });
+
+  void it('takes away the button of a screen that did not load', async () => {
+    const dom = await filled(servePack, { ...DATA, frames: {} });
+    assert.equal(all(dom, '.node .full').length, 0);
+  });
+
+  void it('opens a selected screen full size over the page', async () => {
+    const dom = await selected();
+    assert.deepEqual([fullShown(dom), one(dom, '#full img').getAttribute('src')], [true, firstShot(dom).getAttribute('src')]);
+  });
+
+  void it('describes the full size screen as the screen it shows', async () => {
+    const dom = await selected();
+    assert.equal(one(dom, '#full img').getAttribute('alt'), 'Form, phone light');
+  });
+
+  void it('closes the full size screen at Escape', async () => {
+    const dom = await selected();
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    assert.equal(fullShown(dom), false);
+  });
+
+  void it('leaves the full size screen open at another key', async () => {
+    const dom = await selected();
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter' }));
+    assert.equal(fullShown(dom), true);
+  });
+
+  void it('closes the full size screen when it is clicked', async () => {
+    const dom = await selected();
+    one(dom, '#full').click();
+    assert.equal(fullShown(dom), false);
+  });
+
+  void it('gives focus back to the selected screen when the full size screen closes', async () => {
+    const dom = await selected();
+    one(dom, '#full').click();
+    assert.equal(dom.window.document.activeElement, one(dom, '.node .full'));
+  });
+
+  void it('opens nothing for a screen whose frame has not landed', () => {
+    const dom = new JSDOM(TEMPLATE, { url: 'http://127.0.0.1/' });
+    useWindow(dom, 'kept');
+    void start(DATA, () => new Promise<Response>(() => undefined));
+    one(dom, '.node .full').click();
+    assert.equal(fullShown(dom), false);
   });
 });

@@ -243,9 +243,9 @@ void describe('chartMarkup', () => {
     assert.ok(markup.includes('<div class="node" style="left:100px;top:63.5px;width:200px"><div class="cap"><span>a</span></div>'));
   });
 
-  void it("shows a screen's screenshot, linked full size", () => {
+  void it("shows a screen's frame in a button that opens it full size", () => {
     const markup = chartMarkup(chart([a]), 'phone-light', { nodes: [a], edges: [] }, layout({ nodes: new Map([['a', place(200, 300, 200, 473)]]) }));
-    assert.ok(markup.includes('<a href="img/a.webp" target="_blank" rel="noopener"><img src="img/a.webp" alt="a, phone light" width="200" height="433" loading="lazy"></a>'));
+    assert.ok(markup.includes('<button type="button" class="full"><img data-f="img/a.webp" alt="a, phone light" width="200" height="433"></button>'));
   });
 
   void it("draws a screenshot at the run's ASPECT", () => {
@@ -262,7 +262,7 @@ void describe('chartMarkup', () => {
   void it("shows a screen's note under its caption", () => {
     const noted = { ...a, note: 'to test@example.com' };
     const markup = chartMarkup(chart([noted]), 'phone-light', { nodes: [noted], edges: [] }, layout({ nodes: new Map([['a', place(200, 300, 200, 489)]]) }));
-    assert.ok(markup.includes('</div><div class="note">to test@example.com</div><a '));
+    assert.ok(markup.includes('</div><div class="note">to test@example.com</div><button '));
   });
 
   void it('leaves out a screen dagre did not place', () => {

@@ -6,10 +6,10 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  addChanged, build, fillPage, indexShots, logFiles, missingScreens, pageScript, parseAspect, parseChecks, parseViews, pickShot, planCharts, shotRef,
-  type BuiltChart, type Chart, type Shots, type Views,
+  addChanged, build, fillPage, indexShots, logFiles, missingScreens, packPictures, pageScript, parseAspect, parseChecks, parseViews, pickShot, planCharts,
+  readPicture, shotRef, type BuiltChart, type Chart, type Picture, type Shots, type Views,
 } from '../skills/ux-flowchart/build.ts';
-import { esc } from '../skills/ux-flowchart/page.ts';
+import { esc, frameFile } from '../skills/ux-flowchart/page.ts';
 
 const BUILD = fileURLToPath(new URL('../skills/ux-flowchart/build.ts', import.meta.url));
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-ux-flowchart-')));
@@ -17,15 +17,37 @@ after(() => {
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-// magick stands in as a script that logs its arguments and writes the output file it is given last.
+// Two simple lossy WebPs as magick makes them, 4x4 and 2x6.
+const WEBP_4X4 = Buffer.from('UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoEAAQAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=', 'base64');
+const WEBP_2X6 = Buffer.from('UklGRjoAAABXRUJQVlA4IC4AAACQAQCdASoCAAYAAUAmJaACdLoAA5gA/vtV4/+lwf/S4P/pcH/pcH8bss4bpAAA', 'base64');
+
+// magick stands in as a script that logs its arguments and copies the WebP MAGICK_FRAME names to the output file it is given last.
 const bin = path.join(base, 'bin');
 const magickLog = path.join(base, 'magick.log');
+const frame4x4 = path.join(base, '4x4.webp');
+const frame2x6 = path.join(base, '2x6.webp');
 fs.mkdirSync(bin);
-// It fails, making nothing, on an output path that holds MAGICK_FAIL when that is set.
+fs.writeFileSync(frame4x4, WEBP_4X4);
+fs.writeFileSync(frame2x6, WEBP_2X6);
+// It fails, making nothing, on an output path that holds MAGICK_FAIL, and writes a file that is not a WebP on one that
+// holds MAGICK_JUNK, when those are set.
 fs.writeFileSync(path.join(bin, 'magick'), '#!/bin/sh\necho "$@" >> "$MAGICK_LOG"\nfor last; do :; done\n'
-  + 'if [ -n "$MAGICK_FAIL" ]; then case "$last" in *"$MAGICK_FAIL"*) exit 1;; esac; fi\n: > "$last"\n', { mode: 0o755 });
+  + 'if [ -n "$MAGICK_FAIL" ]; then case "$last" in *"$MAGICK_FAIL"*) exit 1;; esac; fi\n'
+  + 'if [ -n "$MAGICK_JUNK" ]; then case "$last" in *"$MAGICK_JUNK"*) echo junk > "$last"; exit 0;; esac; fi\n'
+  + 'cp "$MAGICK_FRAME" "$last"\n', { mode: 0o755 });
 process.env['PATH'] = `${bin}${path.delimiter}${process.env['PATH'] ?? ''}`;
 process.env['MAGICK_LOG'] = magickLog;
+process.env['MAGICK_FRAME'] = frame4x4;
+/** Runs `body` with one of the stand-in's variables set, and puts it back after: MAGICK_FRAME to the 4x4 picture, the others
+ * to empty, which the stand-in reads as unset. */
+async function withEnv(name: string, value: string, body: () => Promise<unknown>): Promise<void> {
+  process.env[name] = value;
+  try {
+    await body();
+  } finally {
+    process.env[name] = name === 'MAGICK_FRAME' ? frame4x4 : '';
+  }
+}
 const magickCalls = (): string[] => (fs.existsSync(magickLog) ? fs.readFileSync(magickLog, 'utf8').trim().split('\n') : []);
 
 const EMPTY = new Map<string, string>();
@@ -152,9 +174,9 @@ void describe('pickShot', () => {
 void describe('planCharts', () => {
   const shots: Shots = { ...noShots, 'phone-light': new Map([['start/open', 'start--01-open.png']]) };
 
-  void it('gives a node the image of each view that has its screenshot, and no other', () => {
+  void it('gives a node the frame of each view that has its screenshot, and no other', () => {
     const { charts } = planCharts([chart([{ id: 'open', refs: 'start/open', label: 'Open' }])], 'run', shots);
-    assert.deepEqual(charts[0]?.nodes[0]?.img, { 'phone-light': 'img/start--open--phone-light.webp' });
+    assert.deepEqual(charts[0]?.nodes[0]?.img, { 'phone-light': 'start--open--phone-light' });
   });
 
   void it("sets a node's flow from its screenshot's ref", () => {
@@ -162,9 +184,9 @@ void describe('planCharts', () => {
     assert.equal(charts[0]?.nodes[0]?.flow, 'start');
   });
 
-  void it('names the image after the ref that has a screenshot, not the first ref', () => {
+  void it('names the frame after the ref that has a screenshot, not the first ref', () => {
     const { charts } = planCharts([chart([{ id: 'open', refs: ['start/gone', 'start/open'], label: 'Open' }])], 'run', shots);
-    assert.deepEqual(charts[0]?.nodes[0]?.img, { 'phone-light': 'img/start--open--phone-light.webp' });
+    assert.deepEqual(charts[0]?.nodes[0]?.img, { 'phone-light': 'start--open--phone-light' });
   });
 
   void it('sets flow from the ref that has a screenshot, not the first ref', () => {
@@ -177,16 +199,16 @@ void describe('planCharts', () => {
     assert.equal('flow' in (charts[0]?.nodes[0] ?? {}), false);
   });
 
-  void it('names images after the views the run has', () => {
+  void it('names frames after the views the run has', () => {
     const iosShots: Shots = { 'ios-light': EMPTY, 'ios-dark': new Map([['start/open', 'start--01-open.png']]) };
     const { images } = planCharts([chart([{ id: 'open', refs: 'start/open', label: 'Open' }])], 'run', iosShots);
-    assert.deepEqual([...images], [['img/start--open--ios-dark.webp', 'run/ios-dark/start--01-open.png']]);
+    assert.deepEqual([...images], [['start--open--ios-dark', 'run/ios-dark/start--01-open.png']]);
   });
 
-  void it('lists an image two nodes share once, with the screenshot it comes from', () => {
+  void it('lists a frame two nodes share once, with the screenshot it comes from', () => {
     const nodes = [{ id: 'a', refs: 'start/open', label: 'A' }, { id: 'b', refs: 'start/open', label: 'B' }];
     const { images } = planCharts([chart(nodes)], 'run', shots);
-    assert.deepEqual([...images], [['img/start--open--phone-light.webp', 'run/phone-light/start--01-open.png']]);
+    assert.deepEqual([...images], [['start--open--phone-light', 'run/phone-light/start--01-open.png']]);
   });
 });
 
@@ -281,6 +303,112 @@ void describe('addChanged', () => {
   });
 });
 
+void describe('readPicture', () => {
+  const refused = /^Error: cache\/x\.webp is not a simple lossy WebP, as magick makes with -strip -alpha off$/;
+  const changed = (edit: (file: Buffer) => void): Buffer => {
+    const file = Buffer.from(WEBP_4X4);
+    edit(file);
+    return file;
+  };
+
+  void it("reads the picture's width and height", () => {
+    const { width, height } = readPicture(WEBP_2X6, 'x');
+    assert.deepEqual([width, height], [2, 6]);
+  });
+
+  void it('takes the VP8 chunk with its header', () => {
+    assert.deepEqual(readPicture(WEBP_4X4, 'x').chunk, WEBP_4X4.subarray(12));
+  });
+
+  void it('keeps the pad byte after a chunk of odd length', () => {
+    assert.equal(readPicture(changed((f) => f.writeUInt32LE(47, 16)), 'x').chunk.length, 56);
+  });
+
+  void it('refuses a lossless WebP, naming it', () => {
+    assert.throws(() => readPicture(changed((f) => f.write('VP8L', 12, 'latin1')), 'cache/x.webp'), refused);
+  });
+
+  void it('refuses a file that is not RIFF', () => {
+    assert.throws(() => readPicture(changed((f) => f.write('RIFX', 0, 'latin1')), 'cache/x.webp'), refused);
+  });
+
+  void it('refuses a VP8 chunk with no start code', () => {
+    assert.throws(() => readPicture(changed((f) => f.writeUInt8(0, 23)), 'cache/x.webp'), refused);
+  });
+
+  void it('refuses a file shorter than its VP8 chunk says', () => {
+    assert.throws(() => readPicture(WEBP_4X4.subarray(0, 60), 'cache/x.webp'), refused);
+  });
+
+  void it('refuses a file too short to hold a picture', () => {
+    assert.throws(() => readPicture(Buffer.from('junk\n'), 'cache/x.webp'), refused);
+  });
+});
+
+void describe('packPictures', () => {
+  const two = new Map<string, Picture>([['a', readPicture(WEBP_4X4, 'a')], ['b', readPicture(WEBP_2X6, 'b')]]);
+  // The two pictures' VP8 chunks are 56 and 54 bytes, each with a 24-byte frame header, after a 44-byte pack header.
+  const BOTH = 44 + 24 + 56 + 24 + 54;
+  type Made = ReturnType<typeof packPictures>;
+  const frameOf = ({ frames }: Made, key: string): NonNullable<Made['frames'][string]> => {
+    const frame = frames[key];
+    assert.ok(frame, `no frame ${key}`);
+    return frame;
+  };
+  const packOf = (made: Made, file: string): Buffer => {
+    const pack = made.packs.get(file);
+    assert.ok(pack, `no pack ${file}`);
+    return pack;
+  };
+  const cutOut = (made: Made, key: string): Buffer => {
+    const [file, at, size] = frameOf(made, key);
+    return Buffer.from(frameFile(packOf(made, file), at, size));
+  };
+
+  void it('gives back each picture as the WebP file it came from, cut from its pack', () => {
+    const made = packPictures('phone-light', two);
+    assert.deepEqual([cutOut(made, 'a'), cutOut(made, 'b')], [WEBP_4X4, WEBP_2X6]);
+  });
+
+  void it("puts a view's pictures in one pack named after the view while they fit", () => {
+    assert.deepEqual([...packPictures('phone-light', two).packs.keys()], ['img/phone-light-1.webp']);
+  });
+
+  void it('fills a pack up to exactly the limit', () => {
+    assert.equal(packPictures('v', two, BOTH).packs.size, 1);
+  });
+
+  void it('starts the next pack when a picture would pass the limit', () => {
+    const made = packPictures('v', two, BOTH - 1);
+    assert.deepEqual([frameOf(made, 'a')[0], frameOf(made, 'b')[0]], ['img/v-1.webp', 'img/v-2.webp']);
+  });
+
+  void it('puts a picture larger than the limit in a pack of its own, with no empty pack', () => {
+    assert.deepEqual([...packPictures('v', two, 10).packs.keys()], ['img/v-1.webp', 'img/v-2.webp']);
+  });
+
+  void it('makes no pack for a view with no pictures', () => {
+    assert.equal(packPictures('v', new Map()).packs.size, 0);
+  });
+
+  void it("gives RIFF the pack's length less its own 8-byte header", () => {
+    const pack = packOf(packPictures('v', two), 'img/v-1.webp');
+    assert.equal(pack.readUInt32LE(4), pack.length - 8);
+  });
+
+  void it('marks the pack animated, with a canvas as wide and as tall as its largest pictures', () => {
+    const pack = packOf(packPictures('v', two), 'img/v-1.webp');
+    assert.deepEqual([pack.toString('latin1', 8, 16), pack[20], pack.readUIntLE(24, 3) + 1, pack.readUIntLE(27, 3) + 1], ['WEBPVP8X', 2, 4, 6]);
+  });
+
+  void it("gives each frame its picture's width and height", () => {
+    const made = packPictures('v', two);
+    const [file, at] = frameOf(made, 'b');
+    const pack = packOf(made, file);
+    assert.deepEqual([pack.toString('latin1', at - 24, at - 20), pack.readUIntLE(at - 10, 3) + 1, pack.readUIntLE(at - 7, 3) + 1], ['ANMF', 2, 6]);
+  });
+});
+
 void describe('pageScript', () => {
   void it('is page.ts as plain JavaScript a browser can run as a module', () => {
     const file = path.join(base, 'page.mjs');
@@ -326,7 +454,7 @@ void describe('build', () => {
       const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
       const out = path.join(base, 'out-changed-first');
       await build({ RUN: run, CHARTS: charts }, out);
-      assert.deepEqual(changedIn(out), ['img/start--open--phone-light.webp', 'index.html', 'data.json']);
+      assert.deepEqual(changedIn(out), ['img/phone-light-1.webp', 'index.html', 'data.json']);
     });
 
     void it('lists nothing new when a rebuild changes nothing', async () => {
@@ -338,15 +466,15 @@ void describe('build', () => {
       assert.deepEqual(changedIn(out), []);
     });
 
-    void it('lists only the image of a retaken screenshot', async () => {
+    void it("lists only the retaken screenshot's pack, and data.json for its frame's new length", async () => {
       const { run, charts } = makeRun(['phone-light/start--01-open.png', 'phone-dark/start--01-open.png'], ONE_CHART);
       const out = path.join(base, 'out-changed-retaken');
       await build({ RUN: run, CHARTS: charts }, out);
       fs.rmSync(path.join(out, 'changed.json'));
       const later = new Date(Date.now() + 60_000);
       fs.utimesSync(path.join(run, 'phone-dark/start--01-open.png'), later, later);
-      await build({ RUN: run, CHARTS: charts }, out);
-      assert.deepEqual(changedIn(out), ['img/start--open--phone-dark.webp']);
+      await withEnv('MAGICK_FRAME', frame2x6, () => build({ RUN: run, CHARTS: charts }, out));
+      assert.deepEqual(changedIn(out), ['img/phone-dark-1.webp', 'data.json']);
     });
 
     void it('lists only data.json when a label changes', async () => {
@@ -365,20 +493,14 @@ void describe('build', () => {
       const out = path.join(base, 'out-changed-kept');
       await build({ RUN: run, CHARTS: charts }, out);
       await build({ RUN: run, CHARTS: charts }, out);
-      assert.deepEqual(changedIn(out), ['img/start--open--phone-light.webp', 'index.html', 'data.json']);
+      assert.deepEqual(changedIn(out), ['img/phone-light-1.webp', 'index.html', 'data.json']);
     });
 
-    void it('lists the images a build made before it stopped, so the next build still sends them', async () => {
+    void it('lists the packs a build wrote before it stopped, so the next build still sends them', async () => {
       const { run, charts } = makeRun(['phone-light/start--01-open.png', 'phone-dark/start--01-open.png'], ONE_CHART);
       const out = path.join(base, 'out-changed-stopped');
-      process.env['MAGICK_FAIL'] = 'phone-dark';
-      try {
-        await assert.rejects(build({ RUN: run, CHARTS: charts }, out));
-      } finally {
-        delete process.env['MAGICK_FAIL'];
-      }
-      await build({ RUN: run, CHARTS: charts }, out);
-      assert.deepEqual(changedIn(out), ['img/start--open--phone-light.webp', 'img/start--open--phone-dark.webp', 'index.html', 'data.json']);
+      await withEnv('MAGICK_JUNK', 'phone-dark', () => assert.rejects(build({ RUN: run, CHARTS: charts }, out)));
+      assert.deepEqual(changedIn(out), ['img/phone-light-1.webp']);
     });
 
     void it('refuses a changed.json that is not a list of paths before making any image', async () => {
@@ -387,7 +509,7 @@ void describe('build', () => {
       fs.mkdirSync(out);
       fs.writeFileSync(path.join(out, 'changed.json'), '{}');
       await assert.rejects(build({ RUN: run, CHARTS: charts }, out));
-      assert.equal(fs.existsSync(path.join(out, 'img/start--open--phone-light.webp')), false);
+      assert.equal(fs.existsSync(path.join(out, 'cache/start--open--phone-light.webp')), false);
     });
 
     void it('refuses a changed.json that is not a list of paths, naming it', async () => {
@@ -399,12 +521,12 @@ void describe('build', () => {
     });
   });
 
-  void it('makes each image with magick at half size', async () => {
+  void it('makes each image with magick at half size, as a simple lossy WebP', async () => {
     const { run, charts } = makeRun(['desktop-dark/start--01-open.png'], ONE_CHART);
     const out = path.join(base, 'out-magick');
     fs.rmSync(magickLog, { force: true });
     await build({ RUN: run, CHARTS: charts }, out);
-    assert.deepEqual(magickCalls(), [`${run}/desktop-dark/start--01-open.png -resize 50% -quality 80 ${out}/img/start--open--desktop-dark.webp`]);
+    assert.deepEqual(magickCalls(), [`${run}/desktop-dark/start--01-open.png -resize 50% -quality 80 -strip -alpha off ${out}/cache/start--open--desktop-dark.webp`]);
   });
 
   void it('remakes an image whose screenshot was retaken since', async () => {
@@ -424,7 +546,7 @@ void describe('build', () => {
     await build({ RUN: run, CHARTS: charts }, out);
     const now = new Date();
     fs.utimesSync(path.join(run, 'phone-light/start--01-open.png'), now, now);
-    fs.utimesSync(path.join(out, 'img/start--open--phone-light.webp'), now, now);
+    fs.utimesSync(path.join(out, 'cache/start--open--phone-light.webp'), now, now);
     fs.rmSync(magickLog, { force: true });
     await build({ RUN: run, CHARTS: charts }, out);
     assert.deepEqual(magickCalls(), []);
@@ -437,6 +559,31 @@ void describe('build', () => {
     fs.rmSync(magickLog, { force: true });
     await build({ RUN: run, CHARTS: charts }, out);
     assert.deepEqual(magickCalls(), []);
+  });
+
+  void it('keeps the pictures a stopped build made, so the next build makes only the rest', async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png', 'phone-dark/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-stopped-again');
+    await withEnv('MAGICK_FAIL', 'phone-dark', () => assert.rejects(build({ RUN: run, CHARTS: charts }, out)));
+    fs.rmSync(magickLog, { force: true });
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.deepEqual(magickCalls().map((call) => call.split(' ').at(-1)), [`${out}/cache/start--open--phone-dark.webp`]);
+  });
+
+  void it('refuses a picture magick made that is not a simple lossy WebP, naming its file', async () => {
+    const { run, charts } = makeRun(['phone-dark/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-junk');
+    await withEnv('MAGICK_JUNK', 'phone-dark', () => assert.rejects(build({ RUN: run, CHARTS: charts }, out),
+      { message: 'cache/start--open--phone-dark.webp is not a simple lossy WebP, as magick makes with -strip -alpha off' }));
+  });
+
+  void it('removes a file in img the page no longer uses', async () => {
+    const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+    const out = path.join(base, 'out-stale');
+    fs.mkdirSync(path.join(out, 'img'), { recursive: true });
+    fs.writeFileSync(path.join(out, 'img/start--open--phone-light.webp'), '');
+    await build({ RUN: run, CHARTS: charts }, out);
+    assert.deepEqual(fs.readdirSync(path.join(out, 'img')), ['phone-light-1.webp']);
   });
 
   void describe("the skill's page and its data", () => {
@@ -468,6 +615,10 @@ void describe('build', () => {
 
     void it('has the four phone and desktop views in its data when VIEWS is unset', () => {
       assert.ok(data.includes(`"views":${JSON.stringify(FOUR_VIEWS)}`));
+    });
+
+    void it('has where each screen sits in its pack in its data', () => {
+      assert.ok(data.includes('"frames":{"start--open--phone-light":["img/phone-light-1.webp",68,56]}'));
     });
 
     void it('has no aspect in its data when ASPECT is unset', () => {
