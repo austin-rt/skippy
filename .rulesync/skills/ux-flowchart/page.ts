@@ -42,20 +42,20 @@ export const viewButtons = (view: View, views: Views): string =>
 export const tocLinks = (charts: readonly BuiltChart[]): string => charts.map((c) => `<a href="#${c.id}">${esc(c.title)}</a>`).join('');
 
 /** The screens a view shows and the arrows between them. A screen marked optional with no screenshot at the view is
- * left out, and each screen shown gets one arrow to each shown screen it reached through left-out ones, by the fewest of
- * them. */
+ * left out, and each screen shown gets an arrow for each interaction that reaches a shown screen through left-out ones,
+ * by the fewest of them. */
 export function graphFor(chart: BuiltChart, view: View): ViewGraph {
   const present = new Set(chart.nodes.filter((nd) => nd.img[view] !== undefined || nd.optional !== true).map((nd) => nd.id));
   const leftOut = new Set(chart.nodes.filter((nd) => !present.has(nd.id)).map((nd) => nd.id));
   const outs = new Map<string, ChartEdge[]>();
   for (const e of chart.edges) outs.set(e.from, [...(outs.get(e.from) ?? []), e]);
   const edges = chart.edges.filter((x) => present.has(x.from) && present.has(x.to));
-  const joined = new Set<string>();
   for (const from of present) {
     // Breadth first, each left-out screen walked once, since left-out screens can lead to each other in a loop.
     const walked = new Set<string>();
+    const firstReached = new Map<string, number>();
     let reached = (outs.get(from) ?? []).filter((x) => leftOut.has(x.to));
-    while (reached.length) {
+    for (let depth = 1; reached.length; depth += 1) {
       const next: ChartEdge[] = [];
       for (const i of reached) {
         if (walked.has(i.to)) continue;
@@ -63,8 +63,9 @@ export function graphFor(chart: BuiltChart, view: View): ViewGraph {
         for (const o of outs.get(i.to) ?? []) {
           const label = i.label === o.label ? o.label : `${i.label}, then ${o.label.toLowerCase()}`;
           if (leftOut.has(o.to)) next.push({ from, to: o.to, label });
-          else if (present.has(o.to) && !joined.has(`${from}\n${o.to}`)) {
-            joined.add(`${from}\n${o.to}`);
+          else if (present.has(o.to) && (firstReached.get(o.to) ?? depth) === depth
+            && !edges.some((x) => x.from === from && x.to === o.to && x.label === label)) {
+            firstReached.set(o.to, depth);
             edges.push({ from, to: o.to, label });
           }
         }

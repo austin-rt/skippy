@@ -90,6 +90,21 @@ void describe('graphFor', () => {
       [{ from: 'a', to: 'b', label: 'Open Hint, then leave' }]);
   });
 
+  void it('keeps each interaction out of a left-out screen that leads to the same screen', () => {
+    const edges = [{ from: 'a', to: 'hint', label: 'Wait' }, { from: 'hint', to: 'b', label: 'Close' }, { from: 'hint', to: 'b', label: 'Skip' }];
+    assert.deepEqual(graphFor(chart([shot('a'), hint, shot('b')], edges), 'phone-light').edges,
+      [{ from: 'a', to: 'b', label: 'Wait, then close' }, { from: 'a', to: 'b', label: 'Wait, then skip' }]);
+  });
+
+  void it('draws a joined arrow once when two ways across left-out screens name the same interactions', () => {
+    const edges = [
+      { from: 'a', to: 'hint', label: 'Wait' }, { from: 'a', to: 'tip', label: 'Wait' },
+      { from: 'hint', to: 'b', label: 'Close' }, { from: 'tip', to: 'b', label: 'Close' },
+    ];
+    assert.deepEqual(graphFor(chart([shot('a'), hint, { ...hint, id: 'tip' }, shot('b')], edges), 'phone-light').edges,
+      [{ from: 'a', to: 'b', label: 'Wait, then close' }]);
+  });
+
   void it('draws one arrow across left-out screens that all lead to each other', () => {
     const ids = Array.from({ length: 20 }, (_, i) => `o${String(i)}`);
     const edges = [
