@@ -305,7 +305,8 @@ export async function build(env: NodeJS.ProcessEnv, outArg: string | undefined):
     if (writeIfChanged(`${out}/index.html`, fillPage(template, title, intro, pageScript()))) written.push('index.html');
     if (writeIfChanged(`${out}/data.json`, JSON.stringify(data))) written.push('data.json');
   } finally {
-    writeFileSync(changedFile, JSON.stringify(addChanged(listed, written)));
+    // A file an earlier build listed and this one removed is no longer there to send.
+    writeFileSync(changedFile, JSON.stringify(addChanged(listed, written).filter((file) => existsSync(`${out}/${file}`))));
   }
   const missing = missingScreens(charts, views);
   const summary = `${String(images.size)} images; missing: ${missing.length ? missing.join(', ') : 'none'}`;

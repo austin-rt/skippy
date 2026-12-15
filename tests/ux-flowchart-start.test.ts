@@ -329,6 +329,12 @@ void describe('the screens', () => {
     assert.equal(one(dom, '.node .miss').textContent, 'The screenshot did not load: data.json has no frame open-pl');
   });
 
+  void it('says why in place of a screen whose frame did not decode', async () => {
+    const dom = await filled();
+    firstShot(dom).dispatchEvent(new dom.window.Event('error'));
+    assert.equal(one(dom, '.node .miss').textContent, 'The screenshot did not load: open-pl did not decode');
+  });
+
   void it('takes away the button of a screen that did not load', async () => {
     const dom = await filled(servePack, { ...DATA, frames: {} });
     assert.equal(all(dom, '.node .full').length, 0);

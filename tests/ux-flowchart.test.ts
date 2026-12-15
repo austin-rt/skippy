@@ -503,6 +503,16 @@ void describe('build', () => {
       assert.deepEqual(changedIn(out), ['img/phone-light-1.webp']);
     });
 
+    void it('takes a file the build removed from img off the files to send', async () => {
+      const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
+      const out = path.join(base, 'out-changed-removed');
+      fs.mkdirSync(path.join(out, 'img'), { recursive: true });
+      fs.writeFileSync(path.join(out, 'img/start--open--phone-light.webp'), '');
+      fs.writeFileSync(path.join(out, 'changed.json'), '["img/start--open--phone-light.webp"]');
+      await build({ RUN: run, CHARTS: charts }, out);
+      assert.deepEqual(changedIn(out), ['img/phone-light-1.webp', 'index.html', 'data.json']);
+    });
+
     void it('refuses a changed.json that is not a list of paths before making any image', async () => {
       const { run, charts } = makeRun(['phone-light/start--01-open.png'], ONE_CHART);
       const out = path.join(base, 'out-changed-bad-first');
@@ -585,6 +595,7 @@ void describe('build', () => {
     await build({ RUN: run, CHARTS: charts }, out);
     assert.deepEqual(fs.readdirSync(path.join(out, 'img')), ['phone-light-1.webp']);
   });
+
 
   void describe("the skill's page and its data", () => {
     let page = '';

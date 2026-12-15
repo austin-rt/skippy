@@ -296,16 +296,22 @@ export function start(data: PageData, get: (url: string) => Promise<Response>): 
     }
     return url;
   };
+  const showMiss = (img: HTMLElement, reason: string): void => {
+    const miss = document.createElement('div');
+    miss.className = 'miss';
+    miss.style.height = `${img.getAttribute('height') ?? '0'}px`;
+    miss.textContent = `The screenshot did not load: ${reason}`;
+    (img.closest('button') ?? img).replaceWith(miss);
+  };
   const fill = async (): Promise<void> => {
     await Promise.all([...document.querySelectorAll<HTMLElement>('img[data-f]')].map(async (img) => {
+      const key = img.dataset['f'] ?? '';
       try {
-        img.setAttribute('src', await frameUrl(img.dataset['f'] ?? ''));
+        const url = await frameUrl(key);
+        img.addEventListener('error', () => { showMiss(img, `${key} did not decode`); }, { once: true });
+        img.setAttribute('src', url);
       } catch (error) {
-        const miss = document.createElement('div');
-        miss.className = 'miss';
-        miss.style.height = `${img.getAttribute('height') ?? '0'}px`;
-        miss.textContent = `The screenshot did not load: ${error instanceof Error ? error.message : String(error)}`;
-        (img.closest('button') ?? img).replaceWith(miss);
+        showMiss(img, error instanceof Error ? error.message : String(error));
       }
     }));
   };
