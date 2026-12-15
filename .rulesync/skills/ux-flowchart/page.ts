@@ -51,15 +51,15 @@ export function graphFor(chart: BuiltChart, view: View): ViewGraph {
   for (const e of chart.edges) outs.set(e.from, [...(outs.get(e.from) ?? []), e]);
   const edges = chart.edges.filter((x) => present.has(x.from) && present.has(x.to));
   for (const from of present) {
-    // Breadth first, each left-out screen walked once, since left-out screens can lead to each other in a loop.
+    // Breadth first, each left-out screen walked at one depth only, since left-out screens can lead to each other in a loop.
     const walked = new Set<string>();
     const firstReached = new Map<string, number>();
     let reached = (outs.get(from) ?? []).filter((x) => leftOut.has(x.to));
     for (let depth = 1; reached.length; depth += 1) {
+      const fresh = reached.filter((i) => !walked.has(i.to));
+      for (const i of fresh) walked.add(i.to);
       const next: ChartEdge[] = [];
-      for (const i of reached) {
-        if (walked.has(i.to)) continue;
-        walked.add(i.to);
+      for (const i of fresh) {
         for (const o of outs.get(i.to) ?? []) {
           const label = i.label === o.label ? o.label : `${i.label}, then ${o.label.toLowerCase()}`;
           if (leftOut.has(o.to)) next.push({ from, to: o.to, label });

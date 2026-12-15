@@ -96,6 +96,12 @@ void describe('graphFor', () => {
       [{ from: 'a', to: 'b', label: 'Wait, then close' }, { from: 'a', to: 'b', label: 'Wait, then skip' }]);
   });
 
+  void it('keeps each interaction into a left-out screen that leads on to the same screen', () => {
+    const edges = [{ from: 'a', to: 'hint', label: 'Wait' }, { from: 'a', to: 'hint', label: 'Tap' }, { from: 'hint', to: 'b', label: 'Close' }];
+    assert.deepEqual(graphFor(chart([shot('a'), hint, shot('b')], edges), 'phone-light').edges,
+      [{ from: 'a', to: 'b', label: 'Wait, then close' }, { from: 'a', to: 'b', label: 'Tap, then close' }]);
+  });
+
   void it('draws a joined arrow once when two ways across left-out screens name the same interactions', () => {
     const edges = [
       { from: 'a', to: 'hint', label: 'Wait' }, { from: 'a', to: 'tip', label: 'Wait' },
