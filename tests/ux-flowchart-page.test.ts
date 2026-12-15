@@ -100,6 +100,11 @@ void describe('graphFor', () => {
     assert.deepEqual(graphFor(chart(nodes, edges), 'phone-light').edges, [{ from: 'a', to: 'b', label: 'Open, then open o19, then leave' }]);
   });
 
+  void it('joins nothing across a screen the chart does not have', () => {
+    const edges = [{ from: 'a', to: 'typo', label: 'Go' }, { from: 'typo', to: 'b', label: 'Next' }];
+    assert.deepEqual(graphFor(chart([shot('a'), shot('b')], edges), 'phone-light').edges, []);
+  });
+
   void it('drops an arrow to a screen the chart does not have', () => {
     assert.deepEqual(graphFor(chart([shot('a')], [{ from: 'a', to: 'typo', label: 'Go' }]), 'phone-light').edges, []);
   });

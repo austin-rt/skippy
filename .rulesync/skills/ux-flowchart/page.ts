@@ -46,6 +46,7 @@ export const tocLinks = (charts: readonly BuiltChart[]): string => charts.map((c
  * them. */
 export function graphFor(chart: BuiltChart, view: View): ViewGraph {
   const present = new Set(chart.nodes.filter((nd) => nd.img[view] !== undefined || nd.optional !== true).map((nd) => nd.id));
+  const leftOut = new Set(chart.nodes.filter((nd) => !present.has(nd.id)).map((nd) => nd.id));
   const outs = new Map<string, ChartEdge[]>();
   for (const e of chart.edges) outs.set(e.from, [...(outs.get(e.from) ?? []), e]);
   const edges = chart.edges.filter((x) => present.has(x.from) && present.has(x.to));
@@ -53,7 +54,7 @@ export function graphFor(chart: BuiltChart, view: View): ViewGraph {
   for (const from of present) {
     // Breadth first, each left-out screen walked once, since left-out screens can lead to each other in a loop.
     const walked = new Set<string>();
-    let reached = (outs.get(from) ?? []).filter((x) => !present.has(x.to));
+    let reached = (outs.get(from) ?? []).filter((x) => leftOut.has(x.to));
     while (reached.length) {
       const next: ChartEdge[] = [];
       for (const i of reached) {
@@ -61,8 +62,8 @@ export function graphFor(chart: BuiltChart, view: View): ViewGraph {
         walked.add(i.to);
         for (const o of outs.get(i.to) ?? []) {
           const label = i.label === o.label ? o.label : `${i.label}, then ${o.label.toLowerCase()}`;
-          if (!present.has(o.to)) next.push({ from, to: o.to, label });
-          else if (!joined.has(`${from}\n${o.to}`)) {
+          if (leftOut.has(o.to)) next.push({ from, to: o.to, label });
+          else if (present.has(o.to) && !joined.has(`${from}\n${o.to}`)) {
             joined.add(`${from}\n${o.to}`);
             edges.push({ from, to: o.to, label });
           }
