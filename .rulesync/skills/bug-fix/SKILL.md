@@ -14,7 +14,9 @@ the checks and the way a pull request gets in. Where this skill says `develop`, 
 names. Where they differ, the repository wins.
 
 Every issue found goes through this skill: one reported on its own, and one met during other work. Steps 1 to 5 are
-the triage, and nothing in them asks the developer anything or sends a push. A passing issue gets no ticket.
+the triage, and nothing in them asks the developer anything or sends a push. Only an issue that exists on the target
+branch gets a ticket: a transient one that never reaches it gets none. A find that blocks the work in hand is fixed in
+place, with a ticket where one is needed.
 
 ## 1. Does it exist on the target branch?
 
