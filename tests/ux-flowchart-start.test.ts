@@ -347,6 +347,15 @@ void describe('the screens', () => {
     assert.equal(one(dom, '.node .miss').textContent, 'The screenshot did not load: open-pl did not decode');
   });
 
+  void it("stands the box of a screen that did not decode at the screen's height, not the broken image's", async () => {
+    const dom = await filled();
+    const img = firstShot(dom);
+    // A browser draws a broken image at its alt text's height, which jsdom never does on its own.
+    Object.defineProperty(img, 'height', { get: () => 18 });
+    img.dispatchEvent(new dom.window.Event('error'));
+    assert.equal(one(dom, '.node .miss').style.height, '433px');
+  });
+
   void it('takes away the button of a screen that did not load', async () => {
     const dom = await filled(servePack, { ...DATA, frames: {} });
     assert.equal(all(dom, '.node .full').length, 0);

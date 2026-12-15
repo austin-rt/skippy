@@ -301,7 +301,8 @@ export function start(data: PageData, get: (url: string) => Promise<Response>): 
   const showMiss = (button: HTMLElement, img: HTMLImageElement, reason: string): void => {
     const miss = document.createElement('div');
     miss.className = 'miss';
-    miss.style.height = `${String(img.height)}px`;
+    // img.height is the drawn height, which a broken image no longer has; chartHtml writes the box height as the attribute.
+    miss.style.height = `${String(img.getAttribute('height'))}px`;
     miss.textContent = `The screenshot did not load: ${reason}`;
     button.replaceWith(miss);
   };
