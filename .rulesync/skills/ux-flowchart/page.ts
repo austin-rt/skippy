@@ -381,6 +381,11 @@ export function start(data: PageData, get: (url: string) => Promise<Response>): 
     full.focus();
   });
   full.addEventListener('click', closeFull);
-  addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !full.hidden) closeFull(); });
+  addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || full.hidden) return;
+    // claude.ai takes focus out of the artifact's frame at an Escape the page leaves unhandled.
+    ev.preventDefault();
+    closeFull();
+  });
   return renderAll();
 }

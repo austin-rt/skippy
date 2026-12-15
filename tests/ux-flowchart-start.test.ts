@@ -356,6 +356,18 @@ void describe('the screens', () => {
     assert.equal(fullShown(dom), false);
   });
 
+  void it('keeps the Escape that closes the full size screen from claude.ai, so focus stays in the page', async () => {
+    const dom = await selected();
+    const passedOn = dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    assert.equal(passedOn, false);
+  });
+
+  void it('leaves an Escape to claude.ai when no screen is open full size', async () => {
+    const dom = await filled();
+    const passedOn = dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    assert.equal(passedOn, true);
+  });
+
   void it('leaves the full size screen open at another key', async () => {
     const dom = await selected();
     dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter' }));
