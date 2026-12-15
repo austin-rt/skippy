@@ -330,6 +330,12 @@ void describe('the screens', () => {
     assert.equal(one(dom, '.node .miss').textContent, `The screenshot did not load: ${PACK_FILE} answered 404`);
   });
 
+  void it('says why in place of a screen whose pack fetch failed with something other than an Error', async () => {
+    const offline: unknown = 'offline';
+    const dom = await filled(() => { throw offline; });
+    assert.equal(one(dom, '.node .miss').textContent, 'The screenshot did not load: offline');
+  });
+
   void it('says why in place of a screen data.json has no frame for', async () => {
     const dom = await filled(servePack, { ...DATA, frames: {} });
     assert.equal(one(dom, '.node .miss').textContent, 'The screenshot did not load: data.json has no frame open-pl');

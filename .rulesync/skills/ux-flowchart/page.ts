@@ -220,6 +220,8 @@ function layOut(input: LayoutInput): Layout {
   };
 }
 
+function find<K extends keyof HTMLElementTagNameMap>(root: ParentNode, selector: K): HTMLElementTagNameMap[K];
+function find(root: ParentNode, selector: string): HTMLElement;
 function find(root: ParentNode, selector: string): HTMLElement {
   const el = root.querySelector<HTMLElement>(selector);
   if (el === null) throw new Error(`the page has no ${selector}`);
@@ -296,22 +298,24 @@ export function start(data: PageData, get: (url: string) => Promise<Response>): 
     }
     return url;
   };
-  const showMiss = (img: HTMLElement, reason: string): void => {
+  const showMiss = (button: HTMLElement, img: HTMLImageElement, reason: string): void => {
     const miss = document.createElement('div');
     miss.className = 'miss';
-    miss.style.height = `${img.getAttribute('height') ?? '0'}px`;
+    miss.style.height = `${String(img.height)}px`;
     miss.textContent = `The screenshot did not load: ${reason}`;
-    (img.closest('button') ?? img).replaceWith(miss);
+    button.replaceWith(miss);
   };
   const fill = async (): Promise<void> => {
-    await Promise.all([...document.querySelectorAll<HTMLElement>('img[data-f]')].map(async (img) => {
-      const key = img.dataset['f'] ?? '';
+    await Promise.all([...document.querySelectorAll<HTMLElement>('button.full')].map(async (button) => {
+      const img = find(button, 'img');
+      const key = String(img.dataset['f']);
       try {
         const url = await frameUrl(key);
-        img.addEventListener('error', () => { showMiss(img, `${key} did not decode`); }, { once: true });
+        img.addEventListener('error', () => { showMiss(button, img, `${key} did not decode`); }, { once: true });
         img.setAttribute('src', url);
+        button.addEventListener('click', () => { openFull(button, img); });
       } catch (error) {
-        showMiss(img, error instanceof Error ? error.message : String(error));
+        showMiss(button, img, error instanceof Error ? error.message : String(error));
       }
     }));
   };
@@ -369,17 +373,13 @@ export function start(data: PageData, get: (url: string) => Promise<Response>): 
     opener?.focus();
     opener = null;
   };
-  find(document, '#charts').addEventListener('click', (ev) => {
-    const button = ev.target instanceof Element ? ev.target.closest<HTMLElement>('button.full') : null;
-    const img = button?.querySelector('img');
-    const src = img?.getAttribute('src');
-    if (!button || !src) return;
-    fullImg.setAttribute('src', src);
-    fullImg.setAttribute('alt', img?.getAttribute('alt') ?? '');
+  const openFull = (button: HTMLElement, img: HTMLImageElement): void => {
+    fullImg.src = img.src;
+    fullImg.alt = img.alt;
     full.hidden = false;
     opener = button;
     full.focus();
-  });
+  };
   full.addEventListener('click', closeFull);
   addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape' || full.hidden) return;
