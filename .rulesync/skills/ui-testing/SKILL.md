@@ -107,8 +107,8 @@ no code change until the user replies.
 iOS and Android run on the device the setup has: a phone, or a simulator or
 emulator, whichever the brief names. adb drives an Android phone, over USB or
 Wi-Fi debugging, as it drives an emulator, by its `adb devices` serial
-(`adb -s <serial>`). simctl drives only a simulator, so a physical iPhone runs
-through the repository's own runner, as its README says.
+(`adb -s <serial>`). simctl drives only a simulator. On a physical iPhone, the
+repository's own runner replays its written flows, as its README says.
 
 ## iOS — simctl + idb
 
