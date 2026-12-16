@@ -30,7 +30,7 @@ export const LENSES: ReadonlyMap<string, Lens> = new Map([
   ['qa-tester', { agent: 'qa-tester', passes: ['PASS', 'NOTHING TO TEST'] }],
 ]);
 // The Makefile targets a pull request's checks cannot run, so the gate runs them: the flow coverage of the end-to-end tests,
-// and the check that the native flows passed on a simulator and an emulator at the head commit.
+// and the check that the native flows passed on iOS and Android at the head commit.
 export const LOCAL_CHECKS = ['e2e-coverage', 'e2e-native-proof'];
 const MAKE_TIMEOUT_MS = 120_000;
 const DEFINES_PROBE = '__pr_gate_probe__';

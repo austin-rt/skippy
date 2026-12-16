@@ -1,8 +1,8 @@
 ---
 name: ui-testing
 description: >-
-  Drive and verify app UI headlessly on iOS simulators, Android emulators, and
-  web, through a Sonnet tester, then retest anything it reports broken before
+  Drive and verify app UI headlessly on iOS and Android, on a phone or a
+  simulator or emulator, and on web, through a Sonnet tester, then retest anything it reports broken before
   touching code. Use whenever a change needs to be SEEN working, on "test with
   the ui", "test it in the browser", "verify it in the app", when a
   checkpoint's verification flows are to be run, before reporting any UI
@@ -101,6 +101,14 @@ then continue the task. Anything confirmed or environment: end the turn and make
 no code change until the user replies.
 
 ---
+
+## The device
+
+iOS and Android run on the device the setup has: a phone, or a simulator or
+emulator, whichever the brief names. adb drives an Android phone, over USB or
+Wi-Fi debugging, as it drives an emulator, by its `adb devices` serial
+(`adb -s <serial>`). simctl drives only a simulator, so a physical iPhone runs
+through the repository's own runner, as its README says.
 
 ## iOS — simctl + idb
 
