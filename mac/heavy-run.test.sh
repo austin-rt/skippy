@@ -183,4 +183,33 @@ check "the oldest holder goes ahead of an earlier waiter on a full Mac" "$(run $
 reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"
 check "a waiter that gives up leaves no ticket" "$(run $$ true)$(tickets)" 30
 
+# Probes that read the Mac itself, through stand-ins: docker and adb answer at once, and xcrun hangs past the limit.
+mkdir -p "$t/probe" "$t/late"
+printf '#!/bin/bash\n' > "$t/probe/docker"
+printf '#!/bin/bash\necho "List of devices attached"\n' > "$t/probe/adb"
+printf '#!/bin/bash\nexec sleep 5\n' > "$t/probe/xcrun"
+cp "$t/probe/docker" "$t/probe/adb" "$t/late/"; printf '#!/bin/bash\necho "== Devices =="\n' > "$t/late/xcrun"
+chmod +x "$t/probe/"* "$t/late/"*
+probed() {  # bin folder, command: the run's output, then its exit status
+  env -u HEAVY_STACKS PATH="$1:$PATH" HEAVY_PROBE_SECONDS=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" "$2" 2>&1; echo "exit $?"
+}
+ran() { [ -e "$t/ran" ] && echo ran || echo unstarted; }
+
+reset; rm -f "$t/ran"; out=$(probed "$t/probe" "touch $t/ran")
+check "a hung probe ends the run with exit 5" "$(tail -1 <<<"$out")" "exit 5"
+check "a hung probe is named" "$(grep -c "probe failed: 'xcrun simctl list devices booted' ran past 1s" <<<"$out")" 1
+check "a hung probe leaves the command unstarted" "$(ran)" unstarted
+
+reset; rm -f "$t/ran"
+check "a take-down is not run while a probe hangs" "$(probed "$t/probe" "touch $t/ran; : xcrun simctl shutdown A" | tail -1) $(ran)" "exit 5 unstarted"
+
+reset; rm -f "$t/ran"; printf '#!/bin/bash\nexec sleep 5\n' > "$t/load.sh"
+check "a hung load check ends the run with its command unstarted" \
+  "$(HEAVY_PROBE_SECONDS=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" "touch $t/ran" >/dev/null 2>&1; echo "exit $?") $(ran)" "exit 5 unstarted"
+
+reset
+check "the probes read a Mac that answers, and the command runs" "$(probed "$t/late" "true" | tail -1)" "exit 0"
+check "a probe that hangs once the command has run keeps the command's own status" \
+  "$(probed "$t/late" "cp $t/probe/xcrun $t/late/xcrun; exit 7" | tail -1)" "exit 7"
+
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

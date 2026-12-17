@@ -15,11 +15,15 @@
 # another session holds a stack, so a shared stack or simulator is never taken down under the session using it.
 # An emulator launch (`emulator -avd <name>`) runs until the emulator exits, so start it with the Bash tool's
 # run_in_background and end it with TaskStop or `adb -s <serial> emu kill`.
+# Each probe (docker, xcrun simctl, adb, the load check) runs under time-limit.sh. One that runs past HEAVY_PROBE_SECONDS
+# is named on stderr, and the run ends with exit 5 before its command starts.
 [ $# -gt 0 ] || { echo "usage: heavy-run.sh <command...>"; exit 1; }
 lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOAD, HEAVY_SESSION, HEAVY_STACKS and
 held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
 load=${HEAVY_LOAD:-~/.claude/skills/team-system/scripts/load.sh}
 wait_s=${HEAVY_WAIT:-30}
+probe_s=${HEAVY_PROBE_SECONDS:-60}
+limit=$(dirname "$0")/time-limit.sh
 PATH=$PATH:${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools  # a Claude Bash call's PATH often lacks adb
 since_dir=$held.since                          # when each session's first held stack started, so the oldest is known
 max_devices=${HEAVY_MAX_DEVICES:-1}            # one emulator or simulator per Mac: two beside the rest pushed the large Mac into swap
@@ -44,13 +48,26 @@ mine=$held/$me
 alive() { [ -n "$1" ] && ps -p "$1" >/dev/null 2>&1; }
 # A process's start time, the same whatever time zone and locale the reader runs in.
 started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null; }
-# What can stay up once its command ends: running compose projects and booted simulators, one per line.
-running_stacks() {
-  if [ -n "${HEAVY_STACKS:-}" ]; then sort "$HEAVY_STACKS" 2>/dev/null; return; fi
-  { docker compose ls -q 2>/dev/null
-    xcrun simctl list devices booted 2>/dev/null | sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/simulator \1/p'
-    adb devices 2>/dev/null | awk '$1 ~ /^emulator-[0-9]+$/ {print "emulator " $1}'; } | sort
+# Runs a probe or a take-down under the time limit, and names it on stderr when the limit stops it.
+limited() {
+  bash "$limit" "$probe_s" "$@" 2>/dev/null; local rc=$?
+  [ $rc = 124 ] && echo "heavy-run: probe failed: '$*' ran past ${probe_s}s and was stopped" >&2
+  return $rc
 }
+# What can stay up once its command ends, into $stacks: running compose projects, booted simulators and emulators, one
+# per line. A probe that runs past its limit fails the read, since a partial list would undercount the devices up.
+scan() {
+  if [ -n "${HEAVY_STACKS:-}" ]; then stacks=$(sort "$HEAVY_STACKS" 2>/dev/null); return; fi
+  local compose sims emus
+  compose=$(limited docker compose ls -q); [ $? = 124 ] && return 1
+  sims=$(limited xcrun simctl list devices booted); [ $? = 124 ] && return 1
+  emus=$(limited adb devices); [ $? = 124 ] && return 1
+  stacks=$({ echo "$compose"
+    sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/simulator \1/p' <<<"$sims"
+    awk '$1 ~ /^emulator-[0-9]+$/ {print "emulator " $1}' <<<"$emus"; } | sed '/^$/d' | sort)
+}
+# Reads $stacks before a command starts, and ends the run with its command unstarted when a probe hangs.
+scan_or_stop() { scan || { echo "heavy-run: not run. A probe hung, so what is up on this Mac is unknown"; exit 5; }; }
 free_lock() { rm -f "$lock/pid" "$lock/run" "$lock/start" "$lock/what" "$lock/stacks"; rmdir "$lock" 2>/dev/null; }
 # The lock folder is taken, freed and reclaimed only under this flock, which the kernel releases when its holder dies, so a
 # folder seen under it with no live run was abandoned part way, and no reclaim acts on a reading another process outdated.
@@ -120,7 +137,7 @@ clear_stale() {
   guard; [ -d "$lock" ] && ! holder_alive && free_lock; unguard
 }
 # Every emulator and simulator up on the Mac counts, however it started. A physical phone is neither.
-held_devices() { running_stacks | grep -cE '^(simulator|emulator) '; }
+held_devices() { grep -cE '^(simulator|emulator) ' <<<"$stacks"; }
 # Records when each running device ($1, one per line) was first seen, and forgets the ones no longer up.
 note_devices() {
   local d f now; now=$(date +%s)
@@ -130,11 +147,11 @@ note_devices() {
 }
 # The device that has been up longest, when it is past device_minutes.
 expired_device() {
-  local f; note_devices "$(running_stacks)"
+  local f; note_devices "$stacks"
   for f in "$seen_dir"/*; do [ -f "$f" ] && echo "$(cat "$f") $(basename "$f" | tr _ ' ')"; done | sort -n | head -1 |
     awk -v cut=$(($(date +%s) - device_minutes * 60)) '$1 <= cut {print $2, $3}'
 }
-take_down() { case $1 in simulator) xcrun simctl shutdown "$2" ;; emulator) adb -s "$2" emu kill ;; esac; }
+take_down() { case $1 in simulator) limited xcrun simctl shutdown "$2" ;; emulator) limited adb -s "$2" emu kill ;; esac; }
 # Keeps only the held stacks that are still up ($1).
 prune_held() {
   local f
@@ -163,7 +180,8 @@ others_hold() {
 # Records what came up since $1 against this session, and forgets what went down.
 record_started() {
   local after up
-  after=$(running_stacks)
+  scan || return
+  after=$stacks
   up=$(comm -13 <(echo "$1") <(echo "$after") | sed '/^$/d')
   # A device can come back under the name of one taken down earlier, whose first-seen record may remain.
   grep -E '^(simulator|emulator) ' <<<"$up" | while read -r d; do date +%s > "$seen_dir/${d// /_}"; done
@@ -177,7 +195,7 @@ record_started() {
 # ran heavy-run.sh holds the emulator, and TaskStop, `adb emu kill` or the session's exit ends it.
 run_cmd() {
   local before rc emulator
-  before=$(running_stacks)
+  scan_or_stop; before=$stacks
   # Event-driven upkeep in place of timers: unlock iOS signing right before an iOS build, prune Docker after Docker work.
   [[ "$cmd" =~ (xcodebuild|expo[[:space:]]+run:ios|eas[[:space:]]+build|fastlane) ]] && [ -z "${HEAVY_STACKS:-}" ] && ~/.local/bin/ios-signing-unlock
   if [ -n "$emulator_launch" ]; then
@@ -185,8 +203,9 @@ run_cmd() {
     rc=1; local gone=
     for _ in $(seq "${HEAVY_BOOT_WAIT:-180}"); do  # until a new emulator answers as booted, or its launch ends
       alive "$emulator" || gone=1
-      new=$(comm -13 <(echo "$before") <(running_stacks) | sed -n 's/^emulator //p' | head -1)
-      [ -n "$new" ] && [ "$(adb -s "$new" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { rc=0; break; }
+      scan || break
+      new=$(comm -13 <(echo "$before") <(echo "$stacks") | sed -n 's/^emulator //p' | head -1)
+      [ -n "$new" ] && [ "$(limited adb -s "$new" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && { rc=0; break; }
       [ -n "$gone" ] && break
       sleep 2
     done
@@ -197,7 +216,7 @@ run_cmd() {
       guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard
       echo "heavy-run: emulator $new booted. The slot is free, and this run holds the emulator until it exits: stop it with TaskStop or adb -s $new emu kill"
       wait "$emulator"; rc=$?
-      prune_held "$(running_stacks)"; note_devices "$(running_stacks)"
+      scan && { prune_held "$stacks"; note_devices "$stacks"; }
       return $rc
     fi
   else
@@ -258,10 +277,12 @@ i=0
 while :; do
   i=$((i + 1))
   clear_stale
-  load_verdict=$(bash "$load" --top 0 | head -1)
+  scan_or_stop
+  load_verdict=$(limited bash "$load" --top 0); [ $? = 124 ] && { echo "heavy-run: not run. The load check hung"; exit 5; }
+  load_verdict=${load_verdict%%$'\n'*}
   if [ -n "$device" ] && [ "$(held_devices)" -ge "$max_devices" ] && old=$(expired_device) && [ -n "$old" ]; then
     echo "heavy-run: taking down $old: it has been up past the ${device_minutes}-minute device limit and this device waits for its place"
-    take_down $old && { prune_held "$(running_stacks)"; continue; }
+    take_down $old && { scan_or_stop; prune_held "$stacks"; continue; }
   fi
   verdict=$(verdict_for "$me" "${device:-0}")
   [ "${verdict%%:*}" = OK ] && first=$(ahead) && verdict="WAIT: an earlier waiter goes first: $first"
