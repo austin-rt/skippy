@@ -201,7 +201,10 @@ void describe('a git commit in an acme repository', () => {
   });
 
   void it('refuses a hand-written revert that does not name its commit, and runs one that does', () => {
-    assert.match(String(reason(bash(`git commit -m 'Revert "fix: x"'`))), /as it takes back a commit without the line `This reverts commit <full sha>\.`/u);
+    assert.equal(reason(bash(`git commit -m 'Revert "fix: x"'`)),
+      'skippy/hooks/conventional-commits.ts refused this commit: it reverts or reapplies a commit without naming it. Add the line '
+      + '`This reverts commit <full sha>.` that git revert writes, with the full sha of the commit it takes back, and make the commit again.');
+    assert.match(String(reason(bash("git commit -m 'revert: X'"))), /not a Conventional Commit, as it takes back a commit without the line .*, and its subject starts with a capital letter/u);
     assert.equal(decide(bash(`git commit -m 'Revert "fix: x"' -m '${REVERTS}'`)), null);
   });
 

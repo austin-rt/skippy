@@ -38,6 +38,11 @@ const IGNORED = [
 // that commit shipped.
 const REVERT = /^(?:[Rr]evert |[Rr]eapply |revert(?:\(.*\))?!?: )/u;
 const REVERTS_COMMIT = /^This reverts commit [0-9a-f]{40}\b/mu;
+const UNNAMED = 'it takes back a commit without the line `This reverts commit <full sha>.` that git revert writes to name it';
+// A revert that is a Conventional Commit in every other way is told only what to add.
+const UNNAMED_REASON =
+  'skippy/hooks/conventional-commits.ts refused this commit: it reverts or reapplies a commit without naming it. Add the line '
+  + '`This reverts commit <full sha>.` that git revert writes, with the full sha of the commit it takes back, and make the commit again.';
 // commitlint's subject-case looks only at a subject that starts with a cased letter.
 const CASED_START = /^[\p{Ll}\p{Lu}\p{Lt}]/iu;
 // scope-enum splits a scope at these (@commitlint/rules, scope-enum).
@@ -96,9 +101,7 @@ const allowed = (scope: string, scopes: string[]): boolean =>
  * name its commit. Only that last is checked when commitlint leaves the message unchecked. */
 export function problems(message: string, scopes: string[]): string[] {
   const header = message.replace(/\n.*/su, '');
-  const found: string[] = REVERT.test(header) && !REVERTS_COMMIT.test(message)
-    ? ['it takes back a commit without the line `This reverts commit <full sha>.` that git revert writes to name it']
-    : [];
+  const found: string[] = REVERT.test(header) && !REVERTS_COMMIT.test(message) ? [UNNAMED] : [];
   if (IGNORED.some((pattern) => pattern.test(header))) return found;
   const parsed = HEADER.exec(header);
   const [, type = '', scope = '', subject = ''] = parsed ?? [];
@@ -179,6 +182,7 @@ function commitMessage(options: Words, folder: string, before: [Words, string][]
 
 function verdict(message: string, scopes: string[]): PreToolUseOutput | null {
   const found = problems(cleaned(message), scopes);
+  if (found.length === 1 && found[0] === UNNAMED) return output('deny', UNNAMED_REASON);
   return found.length === 0 ? null : output('deny', REASON(found, scopes));
 }
 
