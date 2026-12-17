@@ -83,6 +83,10 @@ check "an emulator launch returns once it boots and is recorded against its sess
   "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel"; cat "$t/held/$$")" "0emulator emulator-5554"
 check "the lock is free while the emulator runs" "$([ -d "$t/lock" ] && echo held || echo free)" free
 
+reset; mkdir -p "$t/sdk/platform-tools"; printf '#!/bin/bash\necho 1\n' > "$t/sdk/platform-tools/adb"; chmod +x "$t/sdk/platform-tools/adb"
+check "a boot is seen through the SDK's adb when adb is not on the PATH" \
+  "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin ANDROID_HOME=$t/sdk HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel")" 0
+
 reset; rm -f "$t/stop" "$t/out"
 HEAVY_SESSION=$$ PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 bash "$here/heavy-run.sh" \
   "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel; until [ -e $t/stop ]; do sleep 0.1; done; exit 7" \

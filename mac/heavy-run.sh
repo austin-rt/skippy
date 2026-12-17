@@ -20,6 +20,7 @@ lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOA
 held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
 load=${HEAVY_LOAD:-~/.claude/skills/team-system/scripts/load.sh}
 wait_s=${HEAVY_WAIT:-30}
+PATH=$PATH:${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools  # a Claude Bash call's PATH often lacks adb
 since_dir=$held.since                          # when each session's first held stack started, so the oldest is known
 max_devices=${HEAVY_MAX_DEVICES:-1}            # one emulator or simulator per Mac: two beside the rest pushed the large Mac into swap
 device_cpu=${HEAVY_DEVICE_CPU:-60}             # a device starts only below this CPU share, so it lands under load.sh's 80
