@@ -15,8 +15,10 @@ With no task named, hand over the task this session is on. The handoff itself is
 
    ```sh
    tmux has-session -t <name> 2>/dev/null && echo "name taken" || \
-     tmux new-session -d -s <name> -c <folder> -x 220 -y 50 'claude'
+     tmux new-session -d -s <name> -c <folder> -x 220 -y 50 'cd <folder> && claude'
    ```
+
+   The command changes folder itself, since tmux 3.8 and older ignore `-c` once the tmux server's own folder is deleted ([tmux#5658](https://github.com/tmux/tmux/issues/5658)).
 
 4. **Wait for the prompt.** Read the pane every few seconds with `tmux capture-pane -p -t <name>` until the input line (`❯`) shows. Confirm the header names the right folder. A trust or login screen is a stop: tell the user which session is waiting and on what.
 5. **Hand it over** as one bracketed paste, so the handoff's line breaks do not submit it early, then submit:
