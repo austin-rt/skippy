@@ -49,6 +49,8 @@ const outsideRepo = repository('api', 'git@github.com:acme/api.git', outside);
 
 const TYPES = 'build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test';
 const PLATFORMS = ['ios', 'android', 'web'];
+// The line git revert writes.
+const REVERTS = `This reverts commit ${'0123456789abcdef'.repeat(2)}01234567.`;
 const bash = (command: string, cwd = api): HookInput => ({ tool_name: 'Bash', tool_input: { command }, cwd });
 const reason = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecisionReason;
 const decision = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecision;
@@ -117,9 +119,21 @@ void describe('the first line of a message', () => {
 
   void it('leaves the messages commitlint ignores unchecked', () => {
     for (const message of ['Merge pull request #3 from acme/x', "Merge branch 'develop' into feat/x", 'Merge branch develop',
-      'Merge tag v1.0.0', 'Revert "fix: x"', 'revert it', 'Reapply "x"', 'fixup! fix: x', 'squash! x', 'amend! x',
+      'Merge tag v1.0.0', `Revert "fix: x"\n\n${REVERTS}`, `revert it\n\n${REVERTS}`, `Reapply "x"\n\n${REVERTS}`, 'fixup! fix: x', 'squash! x', 'amend! x',
       'Merged x into y', 'Merged PR 4: x', 'Merge remote-tracking branch origin/develop', 'Automatic merge x',
       'Auto-merged a into b']) {
+      assert.deepEqual(problems(message, []), [], message);
+    }
+  });
+
+  void it('refuses a revert or reapply that does not name the commit it takes back the way git revert does', () => {
+    const missing = 'it takes back a commit without the line `This reverts commit <full sha>.` that git revert writes to name it';
+    for (const message of ['Revert "fix: x"', 'revert it', 'Reapply "x"', 'revert: x', 'revert(api)!: x',
+      'Revert "fix: x"\n\nThis reverts #55.', `Revert "fix: x"\n\nThis reverts commit ${'a'.repeat(39)}.`]) {
+      assert.deepEqual(problems(message, []), [missing], message);
+    }
+    assert.deepEqual(problems('revert: X', []), [missing, 'its subject starts with a capital letter']);
+    for (const message of [`Revert "fix: x"\n\n${REVERTS}`, `revert: x\n\n${REVERTS}\n\nWhy it goes.`, 'refactor: revert nothing\n\nbody']) {
       assert.deepEqual(problems(message, []), [], message);
     }
   });
@@ -184,6 +198,11 @@ void describe('a git commit in an acme repository', () => {
   void it('joins every problem in the reason', () => {
     assert.match(String(reason(bash("git commit -m 'feature: Add it.'"))),
       /as its type feature is not one of the types below, and its subject starts with a capital letter, and its first line ends with a full stop\. /u);
+  });
+
+  void it('refuses a hand-written revert that does not name its commit, and runs one that does', () => {
+    assert.match(String(reason(bash(`git commit -m 'Revert "fix: x"'`))), /as it takes back a commit without the line `This reverts commit <full sha>\.`/u);
+    assert.equal(decide(bash(`git commit -m 'Revert "fix: x"' -m '${REVERTS}'`)), null);
   });
 
   void it('reads the first of several -m as the first line', () => {

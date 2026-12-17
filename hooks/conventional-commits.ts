@@ -34,6 +34,10 @@ const IGNORED = [
   /^Automatic merge(.*)/u,
   /^Auto-merged (.*?) into (.*)/u,
 ];
+// A revert names the commit it takes back in the line git revert writes, which release tooling reads to reopen what
+// that commit shipped.
+const REVERT = /^(?:[Rr]evert |[Rr]eapply |revert(?:\(.*\))?!?: )/u;
+const REVERTS_COMMIT = /^This reverts commit [0-9a-f]{40}\b/mu;
 // commitlint's subject-case looks only at a subject that starts with a cased letter.
 const CASED_START = /^[\p{Ll}\p{Lu}\p{Lt}]/iu;
 // scope-enum splits a scope at these (@commitlint/rules, scope-enum).
@@ -88,12 +92,14 @@ function capitalised(subject: string): boolean {
 const allowed = (scope: string, scopes: string[]): boolean =>
   scopes.includes(scope) || scope.split(SCOPE_DELIMITER).every((part) => scopes.includes(part));
 
-/** What a cleaned message breaks of config-conventional's rules and the repository's scopes, none when commitlint
- * leaves it unchecked. */
+/** What a cleaned message breaks of config-conventional's rules and the repository's scopes, and a revert that does not
+ * name its commit. Only that last is checked when commitlint leaves the message unchecked. */
 export function problems(message: string, scopes: string[]): string[] {
   const header = message.replace(/\n.*/su, '');
-  if (IGNORED.some((pattern) => pattern.test(header))) return [];
-  const found: string[] = [];
+  const found: string[] = REVERT.test(header) && !REVERTS_COMMIT.test(message)
+    ? ['it takes back a commit without the line `This reverts commit <full sha>.` that git revert writes to name it']
+    : [];
+  if (IGNORED.some((pattern) => pattern.test(header))) return found;
   const parsed = HEADER.exec(header);
   const [, type = '', scope = '', subject = ''] = parsed ?? [];
   if (type === '') found.push('its first line does not read <type>: <subject>');
