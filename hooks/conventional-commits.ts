@@ -1,5 +1,6 @@
 // PreToolUse gate: an agent's commit is a Conventional Commit. It checks the first line the
-// way commitlint's config-conventional does, and a repository's commitlint.config.ts adds its scope-enum.
+// way commitlint's config-conventional does, and a repository's commitlint.config.ts adds its scope-enum. A revert or
+// reapply must also carry git's "This reverts commit <full sha>." line, which release tooling reads.
 //
 // It reads a Bash git commit's -m and --message text, its -F or --file file, and a heredoc fed to -F - or read by
 // -m "$(cat <<'EOF' ...)", and a message file a bare cat writes from a heredoc earlier in the line. A commit that
