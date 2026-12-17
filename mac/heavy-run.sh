@@ -13,6 +13,8 @@
 # heavy-run cannot see when the run that needed a device ends, so one up longer than HEAVY_DEVICE_MINUTES is taken
 # down for a device waiting behind it. Otherwise a down from a session that holds nothing is refused (exit 4) while
 # another session holds a stack, so a shared stack or simulator is never taken down under the session using it.
+# An emulator launch (`emulator -avd <name>`) runs until the emulator exits, so start it with the Bash tool's
+# run_in_background and end it with TaskStop or `adb -s <serial> emu kill`.
 [ $# -gt 0 ] || { echo "usage: heavy-run.sh <command...>"; exit 1; }
 lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOAD, HEAVY_SESSION, HEAVY_STACKS and
 held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
@@ -71,8 +73,8 @@ simctl='xcrun[[:space:]]+simctl[[:space:]]+'
 if [[ "$cmd" =~ ${simctl}(shutdown|erase|delete)([[:space:]]|$) ]]; then kind=down
 elif [[ "$cmd" =~ ${simctl}boot([[:space:]]|$) || "$cmd" =~ expo[[:space:]]+run:(ios|android) ]]; then kind=up
 fi
-# An Android emulator runs in the foreground until it is killed, so its launch runs detached (run_cmd) and is held like a
-# booted simulator; `adb ... emu kill` takes it down.
+# An Android emulator runs in the foreground until it is killed, so heavy-run.sh frees the slot once it boots and runs on
+# until it exits (run_cmd). It is held like a booted simulator, and `adb ... emu kill` takes it down.
 emulator_launch=
 if [[ "$cmd" =~ (^|[[:space:]/])emulator[[:space:]]+(.*[[:space:]])?(-avd[[:space:]]|@) ]]; then kind=up; emulator_launch=1
 elif [[ "$cmd" =~ (^|[[:space:]/])adb[[:space:]].*emu[[:space:]]+kill([[:space:]]|$) ]]; then kind=down
@@ -157,33 +159,51 @@ others_hold() {
   done
 }
 
-# Runs the command and records what it left up, or took down, against the sessions that hold them.
+# Records what came up since $1 against this session, and forgets what went down.
+record_started() {
+  local after up
+  after=$(running_stacks)
+  up=$(comm -13 <(echo "$1") <(echo "$after") | sed '/^$/d')
+  # A device can come back under the name of one taken down earlier, whose first-seen record may remain.
+  grep -E '^(simulator|emulator) ' <<<"$up" | while read -r d; do date +%s > "$seen_dir/${d// /_}"; done
+  if [ "$kind" = up ]; then
+    [ -n "$up" ] && { [ -s "$mine" ] || date +%s > "$since_dir/$me"; echo "$up" >> "$mine"; }
+  fi
+  prune_held "$after"; note_devices "$after"
+}
+# Runs the command and records what it left up, or took down, against the sessions that hold them. An emulator launch
+# runs as this script's child: once it boots the slot is freed and the script waits on it, so the background task that
+# ran heavy-run.sh holds the emulator, and TaskStop, `adb emu kill` or the session's exit ends it.
 run_cmd() {
-  local before after started rc f
+  local before rc emulator
   before=$(running_stacks)
   # Event-driven upkeep in place of timers: unlock iOS signing right before an iOS build, prune Docker after Docker work.
   [[ "$cmd" =~ (xcodebuild|expo[[:space:]]+run:ios|eas[[:space:]]+build|fastlane) ]] && [ -z "${HEAVY_STACKS:-}" ] && ~/.local/bin/ios-signing-unlock
   if [ -n "$emulator_launch" ]; then
-    nohup bash -c "$cmd" >/dev/null 2>&1 &
-    rc=1
-    for _ in $(seq "${HEAVY_BOOT_WAIT:-180}"); do  # until a new emulator answers as booted
+    bash -c "$cmd" >/dev/null 2>&1 & emulator=$!
+    rc=1; local gone=
+    for _ in $(seq "${HEAVY_BOOT_WAIT:-180}"); do  # until a new emulator answers as booted, or its launch ends
+      alive "$emulator" || gone=1
       new=$(comm -13 <(echo "$before") <(running_stacks) | sed -n 's/^emulator //p' | head -1)
       [ -n "$new" ] && [ "$(adb -s "$new" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { rc=0; break; }
+      [ -n "$gone" ] && break
       sleep 2
     done
-    [ $rc = 0 ] && echo "heavy-run: emulator $new booted" || echo "heavy-run: no emulator booted"
+    if [ $rc != 0 ]; then
+      echo "heavy-run: no emulator booted"; pkill -P "$emulator" 2>/dev/null; kill "$emulator" 2>/dev/null; wait "$emulator"
+    else
+      record_started "$before"
+      guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard
+      echo "heavy-run: emulator $new booted. The slot is free, and this run holds the emulator until it exits: stop it with TaskStop or adb -s $new emu kill"
+      wait "$emulator"; rc=$?
+      prune_held "$(running_stacks)"; note_devices "$(running_stacks)"
+      return $rc
+    fi
   else
     bash -c "$cmd"; rc=$?
   fi
   [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash ~/.claude/disk-guard/prune.sh >/dev/null 2>&1 & }
-  after=$(running_stacks)
-  started=$(comm -13 <(echo "$before") <(echo "$after") | sed '/^$/d')
-  # A device can come back under the name of one taken down earlier, whose first-seen record may remain.
-  grep -E '^(simulator|emulator) ' <<<"$started" | while read -r d; do date +%s > "$seen_dir/${d// /_}"; done
-  if [ "$kind" = up ]; then
-    [ -n "$started" ] && { [ -s "$mine" ] || date +%s > "$since_dir/$me"; echo "$started" >> "$mine"; }
-  fi
-  prune_held "$after"; note_devices "$after"
+  record_started "$before"
   [ -s "$mine" ] && echo "heavy-run: $(tr '\n' ' ' < "$mine")stays held by this session until it takes it down through heavy-run.sh (docker compose down, xcrun simctl shutdown)"
   return $rc
 }

@@ -83,6 +83,19 @@ check "an emulator launch returns once it boots and is recorded against its sess
   "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel"; cat "$t/held/$$")" "0emulator emulator-5554"
 check "the lock is free while the emulator runs" "$([ -d "$t/lock" ] && echo held || echo free)" free
 
+reset; rm -f "$t/stop" "$t/out"
+HEAVY_SESSION=$$ PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 bash "$here/heavy-run.sh" \
+  "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel; until [ -e $t/stop ]; do sleep 0.1; done; exit 7" \
+  > "$t/out" 2>&1 & launch=$!
+until grep -q booted "$t/out" 2>/dev/null; do sleep 0.1; done
+check "a booted emulator frees the slot while its launch keeps running" \
+  "$([ -d "$t/lock" ] && echo held || echo free) $(ps -p $launch >/dev/null && echo running || echo ended)" "free running"
+touch "$t/stop"; wait $launch
+check "the launch ends with the emulator's own status once it exits" "$?" 7
+
+reset; PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=1 run $$ ": emulator -avd test_pixel; sleep 30$$" >/dev/null
+check "an emulator that never boots is ended with its launch" "$(pgrep -f "sleep 30$$" || echo gone)" gone
+
 reset; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-5554"
 PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel" >/dev/null
 check "an emulator booted under the name of one taken down earlier counts its time from the new boot" \
