@@ -313,10 +313,10 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       const [match, dollar] = found;
       const open = dollar === undefined ? 1 : 2;
       const at = found.index + open;
-      // It runs from the folder the line has moved to by then, with the double quote it sits in closed.
+      // It runs from the folder the line has moved to by then, with the quotes and substitutions it sits in closed.
       const before = kept.slice(0, found.index);
-      const closed = blankQuotes(before)[1].includes('"') ? `${before}"` : before;
-      const from = walk(restoreHeredocs(closed, bodies), MAX_DEPTH, new Map(values), start).scope;
+      const closing = blankQuotes(before)[1].reverse().map((open_) => (open_ === '$(' ? ')' : open_)).join('');
+      const from = walk(restoreHeredocs(before + closing, bodies), MAX_DEPTH, new Map(values), start).scope;
       out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, values, from).commands);
     }
   }

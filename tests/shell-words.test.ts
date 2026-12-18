@@ -241,4 +241,8 @@ void describe('inFolders', () => {
   void it('runs a quoted substitution from a quoted folder the line moved to', () => {
     assert.equal(folders('cd "/x" && y="$(touch a)"')[0], 'touch a @ /x');
   });
+
+  void it('runs a substitution inside another one from a quoted folder the line moved to', () => {
+    assert.equal(folders('cd "/x" && y="$(echo "$(touch "a (b)")")"')[0], 'touch a (b) @ /x');
+  });
 });
