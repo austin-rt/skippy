@@ -313,8 +313,10 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       const [match, dollar] = found;
       const open = dollar === undefined ? 1 : 2;
       const at = found.index + open;
-      // It runs from the folder the line has moved to by then.
-      const from = walk(restoreHeredocs(kept.slice(0, found.index), bodies), MAX_DEPTH, new Map(values), start).scope;
+      // It runs from the folder the line has moved to by then, with the double quote it sits in closed.
+      const before = kept.slice(0, found.index);
+      const closed = blankQuotes(before)[1].includes('"') ? `${before}"` : before;
+      const from = walk(restoreHeredocs(closed, bodies), MAX_DEPTH, new Map(values), start).scope;
       out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, values, from).commands);
     }
   }
@@ -383,8 +385,7 @@ export const inlineCode = (args: Words): string =>
 
 /** A path a command names, as seen from the folder the command runs in, so ./m.txt and m.txt compare equal. */
 export function fullPath(name: string, cwd: string): string {
-  const home = name === '~' || name.startsWith('~/') ? os.homedir() + name.slice(1) : name;
-  return path.resolve(cwd, home);
+  return path.resolve(cwd, name.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u, () => os.homedir()));
 }
 
 /** Each command of a line but its cds, as expanded() reads them, with the folder it runs in from start. A cd moves the

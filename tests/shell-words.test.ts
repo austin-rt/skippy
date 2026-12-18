@@ -232,4 +232,13 @@ void describe('inFolders', () => {
   void it('reads a cd with no folder as the home folder', () => {
     assert.deepEqual(folders('cd; touch a'), [`touch a @ ${os.homedir()}`]);
   });
+
+  void it('fills the home folder in for $HOME and ${HOME}', () => {
+    assert.deepEqual([folders('cd "$HOME/x"; touch a'), folders('cd ${HOME}; touch a')],
+      [[`touch a @ ${os.homedir()}/x`], [`touch a @ ${os.homedir()}`]]);
+  });
+
+  void it('runs a quoted substitution from a quoted folder the line moved to', () => {
+    assert.equal(folders('cd "/x" && y="$(touch a)"')[0], 'touch a @ /x');
+  });
 });
