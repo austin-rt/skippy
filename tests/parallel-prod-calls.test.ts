@@ -104,7 +104,11 @@ refuses('& inside backticks, a heredoc a shell or an ssh to a prod host runs, an
 
 allows('a local tool given a substitution, backticks, a heredoc or a coprocess beside a prod read', [
   'xargs -P $(nproc) grep -l flows.example.com < files', `cat \`ls\` & curl -s ${API}/healthz; wait`,
-  'coproc grep -l flows.example.com f', `bash <<EOF\ncurl -s ${API}/healthz\nEOF`, 'ssh prod-box <<EOF\ndocker ps\nEOF']);
+  'coproc grep -l flows.example.com f', `bash <<EOF\ncurl -s ${API}/healthz\nEOF`, 'ssh prod-box <<EOF\ndocker ps\nEOF',
+  'ssh prod-box cat <<EOF\nx & y\nEOF', "ssh prod-box 'cat > f' <<EOF\nx & y\nEOF", 'ssh prod-box tee f <<EOF\nx & y\nEOF']);
+
+refuses('a heredoc a shell on a prod host runs', HOW.background, ["ssh prod-box 'bash -s' <<EOF\ndocker logs a & docker logs b\nEOF",
+  'ssh prod-box bash <<EOF\ndocker logs a & docker logs b\nEOF']);
 
 void describe('a line of many eval or ssh words', () => {
   void it('is read in time, since each passes on every word after it', () => {

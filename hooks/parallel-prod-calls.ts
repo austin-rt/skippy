@@ -265,7 +265,10 @@ function innerLines(line: string): [text: string, onProd: boolean][] {
       if (called === 'eval') return [...found, [args.join(' '), false]];
       const host = called === 'ssh' ? args.findIndex((w) => PROD.test(w)) : -1;
       if (host !== -1) {
-        found.push([args.slice(host + 1).join(' '), true], ...scripts(args, true));
+        // ssh runs its input as the script only with no remote command, or a shell as it.
+        const remote = args.slice(host + 1);
+        const runs = bashWords(remote.filter((w) => !HEREDOC_WORD.test(w)).join(' '))[0];
+        found.push([remote.join(' '), true], ...(runs === undefined || SHELLS.has(name(runs)) ? scripts(args, true) : []));
         end = at + host + 2;
       }
       const flag = args.findIndex((w) => SHELL_STRING_FLAG.test(w));
