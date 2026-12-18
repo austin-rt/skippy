@@ -35,6 +35,6 @@ The `writing-tests` skill says how. Load it before writing, changing or reviewin
 - A call, webhook, shared table or shared note shape between services is tested on both sides against one contract, not against two hand-written fakes.
 - Every test runs, offline, in a check that must pass before the code ships live.
 - Each repository's coverage run covers all its owned code and fails below a floor that only rises, toward 100 percent.
-- A repository with an end-to-end layer keeps a list of its flows that its tests name, and an end-to-end line coverage floor. Both only rise, and a check holds them. A repository with a native app runs its native flows on iOS and Android, on whichever devices the setup has, with the app's own build at each pull request's head commit, since no pull request check can, and the repository's own command checks that run.
+- A repository with an end-to-end layer keeps a list of its flows that its tests name, and an end-to-end line coverage floor. Both only rise, and a check holds them. A repository with a native app runs its native flows on iOS and Android, on whichever devices the setup has, with the app's own build, every flow at the commit a pull request opens with and the flows a later commit touches at that commit, since no pull request check can, and the repository's own command checks that run.
 
 The `audit-tests` subagent reports what is wrong with a suite, or with a whole repository when given `all`. `/refine-tests` fixes it. The `coverage-analyst` subagent reports the owned branches no test runs.

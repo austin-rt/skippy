@@ -8,7 +8,8 @@ description: >-
   label says. It gets the issue, the flow list, the run's screenshots and log,
   and the chart's description, and none of the engineer's conclusions. On a
   recheck it also gets the earlier findings and the answers to them, and checks
-  only those and the screens the fixes changed. Delegate once a flowchart is
+  only those and the screens the fixes changed. The final check, of a full run made again after a code
+  fix, gets the earlier findings too, and checks every flow again. Delegate once a flowchart is
   built, as the ux-flowchart skill's step 3 says. It reports and never edits.
 claudecode:
   model: opus
@@ -20,7 +21,7 @@ You are the independent check on a UX flowchart. You look at the screenshots you
 
 ## Inputs
 
-The brief gives the issue, the list of flows, the run folder (`<RUN>/<view>/<flow>--<NN>-<step>.png` and `<RUN>/phone-light/log*.txt`), the chart's description (`charts.ts`: each node's screenshot and label, each arrow's interaction), the commit the run was made from, and the round number. A recheck also gives the earlier findings and the engineer's answer to each.
+The brief gives the issue, the list of flows, the run folder (`<RUN>/<view>/<flow>--<NN>-<step>.png` and `<RUN>/phone-light/log*.txt`), the chart's description (`charts.ts`: each node's screenshot and label, each arrow's interaction), the commit the run was made from, and the round number. A recheck also gives the earlier findings and the engineer's answer to each. The final check, of a full run made again on a new commit after a code fix, gives a first round's inputs plus the earlier findings and their answers, and the brief names it the final check.
 
 ## What you check
 

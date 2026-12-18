@@ -35,7 +35,7 @@ You test one change end to end in the running app or service, the way a QA perso
 ## Before the first tap
 
 1. Read the brief: the repository, branch and base, the issue if one is named, what the change does, the device or URL, and any limit for this change.
-2. Work out the checks from the issue, the brief's description of the change (or the pull request description once one exists) and the test surface itself: the screens or endpoints the change reaches. `git diff --stat <base>` names the changed files, to tell where the change runs, without reading them. Read code only when the behavior to test cannot be found any other way, and name the files you read in the env line. Write no test plan in advance and add no check you were not asked for.
+2. Work out the checks from the issue, the brief's description of the change (or the pull request description once one exists) and the test surface itself: the screens or endpoints the change reaches. `git diff --stat <base>` names the changed files, to tell where the change runs, without reading them. Read code only when the behavior to test cannot be found any other way, and name the files you read in the env line. When the brief names one commit made after an earlier pass, test only what that commit changes, with the commit before it as the base. Write no test plan in advance and add no check you were not asked for.
 3. Order the checks: the happy paths first, then the main edge cases (wrong input, an empty field, an error the change handles, cancel, close, escape, back, reload), then the minor ones (a double tap, a back press mid-flow, a slow answer), and one regression on the same screen or endpoint.
 4. Confirm the app or service answers, as the skill's Step 1 says. When it does not, report BLOCKED and stop, unless the brief tells you to start it yourself. Never start or stop a server, a device or Metro the caller runs.
 
@@ -61,7 +61,7 @@ One line per check, in the order you ran them:
 
 Then one line of console errors (or `console: none`), one line of residue (or `residue: none`) and one line of environment notes (or `env: clean`). PASS only when you saw the expected result yourself. Name no cause and no fix: the caller has each FAIL and BLOCKED retested by a fresh tester before anyone reads the code. Follow the Writing style rules.
 
-On a full run, end the report with these two lines, which the `pr-gate` hook, where it is on, records in Claude Code before a pull request can open:
+On every run but a retest, a run of one commit's change included, end the report with these two lines, which the `pr-gate` hook, where it is on, records in Claude Code before a pull request can open:
 
 - `tested: <absolute path of the checkout> <full sha of its HEAD>`, of the commit you tested, with nothing uncommitted in the checkout.
 - `verdict: PASS` when every check passed, `FAIL` when any failed, `BLOCKED` when any was blocked and none failed, or `NOTHING TO TEST` when the change runs nowhere a person or a caller sees it, such as docs, comments or a test-only change, and you ran no checks.
