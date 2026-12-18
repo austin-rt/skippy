@@ -46,7 +46,9 @@ the change is the job being delegated, and a plan written in advance blinds the
 tester to anything not on it. The prompt names the repo, branch and base, the
 ticket if there is one, what the change does in a few sentences (the pull
 request is usually not open yet, so its description is not there to read), the
-device or URL, test data to reuse, and any extra limit for this change. Tell the
+device or URL, the made-up users this run signs in as, test data to reuse, and any
+extra limit for this change. Each run on each platform gets its own made-up users,
+set up at the start of the run and used by no other run at the same time. Tell the
 tester to:
 
 - Work out the checks from the ticket, that description and the running app or
