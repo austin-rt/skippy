@@ -35,7 +35,7 @@ const CHAT_FIELDS = ['text', 'msg', 'description'];
 const REASON = (found: string, where: string): string =>
   `skippy/hooks/writing-style.ts refused this call: ${where} has ${found}, which the Writing style rules ban. Use a full `
   + 'stop and a new sentence or a comma for a dash or a semicolon, make each issue, pull request or URL an inline '
-  + 'markdown link on the citation itself, and delete a hedge. Code spans, code blocks and quoted lines are not read. '
+  + 'markdown link on the citation itself, an issue or pull request followed by a hyphen and its title, and delete a hedge. Code spans, code blocks and quoted lines are not read. '
   + 'Then make the call again.';
 
 /** A piece of prose an agent writes, and whether it renders markdown links. */

@@ -35,7 +35,8 @@ void describe('banned', () => {
     });
   }
 
-  const CLEAN = ['See [#12](https://github.com/acme/api/issues/12) for it.', 'Closes #12', 'fixes acme/api#3',
+  const CLEAN = ['See [#12](https://github.com/acme/api/issues/12) for it.',
+    'See [api#12](https://github.com/acme/api/issues/12) - Retry failed webhooks.', 'Closes #12', 'fixes acme/api#3',
     'Run `a; b` first.', '```sh\na; b\n```', '> one; two', 'A dash - and an en dash – pass.', 'A path such as a/#12 passes.'];
   for (const value of CLEAN) {
     void it(`finds nothing in ${JSON.stringify(value)}`, () => {
@@ -135,6 +136,12 @@ void describe('decide', () => {
     const reason = decide({ tool_name: 'Bash', tool_input: { command: 'gh pr comment 1 --body "a; b"' }, cwd: base })
       ?.hookSpecificOutput.permissionDecisionReason ?? '';
     assert.match(reason, /the gh text has a semicolon, which the Writing style rules ban\./u);
+  });
+
+  void it('asks for a bare citation to be linked, followed by a hyphen and its title', () => {
+    const reason = decide({ tool_name: 'Bash', tool_input: { command: 'gh pr comment 1 --body "See #12 for it."' }, cwd: base })
+      ?.hookSpecificOutput.permissionDecisionReason ?? '';
+    assert.match(reason, /a bare citation, #12, .*inline markdown link on the citation itself, an issue or pull request followed by a hyphen and its title,/u);
   });
 
   void it('gives no decision for clean prose', () => {
