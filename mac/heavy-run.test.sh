@@ -194,6 +194,8 @@ reset; check "a stack in the folder of a later command that only says up is not 
   "$(holds "cd $t/work/app && docker compose up -d && cd ../postgres && echo up" app app-db)" "app "
 reset; check "a stack started by name and one started in its folder are both held" \
   "$(holds "docker compose -p app-db up -d && cd $t/work/app && docker compose up -d" app app-db)" "app app-db "
+reset; check "a stack whose project name only the shell can work out is held" \
+  "$(holds 'docker compose -p "$P" up -d' app)" "app "
 reset; check "a stack started by a compose file only the shell can work out is held" \
   "$(holds 'docker compose -f "$F" up -d' app)" "app "
 
