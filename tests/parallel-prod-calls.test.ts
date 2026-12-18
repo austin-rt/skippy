@@ -75,14 +75,19 @@ refuses('a subshell, group, if or case sent to the background, and & inside a sh
     'ssh prod-box "docker logs $(cat name) & curl -s localhost:5678/x"', `eval "curl -s ${API}/$(echo 1) & curl -s ${API}/2"`,
     `bash -c "curl -s ${API}/$(echo 1) & curl -s ${API}/2"`, "x=$(ssh prod-box 'docker logs a & docker logs b')",
     `(eval curl -s ${API}/1 '&' curl -s ${API}/2)`, `(cd /tmp) && eval curl -s ${API}/1 '&' curl -s ${API}/2`,
-    `eval curl -s ${API}/$(echo 1) '&' curl -s ${API}/2`]);
+    `eval curl -s ${API}/$(echo 1) '&' curl -s ${API}/2`, '(echo case x in &&scripts/read-db.sh) & scripts/read-db.sh',
+    '(echo case x in |scripts/read-db.sh) & scripts/read-db.sh', `eval "curl -s ${API}/$((1+1)) & curl -s ${API}/2"`,
+    `case $x in a) eval curl -s ${API}/1 '&' curl -s ${API}/2;; esac`,
+    "case $x in a) ssh prod-box 'docker logs a & docker logs b';; esac",
+    `f() { eval curl -s ${API}/1 '&' curl -s ${API}/2; }; f`, `cd /tmp;eval curl -s ${API}/1 '&' curl -s ${API}/2`]);
 
 refuses('GNU parallel with no command reading its inputs from a file', HOW.parallel, [`echo ${API}/1 | parallel :::: cat`]);
 
 allows('a local group, loop or if sent to the background beside a prod read, and plain or local work on a prod host', [
   `curl -s ${API}/healthz; { npm run dev; } & wait`, `curl -s ${API}/healthz; for f in *.png; do optipng $f; done & wait`,
   `curl -s ${API}/healthz; while true; do date; sleep 1; done & wait`, 'for f in a b; do grep -l flows.example.com $f; done & wait',
-  'if grep -q flows.example.com f; then echo y; fi & wait', "case $x in (a) grep -l flows.example.com f;; esac & wait",
+  'if grep -q flows.example.com f; then echo y; fi & wait', 'case $x in a|b) grep -l flows.example.com f;; esac & wait',
+  "case $x in (a) grep -l flows.example.com f;; esac & wait",
   "ssh prod-box 'grep x f & wait'", 'ssh prod-box docker ps', 'ssh prod-box', 'bash -c',
   `ssh dev-box 'curl -s a & curl -s b'; curl -s ${API}/healthz`,
   `for f in $(ls *.json); do jq . $f; done & curl -s ${API}/healthz; wait`, `bash -c 'curl -s ${API}/1?a=1\\&b=2'`,

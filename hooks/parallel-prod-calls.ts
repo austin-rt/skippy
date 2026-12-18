@@ -52,7 +52,7 @@ const LEADS = new Set(['{', '(', 'if', 'while', 'until', 'then', 'do', 'else', '
 const KEYWORDS = new Set([...LEADS, 'in']);
 const HEADERS = new Set(['for', 'select', 'case']);
 // A case item's pattern, after the case's in or the last item's ;;, which names no command.
-const CASE_PATTERN = /(?:(?<=\bcase\s[^;\n]*\sin)\s|;;)\s*\(?[^\s;()]+\)/gu;
+const CASE_PATTERN = /(?:(?<=\bcase\s[^;\n]*\sin)\s|;;)\s*\(?[^\s;&|()]+(?:\|[^\s;&|()]+)*\)/gu;
 const INNER = new Set([...SHELLS, 'eval', 'ssh']);
 // What ends a simple command, read outside quotes.
 const SEPARATORS = new Set([';', '\n', '&', '&&', '||', '|', '|&']);
@@ -237,7 +237,8 @@ function simpleCommands(line: string): string[] {
       span.start = end;
     }
   }
-  return [...found, head.slice(span.start)];
+  for (let open: Span | undefined = span; open !== undefined; open = open.parent) found.push(head.slice(open.start));
+  return found;
 }
 
 /** The words bash passes a simple command, with its quotes and escapes taken away, so eval, ssh and a shell's -c get
@@ -250,7 +251,8 @@ const bashWords = (text: string): string[] => [...text.matchAll(WORD)].map(([wor
  * words, and the remote command of an ssh to a prod host. */
 function innerLines(line: string): [text: string, onProd: boolean][] {
   return simpleCommands(line).map(bashWords).flatMap((words): [string, boolean][] => {
-    const at = commandIndex(words, INNER);
+    // Any word, not only the command's first, since a case item or a function body starts its simple command.
+    const at = words.findIndex((w) => INNER.has(name(w)));
     const called = name(words[at]);
     const args = words.slice(at + 1);
     if (called === 'eval') return [[args.join(' '), false]];
