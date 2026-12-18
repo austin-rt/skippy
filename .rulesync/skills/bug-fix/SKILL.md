@@ -7,7 +7,7 @@ description: >-
   after. Use for any bug report, failed run, wrong behaviour or broken flow, for every bug, gap or broken thing found
   during other work, on "fix this bug", "this is broken", "fix #N", and "/bug-fix".
 ---
-Version 2026-12-05.
+Version 2026-12-18.
 
 The repository's own layer (its README and AGENTS.md) names the integration branch, the local stack,
 the checks and the way a pull request gets in. Where this skill says `develop`, read the integration branch that layer
@@ -55,10 +55,10 @@ It blocks when a customer, a staff user or an engineer cannot reach a control, c
 when it loses data, opens a security hole or exposes personal data, or when the item in flight's acceptance checks or
 release cannot pass without it.
 
-- A pre-existing issue that blocks is fixed in place, in the item in flight, in its own pull request against its
-  ticket: steps 6 to 10.
-- A bug someone asked to have fixed ("fix #N", a report handed over to fix) is fixed now, in its own pull request
-  against its ticket: steps 6 to 10.
+- A pre-existing issue that blocks is fixed in place, in the item in flight: steps 6 to 10.
+- A bug someone asked to have fixed ("fix #N", a report handed over to fix) is fixed now: steps 6 to 10.
+- Either one, in code the item in flight already changes, is fixed on that item's branch and in its pull request, with
+  its own `Ships` line. Any other gets its own pull request against its ticket.
 - Everything else goes to the backlog. The skill stops once its ticket is filed or
   commented on.
 
@@ -70,7 +70,8 @@ No question and no push.
 
 From the latest `develop`, in a worktree when other sessions share the checkout:
 `fix/<issue number>-<short description>`, the description a few words in kebab-case naming the bug, such as
-`fix/12-address-country`. One bug per branch.
+`fix/12-address-country`. Bugs in the same screens, flows or files share one branch and one pull request, each with its
+own regression test and `Ships` line.
 
 ## 7. The regression test, failing first
 
@@ -88,7 +89,7 @@ this skill.
 
 - The regression test passes, and fails again under a mutation of the fixed line. Back the file up, mutate, run,
   restore.
-- The repository's full checks pass (type check, lint, tests).
+- The type check, the lint and the tests the fix touches pass. The full suite runs in the pull request's checks.
 - The same case as step 1, through the same UI or API entry point, on the fixed branch: the "after". Drive a UI with
   the ui-testing skill, an API with the real request. The after must show the reported behaviour gone and the rest
   of that flow unchanged.
