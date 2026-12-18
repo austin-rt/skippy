@@ -2,7 +2,7 @@
 // outgoing text (no-secrets.ts, writing-style.ts) share this reading. Not a hook itself.
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, fullPath, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
+import { commandIndex, commitWords, fullPath, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
 import { isObject, settings, text, type HookInput } from './workspace.ts';
 
 /** Whether a tool posts to a chat, by the names the settings give. */
@@ -13,17 +13,49 @@ const SETS_SECRET = /^(?:secret|variable) set\b/u;
 // gh's options that name a file whose text it posts: pr and issue's --body-file and -F, release's --notes-file.
 export const BODY_FILE = new Set(['--body-file', '-F', '--notes-file']);
 
+/** A text a call posts, and for a commit's message file the folder the commit runs in. */
 export interface Source {
   where: string;
   text: string;
+  folder?: string;
 }
 
-/** A git commit a shell command runs: the repository it runs in, and the words after commit, which hold its message,
- * joined and as they came. */
+/** A git commit a shell command runs: the repository it runs in, the words after commit, which hold its message,
+ * joined and as they came, and whether it takes only what is staged when the call starts. */
 export interface Commit {
   folder: string;
   message: string;
   options: Words;
+  staged: boolean;
+}
+
+// git commit's options that take more than the index: the work tree's tracked changes or hunks picked by hand. -i and -o
+// take more only with paths, which takesIndex reads.
+const TAKES_MORE = new Set(['-a', '--all', '-p', '--patch', '--interactive', '--pathspec-from-file']);
+// git subcommands that leave the index as they find it, so a commit after them still takes only what was staged.
+const LEAVES_INDEX = new Set(['status', 'diff', 'log', 'show', 'rev-parse']);
+
+/** The folder a git command runs in, after its -C options, and the index of its subcommand in words, or -1. */
+function gitSubcommand(words: Words, at: number, cwd: string): [folder: string, subcommand: number] {
+  const rest = words.slice(at + 1);
+  let folder = cwd;
+  let valueNext = false;
+  for (const [k, word] of rest.entries()) {
+    if (valueNext) {
+      valueNext = false;
+      continue;
+    }
+    if (!word.startsWith('-')) return [folder, at + 1 + k];
+    if (word === '-C') folder = fullPath(rest[k + 1] ?? '.', folder);
+    valueNext = GIT_VALUE_OPTIONS.has(word);
+  }
+  return [folder, -1];
+}
+
+/** Whether a commit's words take only the index: no option that takes more and no path. */
+function takesIndex(options: Words): boolean {
+  const [found, paths] = commitWords(options);
+  return paths.length === 0 && found.every(([name]) => !TAKES_MORE.has(name));
 }
 
 export interface Outgoing {
@@ -31,27 +63,13 @@ export interface Outgoing {
   texts: Source[];
 }
 
-/** The commit a git command runs, or null when it runs no commit. */
-export function commitOf(words: Words, at: number, cwd: string): Commit | null {
-  const rest = words.slice(at + 1);
-  let folder = cwd;
-  let valueNext = false;
-  let subcommand = -1;
-  for (const [k, word] of rest.entries()) {
-    if (valueNext) {
-      valueNext = false;
-      continue;
-    }
-    if (!word.startsWith('-')) {
-      subcommand = k;
-      break;
-    }
-    if (word === '-C') folder = fullPath(rest[k + 1] ?? '.', folder);
-    valueNext = GIT_VALUE_OPTIONS.has(word);
-  }
-  if (rest[subcommand] !== 'commit') return null;
-  const options = rest.slice(subcommand + 1);
-  return { folder, message: options.join(' '), options };
+/** The commit a git command runs, or null when it runs no commit. indexChanged says whether an earlier command of the
+ * line may have changed the index, since a hook reads the line before any of it runs. */
+export function commitOf(words: Words, at: number, cwd: string, indexChanged = false): Commit | null {
+  const [folder, subcommand] = gitSubcommand(words, at, cwd);
+  if (words[subcommand] !== 'commit') return null;
+  const options = words.slice(subcommand + 1);
+  return { folder, message: options.join(' '), options, staged: !indexChanged && takesIndex(options) };
 }
 
 /** The text of each file an option of words names, as the options set says, or as --name=file. */
@@ -76,16 +94,19 @@ const ghSources = (words: Words, at: number, cwd: string): Source[] => [
 /** What a shell command would commit or post, reading cd to follow the folder later commands run in. */
 export function bashOutgoing(command: string, cwd: string): Outgoing {
   const sent: Outgoing = { commits: [], texts: [] };
+  let indexChanged = false;
   for (const [words, folder] of inFolders(command, cwd)) {
     const at = commandIndex(words, new Set(['git', 'gh']));
     const name = path.basename(words[at] ?? '');
     if (name === 'gh' && !SETS_SECRET.test(words.slice(at + 1, at + 3).join(' '))) sent.texts.push(...ghSources(words, at, folder));
     else if (name === 'git') {
-      const commit = commitOf(words, at, folder);
+      const commit = commitOf(words, at, folder, indexChanged);
       if (commit !== null) {
         sent.commits.push(commit);
-        sent.texts.push(...namedFiles(words, MESSAGE_FILE, /^--file=(.+)$/u, commit.folder, 'message file'));
+        sent.texts.push(...namedFiles(words, MESSAGE_FILE, /^--file=(.+)$/u, commit.folder, 'message file')
+          .map((source) => ({ ...source, folder: commit.folder })));
       }
+      indexChanged ||= !LEAVES_INDEX.has(words[gitSubcommand(words, at, folder)[1]] ?? '');
     }
   }
   return sent;

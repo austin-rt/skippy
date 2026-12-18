@@ -12,13 +12,24 @@ after(() => {
 
 void describe('bashOutgoing', () => {
   void it('reads a commit with its folder and its message words', () => {
-    assert.deepEqual(bashOutgoing('git commit -m "a b"', '/r'), { commits: [{ folder: '/r', message: '-m a b', options: ['-m', 'a b'] }], texts: [] });
+    assert.deepEqual(bashOutgoing('git commit -m "a b"', '/r'), { commits: [{ folder: '/r', message: '-m a b', options: ['-m', 'a b'], staged: true }], texts: [] });
+  });
+
+  void it('takes a commit as one of the index only when no option, path or earlier command takes more', () => {
+    const staged = (command: string): boolean[] => bashOutgoing(command, '/r').commits.map((c) => c.staged);
+    assert.deepEqual(['git commit --amend --no-edit', "git commit -F - <<'EOF'\nx\nEOF", 'git log -1; git commit -m x',
+      'git diff --cached && git show HEAD && git rev-parse HEAD && git status && git commit -m x'].map(staged), [[true], [true], [true], [true]]);
+    assert.deepEqual(['git commit -a -m x', 'git commit --all -m x', 'git commit --include -m x f', 'git commit -i -m x f',
+      'git commit -o -m x f', 'git commit --only -m x f', 'git commit -p', 'git commit --patch', 'git commit --interactive',
+      'git commit --pathspec-from-file=f -m x', 'git commit -m x f', 'git commit -m x -- f', 'git -C r add f; git -C s commit -m x',
+      'git stash && git commit -m x'].map(staged).flat(), Array<boolean>(14).fill(false));
   });
 
   void it("reads the message file a commit's -F or --file names, from the commit's repository", () => {
     fs.writeFileSync(path.join(base, 'message.txt'), 'the message');
     assert.deepEqual(bashOutgoing('git commit -F message.txt; git -C . commit --file=message.txt', base).texts, [
-      { where: 'the message file message.txt', text: 'the message' }, { where: 'the message file message.txt', text: 'the message' }]);
+      { where: 'the message file message.txt', text: 'the message', folder: base },
+      { where: 'the message file message.txt', text: 'the message', folder: base }]);
   });
 
   void it('reads nothing from gh secret set or gh variable set, the way a secret reaches a pipeline', () => {

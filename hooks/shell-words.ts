@@ -146,15 +146,24 @@ export function commandIndex(words: Words, names: Set<string>, start = 0): numbe
 /** Each option of a git commit's words with its value, in order, up to --: a long option with its value after = or,
  * when it takes one, in the next word, and each letter of a short cluster, where the first letter that takes a value
  * takes the rest of the word or the next one. The word after << is a heredoc's body, never an option. */
-export function commitOptions(args: Words): [name: string, value: string][] {
+export const commitOptions = (args: Words): [name: string, value: string][] => commitWords(args)[0];
+
+/** A git commit's options, as commitOptions gives them, and its paths: every word that is neither an option nor an
+ * option's value, and every word after --. */
+export function commitWords(args: Words): [options: [name: string, value: string][], paths: Words] {
   const found: [string, string][] = [];
+  const paths: Words = [];
   let skip = false;
   for (const [k, word] of args.entries()) {
     if (skip) {
       skip = false;
       continue;
     }
-    if (word === '--') break;
+    if (word === '--') {
+      paths.push(...args.slice(k + 1));
+      break;
+    }
+    if (!word.startsWith('-') && word !== '<<') paths.push(word);
     const next = args[k + 1] ?? '';
     if (word === '<<') skip = true;
     else if (word.startsWith('--')) {
@@ -178,7 +187,7 @@ export function commitOptions(args: Words): [name: string, value: string][] {
       }
     }
   }
-  return found;
+  return [found, paths];
 }
 
 /** The text with every single-quoted span blanked to fill, and double-quoted ones too when blankDouble is set, keeping
