@@ -18,8 +18,12 @@ void describe('bashOutgoing', () => {
   void it('marks a commit that --git-dir, --work-tree or GIT_DIR points at another repository, which takes more than the index', () => {
     const marks = (command: string): [boolean, boolean][] => bashOutgoing(command, '/r').commits.map((c) => [c.elsewhere, c.staged]);
     assert.deepEqual(['git --git-dir=/o/.git commit -m x', 'git --git-dir /o/.git commit -m x', 'git --work-tree=/o commit -m x',
-      'GIT_DIR=/o/.git git commit -m x', 'export GIT_WORK_TREE=/o; git commit -m x'].map(marks).flat(), Array(5).fill([true, false]));
-    assert.deepEqual(['git -C /o commit -m x', 'git commit -m "docs: unset GIT_DIR= first"', "git commit -F - <<'EOF'\nGIT_DIR=x\nEOF", 'MY_GIT_DIR=/o git commit -m x'].map(marks).flat(), Array(4).fill([false, true]));
+      'GIT_DIR=/o/.git git commit -m x', 'export GIT_WORK_TREE=/o; git commit -m x', 'export "GIT_DIR=/o/.git"; git commit -m x',
+      "env 'GIT_DIR=/o/.git' git commit -m x", 'bash -c "GIT_DIR=/o/.git git commit -m x"', "sh -c 'export GIT_DIR=/o/.git; git commit -m x'",
+      'eval "GIT_DIR=/o/.git git commit -m x"', "bash <<'EOF'\nGIT_DIR=/o/.git git commit -m x\nEOF",
+      'git commit -m "docs: unset GIT_DIR= first"'].map(marks).flat(), Array(12).fill([true, false]));
+    assert.deepEqual(['git -C /o commit -m x', 'MY_GIT_DIR=/o git commit -m x', 'git commit -m "$GIT_DIR=x"'].map(marks).flat(),
+      Array(3).fill([false, true]));
   });
 
   void it('gives the message file of a commit pointed elsewhere no folder, so it is scanned wherever it lands', () => {

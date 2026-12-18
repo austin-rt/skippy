@@ -2,7 +2,7 @@
 // outgoing text (no-secrets.ts, writing-style.ts) share this reading. Not a hook itself.
 import fs from 'node:fs';
 import path from 'node:path';
-import { blankQuotes, commandIndex, commitWords, fullPath, GIT_VALUE_OPTIONS, inFolders, splitHeredocs, type Words } from './shell-words.ts';
+import { commandIndex, commitWords, fullPath, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
 import { isObject, settings, text, type HookInput } from './workspace.ts';
 
 /** Whether a tool posts to a chat, by the names the settings give. */
@@ -107,8 +107,8 @@ const ghSources = (words: Words, at: number, cwd: string): Source[] => [
 export function bashOutgoing(command: string, cwd: string): Outgoing {
   const sent: Outgoing = { commits: [], texts: [] };
   let indexChanged = false;
-  // Read outside quotes and heredoc bodies, so a commit message that names GIT_DIR= sets nothing.
-  const pointed = ELSEWHERE_ENVIRONMENT.test(blankQuotes(splitHeredocs(command)[0], true)[0]);
+  // Read inside quotes and heredoc bodies too, since bash runs an assignment in a shell string, eval or a quoted export.
+  const pointed = ELSEWHERE_ENVIRONMENT.test(command);
   for (const [words, folder] of inFolders(command, cwd)) {
     const at = commandIndex(words, new Set(['git', 'gh']));
     const name = path.basename(words[at] ?? '');
