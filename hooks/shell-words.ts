@@ -150,6 +150,9 @@ export const commitOptions = (args: Words): [name: string, value: string][] => c
 
 /** A git commit's options, as commitOptions gives them, and its paths: every word that is neither an option nor an
  * option's value, and every word after --. */
+const REDIRECT = /^\d*(?:&>|[<>])/u;
+const REDIRECT_ALONE = /^\d*(?:&>>?|>>?|>\||<>?|>&|<&|<<)$/u;
+
 export function commitWords(args: Words): [options: [name: string, value: string][], paths: Words] {
   const found: [string, string][] = [];
   const paths: Words = [];
@@ -163,10 +166,14 @@ export function commitWords(args: Words): [options: [name: string, value: string
       paths.push(...args.slice(k + 1));
       break;
     }
-    if (!word.startsWith('-') && word !== '<<') paths.push(word);
+    if (REDIRECT.test(word)) {
+      // a redirect names no path, and one written apart from its target or heredoc body takes the next word with it
+      skip = REDIRECT_ALONE.test(word);
+      continue;
+    }
+    if (!word.startsWith('-')) paths.push(word);
     const next = args[k + 1] ?? '';
-    if (word === '<<') skip = true;
-    else if (word.startsWith('--')) {
+    if (word.startsWith('--')) {
       const at = word.indexOf('=');
       skip = at < 0 && COMMIT_LONG_VALUE.has(word);
       found.push(at >= 0 ? [word.slice(0, at), word.slice(at + 1)] : [word, skip ? next : '']);
