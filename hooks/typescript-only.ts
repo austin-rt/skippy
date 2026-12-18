@@ -2,7 +2,7 @@
 //
 // PreToolUse: reads the files a call creates from a Write, an Edit or MultiEdit (which make a missing file), a Serena create_text_file, a Codex patch's Add File and Move
 // to lines, and a Bash command's redirects, tee, touch, and cp or mv destination. A file counts when it does not exist
-// yet, its repository's origin is on github.com/acme, and it is not generated output: under a dist or node_modules
+// yet, the settings do not leave its repository out (repositories), and it is not generated output: under a dist or node_modules
 // folder, or ignored by git. Serena's activate_project is recorded, since create_text_file's path is relative to it.
 // SessionEnd: removes that record. Any exception exits 0 with no
 // decision.
