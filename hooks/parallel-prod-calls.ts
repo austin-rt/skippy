@@ -51,9 +51,8 @@ const LEADS = new Set(['{', '(', 'if', 'while', 'until', 'then', 'do', 'else', '
 // A compound's own words, and the headers that list words for it to run over rather than run anything.
 const KEYWORDS = new Set([...LEADS, 'in']);
 const HEADERS = new Set(['for', 'select', 'case']);
-// A case item's pattern, after the case's in or the last item's ;;, which names no command.
-const CASE_PATTERN = /(?:(?<=\bcase\s[^;\n]*\sin)\s|;;)\s*\(?[^\s;&|()]+(?:\|[^\s;&|()]+)*\)/gu;
-const INNER = new Set([...SHELLS, 'eval', 'ssh']);
+// An arithmetic $(( )), whose parentheses run no command.
+const ARITHMETIC = /\$\(\((?:[^()]|\([^()]*\))*\)\)/gu;
 // What ends a simple command, read outside quotes.
 const SEPARATORS = new Set([';', '\n', '&', '&&', '||', '|', '|&']);
 // A word as bash splits it, and the quoting bash takes away from it: single quotes, double quotes and a backslash.
@@ -212,7 +211,7 @@ function jobs(line: string): Job[] {
 /** Whether a job runs only local tools, past its compounds' own words and the word lists of a for, select or case, with
  * the commands inside $( ) or backticks, a header's included. */
 function localJob(text: string): boolean {
-  return expanded(text.replaceAll(REDIRECTS, '').replaceAll(CASE_PATTERN, ';')).every((words) => {
+  return expanded(text.replaceAll(REDIRECTS, '')).every((words) => {
     const k = words.findIndex((w) => !KEYWORDS.has(w));
     return k === -1 || HEADERS.has(String(words[k])) || local(words.slice(k));
   });
@@ -222,7 +221,7 @@ function localJob(text: string): boolean {
  * does, and the commands inside it are read as well. */
 function simpleCommands(line: string): string[] {
   const [head] = splitHeredocs(line);
-  const [blanked] = blankQuotes(head, true);
+  const [blanked] = blankQuotes(head.replaceAll(ARITHMETIC, (expression) => ' '.repeat(expression.length)), true);
   const found: string[] = [];
   let span: Span = { start: 0 };
   for (const token of blanked.matchAll(TOKEN)) {
@@ -237,8 +236,7 @@ function simpleCommands(line: string): string[] {
       span.start = end;
     }
   }
-  for (let open: Span | undefined = span; open !== undefined; open = open.parent) found.push(head.slice(open.start));
-  return found;
+  return [...found, head.slice(span.start)];
 }
 
 /** The words bash passes a simple command, with its quotes and escapes taken away, so eval, ssh and a shell's -c get
@@ -250,10 +248,9 @@ const bashWords = (text: string): string[] => [...text.matchAll(WORD)].map(([wor
 /** The command lines a line runs inside it, each with whether it runs on a prod host: a shell's -c string, eval's
  * words, and the remote command of an ssh to a prod host. */
 function innerLines(line: string): [text: string, onProd: boolean][] {
-  return simpleCommands(line).map(bashWords).flatMap((words): [string, boolean][] => {
-    // Any word, not only the command's first, since a case item or a function body starts its simple command.
-    const at = words.findIndex((w) => INNER.has(name(w)));
-    const called = name(words[at]);
+  // Every word, not only the command's first, since a case item, a function body or exec -a starts its simple command.
+  return simpleCommands(line).map(bashWords).flatMap((words) => words.flatMap((word, at): [string, boolean][] => {
+    const called = name(word);
     const args = words.slice(at + 1);
     if (called === 'eval') return [[args.join(' '), false]];
     if (called === 'ssh') {
@@ -262,7 +259,7 @@ function innerLines(line: string): [text: string, onProd: boolean][] {
     }
     const flag = args.findIndex((w) => SHELL_STRING_FLAG.test(w));
     return SHELLS.has(called) && flag !== -1 ? [[String(args[flag + 1]), false]] : [];
-  });
+  }));
 }
 
 /** A job's pipelines, which its && and || run one after another. */

@@ -58,6 +58,10 @@ refuses('GNU parallel with no command, which runs each input as one', HOW.parall
 allows('GNU parallel running local inputs as commands', ["parallel ::: 'grep -c prod-box a' 'grep -c prod-box b'",
   "parallel ::: 'grep -c prod-box a' :::+ 'grep -c prod-box b'"]);
 
+refuses('a case with more than one item, or a pattern in parentheses or on a line of its own, sent to the background beside a prod read',
+  HOW.background, ['case $x in a|b) grep -l flows.example.com f;; esac & wait',
+    "case $x in (a) grep -l flows.example.com f;; esac & wait", 'case $x in\n  a) grep -l flows.example.com f;;\nesac & wait']);
+
 refuses('a subshell, group, if or case sent to the background, and & inside a shell string, eval or ssh to a prod host',
   HOW.background, [`(curl -s ${API}/1; jq . f) & curl -s ${API}/2; wait`, `(curl -s ${API}/1; sleep 1) & curl -s ${API}/2; wait`,
     `{ curl -s ${API}/1; sleep 1; } & curl -s ${API}/2; wait`, `if true; then curl -s ${API}/1; fi & wait`,
@@ -79,23 +83,24 @@ refuses('a subshell, group, if or case sent to the background, and & inside a sh
     '(echo case x in |scripts/read-db.sh) & scripts/read-db.sh', `eval "curl -s ${API}/$((1+1)) & curl -s ${API}/2"`,
     `case $x in a) eval curl -s ${API}/1 '&' curl -s ${API}/2;; esac`,
     "case $x in a) ssh prod-box 'docker logs a & docker logs b';; esac",
-    `f() { eval curl -s ${API}/1 '&' curl -s ${API}/2; }; f`, `cd /tmp;eval curl -s ${API}/1 '&' curl -s ${API}/2`]);
+    `f() { eval curl -s ${API}/1 '&' curl -s ${API}/2; }; f`, `cd /tmp;eval curl -s ${API}/1 '&' curl -s ${API}/2`,
+    '(echo case x in a|scripts/read-db.sh) & scripts/read-db.sh', `case $x in sh ) eval curl -s ${API}/1 '&' curl -s ${API}/2;; esac`,
+    "exec -a ssh bash -c 'scripts/read-db.sh & scripts/read-db.sh'"]);
 
 refuses('GNU parallel with no command reading its inputs from a file', HOW.parallel, [`echo ${API}/1 | parallel :::: cat`]);
 
 allows('a local group, loop or if sent to the background beside a prod read, and plain or local work on a prod host', [
   `curl -s ${API}/healthz; { npm run dev; } & wait`, `curl -s ${API}/healthz; for f in *.png; do optipng $f; done & wait`,
   `curl -s ${API}/healthz; while true; do date; sleep 1; done & wait`, 'for f in a b; do grep -l flows.example.com $f; done & wait',
-  'if grep -q flows.example.com f; then echo y; fi & wait', 'case $x in a|b) grep -l flows.example.com f;; esac & wait',
-  "case $x in (a) grep -l flows.example.com f;; esac & wait",
+  'if grep -q flows.example.com f; then echo y; fi & wait', 'case $x in a) grep -l flows.example.com f;; esac & wait',
+  `n="$((2*60))"; ssh prod-box "docker logs --since \${n}m app" > logs.txt; sleep 5 & wait`,
   "ssh prod-box 'grep x f & wait'", 'ssh prod-box docker ps', 'ssh prod-box', 'bash -c',
   `ssh dev-box 'curl -s a & curl -s b'; curl -s ${API}/healthz`,
   `for f in $(ls *.json); do jq . $f; done & curl -s ${API}/healthz; wait`, `bash -c 'curl -s ${API}/1?a=1\\&b=2'`,
   `eval "curl -s '${API}/1?a=1\\&b=2'"`, `eval 'curl -s ${API}/1?a=1\\&b=2'`, `eval "curl -s ${API}/1?a=1\\&b=2"`,
   "ssh prod-box curl -s 'localhost:5678/x?a=1\\&b=2'", 'ssh prod-box "curl -s localhost:5678/x?a=1\\&b=2"',
   'ssh prod-box "docker logs \\"$name\\" 2>&1 | tail -5"', 'ssh prod-box "docker logs $(cat name)"; curl -s localhost:5678/x & wait',
-  'ssh prod-box "curl -s \\"localhost:5678/x?a=1&b=2\\""',
-  'case $x in\n  a) grep -l flows.example.com f;;\nesac & wait']);
+  'ssh prod-box "curl -s \\"localhost:5678/x?a=1&b=2\\""']);
 
 allows('a local command run in parallel that only names a prod host', ['git ls-files | xargs -P4 grep -l flows.example.com',
   "rg -l 'app.example.com' | xargs -P8 -n1 wc -l", "xargs -P4 sh -c 'grep -c prod-box \"$1\"' _ < files",
