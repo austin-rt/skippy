@@ -52,10 +52,10 @@ const LEADS = new Set(['{', '(', 'if', 'while', 'until', 'then', 'do', 'else', '
 const KEYWORDS = new Set([...LEADS, 'in']);
 const HEADERS = new Set(['for', 'select', 'case']);
 // A case item's pattern, after the case's in or the last item's ;;, which names no command.
-const CASE_PATTERN = /(?:(?<=\bcase\s[^;\n]*\sin)|;;)\s*\(?[^\s;()]+\)/gu;
+const CASE_PATTERN = /(?:(?<=\bcase\s[^;\n]*\sin)\s|;;)\s*\(?[^\s;()]+\)/gu;
 const INNER = new Set([...SHELLS, 'eval', 'ssh']);
 // What ends a simple command, read outside quotes.
-const SEPARATORS = new Set([';', '\n', '&', '&&', '||', '|', '|&', '(', ')']);
+const SEPARATORS = new Set([';', '\n', '&', '&&', '||', '|', '|&']);
 // A word as bash splits it, and the quoting bash takes away from it: single quotes, double quotes and a backslash.
 const WORD = /(?:'[^']*'?|"(?:[^"\\]|\\.)*"?|\\.?|[^\s'"\\])+/gsu;
 const QUOTING = /'([^']*)'?|"((?:[^"\\]|\\.)*)"?|\\(.?)/gsu;
@@ -88,6 +88,12 @@ interface Frame {
   start: number;
   closer: string;
   parent?: Frame;
+}
+
+/** A simple command the command reader is inside: where it starts, and the one around it. */
+interface Span {
+  start: number;
+  parent?: Span;
 }
 
 const name = (word: string | undefined): string => path.basename(word ?? '');
@@ -212,18 +218,26 @@ function localJob(text: string): boolean {
   });
 }
 
-/** The line's simple commands as written, cut where bash cuts them. */
+/** The line's simple commands as written, cut where bash cuts them. A ( ) stays in the command around it, so a $( )
+ * does, and the commands inside it are read as well. */
 function simpleCommands(line: string): string[] {
   const [head] = splitHeredocs(line);
   const [blanked] = blankQuotes(head, true);
   const found: string[] = [];
-  let start = 0;
+  let span: Span = { start: 0 };
   for (const token of blanked.matchAll(TOKEN)) {
-    if (!SEPARATORS.has(token[0])) continue;
-    found.push(head.slice(start, token.index));
-    start = token.index + token[0].length;
+    const [word] = token;
+    const end = token.index + word.length;
+    if (word === '(') span = { start: end, parent: span };
+    else if (word === ')' && span.parent !== undefined) {
+      found.push(head.slice(span.start, token.index));
+      span = span.parent;
+    } else if (SEPARATORS.has(word)) {
+      found.push(head.slice(span.start, token.index));
+      span.start = end;
+    }
   }
-  return [...found, head.slice(start)];
+  return [...found, head.slice(span.start)];
 }
 
 /** The words bash passes a simple command, with its quotes and escapes taken away, so eval, ssh and a shell's -c get

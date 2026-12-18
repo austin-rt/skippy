@@ -71,7 +71,11 @@ refuses('a subshell, group, if or case sent to the background, and & inside a sh
     '(jq . f; scripts/read-db.sh)& scripts/read-db.sh q', 'ssh prod-box docker logs a \\& docker logs b',
     `eval curl -s ${API}/1 \\& curl -s ${API}/2`, "ssh prod-box docker logs a '&' docker logs b",
     `eval curl -s ${API}/1 "&" curl -s ${API}/2`, '(ls in\nscripts/read-db.sh) & scripts/read-db.sh',
-    `cd /tmp; eval curl -s ${API}/1 '&' curl -s ${API}/2`]);
+    `cd /tmp; eval curl -s ${API}/1 '&' curl -s ${API}/2`, '(grep -c case notes && scripts/read-db.sh) & scripts/read-db.sh',
+    'ssh prod-box "docker logs $(cat name) & curl -s localhost:5678/x"', `eval "curl -s ${API}/$(echo 1) & curl -s ${API}/2"`,
+    `bash -c "curl -s ${API}/$(echo 1) & curl -s ${API}/2"`, "x=$(ssh prod-box 'docker logs a & docker logs b')",
+    `(eval curl -s ${API}/1 '&' curl -s ${API}/2)`, `(cd /tmp) && eval curl -s ${API}/1 '&' curl -s ${API}/2`,
+    `eval curl -s ${API}/$(echo 1) '&' curl -s ${API}/2`]);
 
 refuses('GNU parallel with no command reading its inputs from a file', HOW.parallel, [`echo ${API}/1 | parallel :::: cat`]);
 
@@ -84,7 +88,8 @@ allows('a local group, loop or if sent to the background beside a prod read, and
   `for f in $(ls *.json); do jq . $f; done & curl -s ${API}/healthz; wait`, `bash -c 'curl -s ${API}/1?a=1\\&b=2'`,
   `eval "curl -s '${API}/1?a=1\\&b=2'"`, `eval 'curl -s ${API}/1?a=1\\&b=2'`, `eval "curl -s ${API}/1?a=1\\&b=2"`,
   "ssh prod-box curl -s 'localhost:5678/x?a=1\\&b=2'", 'ssh prod-box "curl -s localhost:5678/x?a=1\\&b=2"',
-  'ssh prod-box "docker logs \\"$name\\" 2>&1 | tail -5"', 'ssh prod-box "curl -s \\"localhost:5678/x?a=1&b=2\\""',
+  'ssh prod-box "docker logs \\"$name\\" 2>&1 | tail -5"', 'ssh prod-box "docker logs $(cat name)"; curl -s localhost:5678/x & wait',
+  'ssh prod-box "curl -s \\"localhost:5678/x?a=1&b=2\\""',
   'case $x in\n  a) grep -l flows.example.com f;;\nesac & wait']);
 
 allows('a local command run in parallel that only names a prod host', ['git ls-files | xargs -P4 grep -l flows.example.com',
