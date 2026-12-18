@@ -53,13 +53,19 @@ allows('xargs or parallel with no command, which runs echo', [`echo ${API} | xar
 
 allows('a local command run in parallel that only names a prod host', ['git ls-files | xargs -P4 grep -l flows.example.com',
   "rg -l 'app.example.com' | xargs -P8 -n1 wc -l", "xargs -P4 sh -c 'grep -c prod-box \"$1\"' _ < files",
-  'parallel grep -l cms.example.com ::: a b', 'npm view stripe version & wait',
+  'parallel grep -l cms.example.com ::: a b', 'parallel -j 4 grep -l cms.example.com ::: a b', 'npm view stripe version & wait',
   "xargs -P4 -I{} grep -c 'curl https://flows.example.com' {} < files"]);
 
 refuses('a call through a shell string', HOW.xargs, [`xargs -P4 -I{} bash -lc 'curl ${API}/{}' < ids`,
   `xargs -P4 -I{} sudo ssh prod-box docker logs {} < names`]);
 
-allows('a shell run in parallel with no string to run', [`xargs -P4 sh < scripts # ${API}`, `xargs -P4 sh -c # ${API}`]);
+refuses('anything but a local tool run in parallel on a line that names prod', HOW.xargs, [`xargs -P4 sh < scripts # ${API}`,
+  `xargs -P4 sh -c # ${API}`, `xargs -P4 -I{} python3 -c 'echo {}' < ids # ${API}`,
+  "xargs -P4 -I{} sh scripts/read-db.sh db 'select {}' < ids", `xargs -P4 -I{} python3 fetch.py ${API}/{} < ids`,
+  `xargs -P4 -I{} node fetch.js ${API}/{} < ids`, `xargs -P4 -I{} sh -c 'grep x {} | curl -d @- ${API}' < files`]);
+
+refuses("GNU parallel's command as one quoted word", HOW.parallel, [`parallel 'curl -s ${API}/{}' ::: 1 2 3`,
+  "parallel -j4 'ssh prod-box docker logs {}' ::: a b", `parallel --delay 1 curl ${API}/{} ::: 1 2`]);
 
 allows('xargs running one process at a time', [`xargs --max-args 1 --no-run-if-empty -P1 curl < urls # ${API}`,`xargs -I{} curl ${API}/{} < ids`, `xargs -P1 -I{} curl ${API}/{} < ids`,
   `xargs -P 1 -I{} curl ${API}/{} < ids`, `xargs --max-procs 1 -I{} curl ${API}/{} < ids`, `xargs --max-procs=1 -I{} curl ${API}/{} < ids`,
@@ -78,7 +84,12 @@ refuses('calls sent to the background', HOW.background, [`for i in 1 2 3; do cur
 allows('& in an and-list, a redirect or an escaped query string', [`curl ${API}/1 2>&1 | head && curl ${API}/2 &> out`,
   `curl ${API}/1 |& head`, String.raw`curl -s ${API}?workflowId=x\&limit=5`]);
 
-refuses('a call through a shell string sent to the background', HOW.background, [`sh -c 'curl ${API}/1' & wait`]);
+refuses('a call sent to the background through a shell string, beside a redirect, or by the Stripe CLI', HOW.background, [
+  `sh -c 'curl ${API}/1' & wait`, `curl ${API}/1 2>&1 & wait`, 'stripe customers list & stripe charges list',
+  `x=1; curl ${API}/1 & wait`]);
+
+allows('a local job sent to the background beside one prod read', [`npm run dev & sleep 5; curl -s ${API}/healthz`,
+  'grep -l flows.example.com f 2>&1 & wait', `curl -s ${API}/1 && grep x f & wait`]);
 
 refuses('each prod and vendor service', HOW.xargs, ['xargs -P4 -I{} ssh prod-box docker logs {} < names',
   'xargs -P4 -I{} ssh host1.example.com docker logs {} < names',
