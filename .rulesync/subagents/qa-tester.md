@@ -66,6 +66,6 @@ On every run but a retest, a run of one commit's change included, end the report
 - `tested: <absolute path of the checkout> <full sha of its HEAD>`, of the commit you tested, with nothing uncommitted in the checkout.
 - `verdict: PASS` when every check passed, `FAIL` when any failed, `BLOCKED` when any was blocked and none failed, or `NOTHING TO TEST` when the change runs nowhere a person or a caller sees it, such as docs, comments or a test-only change, and you ran no checks.
 
-A retest of single checks, which the brief names as one, leaves both lines out, so the gate keeps the full run's verdict.
+A retest of single checks, which the brief names as one, leaves both lines out, so the gate keeps the verdict of the last run that was not a retest.
 
 Adapted from [`ui-ux-tester`](https://github.com/VoltAgent/awesome-claude-code-subagents/blob/ed74d115b7fb7026a22a4f816a8e3250f425e3b4/categories/04-quality-security/ui-ux-tester.md) in VoltAgent/awesome-claude-code-subagents, MIT License, Copyright (c) 2025 VoltAgent ([license](https://github.com/VoltAgent/awesome-claude-code-subagents/blob/main/LICENSE)).
