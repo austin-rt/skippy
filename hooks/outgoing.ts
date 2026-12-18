@@ -39,9 +39,9 @@ const LEAVES_INDEX = new Set(['status', 'diff', 'log', 'show', 'rev-parse']);
 // Other commands that change no index. Any command not here, a script or make included, may stage files.
 const READS = new Set(['cd', 'pwd', 'echo', 'printf', 'true', 'test', '[', '[[', 'ls', 'cat', 'grep', 'rg', 'head', 'tail', 'wc', 'sleep',
   'date']);
-// git options and environment that point it at a repository other than the folder it runs in.
+// git options and environment that point it at a repository or an index other than the folder's.
 const POINTS_ELSEWHERE = /^--(?:git-dir|work-tree)/u;
-const ELSEWHERE_ENVIRONMENT = /GIT_(?:DIR|WORK_TREE)/u;
+const ELSEWHERE_ENVIRONMENT = /GIT_(?:DIR|WORK_TREE|INDEX_FILE)/u;
 
 /** The folder a git command runs in, after its -C options, the index of its subcommand in words, or -1, and whether
  * --git-dir or --work-tree points it at a repository other than the folder's. */

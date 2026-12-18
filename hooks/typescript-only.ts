@@ -15,7 +15,8 @@ import { isObject, output, callRoot, runHook, statePath, text, type HookInput, t
 const HOOK = 'skippy-typescript-only';
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
 const GENERATED = /(?:^|\/)(?:dist|node_modules)\//u;
-export const WORK_ORIGIN = /(?:github\.com[/:])acme\//u;
+// Any host, since a clone for a second GitHub account names an ssh alias such as github.com-work.
+export const WORK_ORIGIN = /[/:]acme\//u;
 // Codex edits files with apply_patch, whose command is the patch text (developers.openai.com/codex/hooks, PreToolUse).
 const PATCH_FILE = /^\*\*\* (?:Add File|Move to): (.+)$/gmu;
 const SERENA = 'mcp__serena__';

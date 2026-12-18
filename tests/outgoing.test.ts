@@ -26,8 +26,9 @@ void describe('bashOutgoing', () => {
       'read GIT_DIR <<< /o/.git; export GIT_DIR; git commit -m x', 'printf -v GIT_DIR %s /o/.git; export GIT_DIR; git commit -m x',
       'for GIT_DIR in /o/.git; do export GIT_DIR; git commit -m x; done', 'v=GIT_WORK_TREE; export $v=/o; git commit -m x',
       'export GIT_\\\nDIR=/o/.git; git commit -m x', "export GIT_$''DIR=/o/.git; git commit -m x",
-      "export $x$'GIT_DIR'=/o/.git; git commit -m x", "export $x'GIT_DIR'=/o/.git; git commit -m x"].map(marks).flat(),
-    Array(24).fill([true, false]));
+      "export $x$'GIT_DIR'=/o/.git; git commit -m x", "export $x'GIT_DIR'=/o/.git; git commit -m x",
+      'GIT_INDEX_FILE=/o/i git commit -m x'].map(marks).flat(),
+    Array(25).fill([true, false]));
     assert.deepEqual(marks('git -C /o commit -m x'), [[false, true]]);
   });
 
