@@ -37,11 +37,23 @@ const PARALLEL_VALUE = new Set(['-j', '--jobs', '-P', '--max-procs', '-N', '-n',
   '--colsep', '-C', '--retries', '--halt', '--joblog', '--results', '--tmpdir', '--tagstring', '--workdir', '--wd', '-E',
   '--eof', '--memfree', '--load']);
 const PARALLEL_INPUTS = /^::::?\+?$/u;
-// Where a job ends: a ;, a newline, or an & that sends it to the background, not part of &&, >&, &>, |& or an escaped \&.
-const JOB_END = /[;\n]|(?<![&>|<\\])&(?![&>])/gu;
+const NAMED_INPUTS = /^:::\+?$/u;
+// What the job reader walks: a ; or newline, && or ||, a pipe, a background &, a parenthesis, or a word. An & that is
+// part of a redirect such as 2>&1 or &>, or an escaped \&, is none of them.
+const TOKEN = /[;\n]|&&|\|\||\|&?|(?<![&>|<\\])&(?![&>])|[()]|[^\s;&|()]+/gu;
 const AND_OR = /&&|\|\|/gu;
-// A job that ends a { } group, a ( ) subshell, a loop or an if or case.
-const CLOSES_COMPOUND = /^\s*(?:[})]|(?:done|fi|esac)(?![\w-]))/u;
+// The compound commands bash runs, and sends to the background, as one job, each with the word that closes it.
+const OPENS = new Map([['{', '}'], ['(', ')'], ['if', 'fi'], ['for', 'done'], ['while', 'done'], ['until', 'done'],
+  ['select', 'done'], ['case', 'esac']]);
+// Words after which a new command starts.
+const LEADS = new Set(['{', '(', 'if', 'while', 'until', 'then', 'do', 'else', 'elif', '!', '}', ')', 'fi', 'done', 'esac', ';',
+  '\n', '&', '&&', '||', '|', '|&']);
+// A compound's own words, and the headers that list words for it to run over rather than run anything.
+const KEYWORDS = new Set([...LEADS, 'in']);
+const HEADERS = new Set(['for', 'select', 'case']);
+// A case item's pattern, after the case's in or the last item's ;;, which names no command.
+const CASE_PATTERN = /(?:\bin|;;)\s*\(?[^\s;()]+\)/gu;
+const INNER = new Set([...SHELLS, 'eval', 'ssh']);
 // NAME=value, which the line may use as $NAME.
 const ASSIGNMENT = /(?<![\w$])([A-Za-z_]\w*)=(\S+)/gu;
 // 2>&1 and &>, which the word splitter would cut into commands of their own.
@@ -63,6 +75,14 @@ const REASON = (call: string, how: string): string =>
 interface Job {
   text: string;
   background: boolean;
+}
+
+/** A compound the job reader is inside: where its current job starts, the word that closes it, and the compound around
+ * it. */
+interface Frame {
+  start: number;
+  closer: string;
+  parent?: Frame;
 }
 
 const name = (word: string | undefined): string => path.basename(word ?? '');
@@ -112,18 +132,24 @@ function parallelJobs(args: Words): string {
   return jobs;
 }
 
-/** The command GNU parallel runs: the words after its own options and their values, up to its first ::: input. */
-function parallelCommand(args: Words): Words {
+/** The command GNU parallel runs, the words after its own options and their values up to its first input marker, and
+ * its inputs when the words give them all after ::: or :::+, or null when it reads them from a file or its input. */
+function parallelParts(args: Words): [command: Words, inputs: Words | null] {
   let at = 0;
   while (args[at]?.startsWith('-') === true) at += PARALLEL_VALUE.has(String(args[at])) ? 2 : 1;
-  const inputs = args.findIndex((w, k) => k >= at && PARALLEL_INPUTS.test(w));
-  return args.slice(at, inputs === -1 ? undefined : inputs);
+  const first = args.findIndex((w, k) => k >= at && PARALLEL_INPUTS.test(w));
+  if (first === -1) return [args.slice(at), null];
+  const inputs = args.slice(first);
+  const named = inputs.every((w) => !PARALLEL_INPUTS.test(w) || NAMED_INPUTS.test(w));
+  return [args.slice(at, first), named ? inputs.filter((w) => !PARALLEL_INPUTS.test(w)) : null];
 }
 
-/** Whether GNU parallel runs a local tool, reading a command given as one quoted word as a command line of its own. */
+/** Whether GNU parallel runs a local tool, reading a command given as one quoted word as a command line of its own. With
+ * no command it runs each input as one, so those are read instead, and inputs it reads elsewhere count as calls. */
 function parallelRunsLocal(args: Words): boolean {
-  const run = parallelCommand(args);
-  return (run.length === 1 ? commands(String(run[0])) : [run]).every(local);
+  const [run, inputs] = parallelParts(args);
+  if (run.length > 0) return (run.length === 1 ? commands(String(run[0])) : [run]).every(local);
+  return inputs?.every((input) => commands(input).every(local)) === true;
 }
 
 /** How one command runs several calls at a time, or null when it runs one or only local tools. */
@@ -143,22 +169,58 @@ function parallelIn(words: Words): string | null {
   return null;
 }
 
-/** The line's jobs, the and-or lists a ;, a newline or a background & ends, each with whether & sends it to the
- * background. A job that closes a group, a subshell or a loop is read from the line's start, since bash sends the whole
- * compound away. */
+/** The line's jobs, each the and-or list a ;, a newline or a background & ends, with whether & sends it to the
+ * background. A compound command, a { } group, a ( ) subshell, a loop or an if or case, is part of the job around it, so
+ * an & after it sends the whole compound away, and the jobs inside it are read too. */
 function jobs(line: string): Job[] {
   const [head] = splitHeredocs(line);
   const [blanked] = blankQuotes(head, true);
   const found: Job[] = [];
-  let start = 0;
-  for (const end of blanked.matchAll(JOB_END)) {
-    const background = end[0] === '&';
-    const from = background && CLOSES_COMPOUND.test(blanked.slice(start, end.index)) ? 0 : start;
-    found.push({ text: head.slice(from, end.index), background });
-    start = end.index + 1;
+  let frame: Frame = { start: 0, closer: '' };
+  let commandStart = true;
+  for (const token of blanked.matchAll(TOKEN)) {
+    const [word] = token;
+    const opens = OPENS.get(word);
+    if (word === ';' || word === '\n' || word === '&') {
+      found.push({ text: head.slice(frame.start, token.index), background: word === '&' });
+      frame.start = token.index + 1;
+    } else if (opens !== undefined && (commandStart || word === '(')) {
+      frame = { start: token.index + word.length, closer: opens, parent: frame };
+    } else if (frame.parent !== undefined && word === frame.closer && (commandStart || word === ')')) {
+      found.push({ text: head.slice(frame.start, token.index), background: false });
+      frame = frame.parent;
+    }
+    commandStart = LEADS.has(word);
   }
-  found.push({ text: head.slice(start), background: false });
+  for (let open: Frame | undefined = frame; open !== undefined; open = open.parent) {
+    found.push({ text: head.slice(open.start), background: false });
+  }
   return found;
+}
+
+/** Whether a job runs only local tools, past its compounds' own words and the word lists of a for, select or case. */
+function localJob(text: string): boolean {
+  return commands(text.replaceAll(REDIRECTS, '').replaceAll(CASE_PATTERN, ';')).every((words) => {
+    const k = words.findIndex((w) => !KEYWORDS.has(w));
+    return k === -1 || HEADERS.has(String(words[k])) || local(words.slice(k));
+  });
+}
+
+/** The command lines a line runs inside it, each with whether it runs on a prod host: a shell's -c string, eval's
+ * words, and the remote command of an ssh to a prod host. */
+function innerLines(line: string): [text: string, onProd: boolean][] {
+  return commands(line).flatMap((words): [string, boolean][] => {
+    const at = commandIndex(words, INNER);
+    const called = name(words[at]);
+    const args = words.slice(at + 1);
+    if (called === 'eval') return [[args.join(' '), false]];
+    if (called === 'ssh') {
+      const host = args.findIndex((w) => PROD.test(w));
+      return host === -1 ? [] : [[args.slice(host + 1).join(' '), true]];
+    }
+    const flag = args.findIndex((w) => SHELL_STRING_FLAG.test(w));
+    return SHELLS.has(called) && flag !== -1 ? [[String(args[flag + 1]), false]] : [];
+  });
 }
 
 /** A job's pipelines, which its && and || run one after another. */
@@ -168,21 +230,26 @@ function pipelines(job: string): string[] {
   return [...cuts, job.length].map((end, k) => job.slice(k === 0 ? 0 : Number(cuts[k - 1]) + 2, end));
 }
 
-/** Why this shell command is denied, or null. */
-export function denied(command: string): string | null {
+/** Why this shell command is denied, or null. onProd says it runs on a prod host, so every call in it is a prod call. */
+export function denied(command: string, onProd = false): string | null {
   const line = command.replaceAll('\\\n', ' ');
-  if (!namesProd(line)) return null;
+  if (!onProd && !namesProd(line)) return null;
   // A variable the line sets to a prod address names the service wherever the line uses it.
   const held = [...line.matchAll(ASSIGNMENT)].filter((m) => namesProd(String(m[2]))).map((m) => String(m[1]));
-  const prod = (text: string): boolean => namesProd(text) || held.some((v) => new RegExp(String.raw`\$\{?${v}(?!\w)`, 'u').test(text));
+  const prod = (text: string): boolean => onProd || namesProd(text)
+    || held.some((v) => new RegExp(String.raw`\$\{?${v}(?!\w)`, 'u').test(text));
   for (const job of jobs(line)) {
     for (const pipeline of pipelines(job.text).filter(prod)) {
-      for (const words of [...commands(pipeline), ...expanded(pipeline)]) {
+      for (const words of commands(pipeline)) {
         const how = parallelIn(words);
         if (how !== null) return how;
       }
     }
-    if (job.background && prod(job.text) && !commands(job.text.replaceAll(REDIRECTS, '')).every(local)) return HOW.background;
+    if (job.background && prod(job.text) && !localJob(job.text)) return HOW.background;
+  }
+  for (const [inner, there] of innerLines(line)) {
+    const how = denied(inner, onProd || there);
+    if (how !== null) return how;
   }
   return null;
 }
