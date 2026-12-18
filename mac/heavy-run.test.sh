@@ -78,32 +78,133 @@ wait $!
 reset; holding "exec sleep 300"; kill -9 $!
 check "a holder killed before it writes the lock does not stop the queue" "$(run $$ true)$(lockstate)" 0free
 
-reset; mkdir -p "$t/bin"; printf '#!/bin/bash\necho 1\n' > "$t/bin/adb"; chmod +x "$t/bin/adb"
-check "an emulator launch returns once it boots and is recorded against its session" \
-  "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel"; cat "$t/held/$$")" "0emulator emulator-5554"
-check "the lock is free while the emulator runs" "$([ -d "$t/lock" ] && echo held || echo free)" free
-
-reset; mkdir -p "$t/sdk/platform-tools"; printf '#!/bin/bash\necho 1\n' > "$t/sdk/platform-tools/adb"; chmod +x "$t/sdk/platform-tools/adb"
-check "a boot is seen through the SDK's adb when adb is not on the PATH" \
-  "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin ANDROID_HOME=$t/sdk HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel")" 0
-
-reset; rm -f "$t/stop" "$t/out"
-HEAVY_SESSION=$$ PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 bash "$here/heavy-run.sh" \
-  "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel; until [ -e $t/stop ]; do sleep 0.1; done; exit 7" \
-  > "$t/out" 2>&1 & launch=$!
-until grep -q booted "$t/out" 2>/dev/null; do sleep 0.1; done
+# An adb whose every emulator has booted, as the AVD named in $t/avd.
+avd_adb() { mkdir -p "$1"; printf '#!/bin/bash\ncase "$*" in *"emu avd name") cat "%s/avd"; echo OK;; *) echo 1;; esac\n' "$t" > "$1/adb"; chmod +x "$1/adb"; }
+# Starts a launch of the AVD $1 that runs until $t/stop exists and then exits 7, while the rest of the arguments come up, and
+# returns once heavy-run.sh says whether it booted.
+launch() {
+  rm -f "$t/stop" "$t/out"; printf '%s\n' "${@:2}" > "$t/coming"
+  HEAVY_SESSION=$$ HEAVY_BOOT_WAIT=${boot_wait:-5} bash "$here/heavy-run.sh" \
+    "cat $t/coming >> $t/stacks; : emulator -avd $1; until [ -e $t/stop ]; do sleep 0.1; done; exit 7" > "$t/out" 2>&1 & launch=$!
+  until grep -q booted "$t/out" 2>/dev/null; do sleep 0.1; done
+}
+avd_adb "$t/bin"; echo test_pixel > "$t/avd"
+reset; PATH="$t/bin:$PATH" launch test_pixel "emulator emulator-5554"
+check "an emulator launch is recorded against its session once it boots" "$(cat "$t/held/$$")" "emulator emulator-5554"
 check "a booted emulator frees the slot while its launch keeps running" \
   "$([ -d "$t/lock" ] && echo held || echo free) $(ps -p $launch >/dev/null && echo running || echo ended)" "free running"
 touch "$t/stop"; wait $launch
 check "the launch ends with the emulator's own status once it exits" "$?" 7
 
+reset; avd_adb "$t/sdk/platform-tools"
+PATH=/usr/bin:/bin:/usr/sbin:/sbin ANDROID_HOME=$t/sdk launch test_pixel "emulator emulator-5554"
+check "a boot is seen through the SDK's adb when adb is not on the PATH" "$(grep -c 'emulator-5554 booted' "$t/out")" 1
+touch "$t/stop"; wait $launch
+
+# What another session starts while a command runs stays out of this session's record.
+reset; PATH="$t/bin:$PATH" launch test_pixel "simulator SIM-B" "emulator emulator-5554"
+check "a simulator another session boots during an emulator launch is not held by it" "$(cat "$t/held/$$")" "emulator emulator-5554"
+touch "$t/stop"; wait $launch
+
+reset; boot_wait=2 PATH="$t/bin:$PATH" launch another_pixel "emulator emulator-5554"; touch "$t/stop"; wait $launch
+check "an emulator launch that boots none holds nothing, though another session's emulator came up" \
+  "$? $([ -e "$t/held/$$" ] && echo held || echo nothing)" "1 nothing"
+
+reset; PATH="$t/bin:$PATH" launch '$(emulator -list-avds | head -1)' "emulator emulator-5554"
+check "an emulator launch whose AVD only the shell can name is recorded once it boots" "$(cat "$t/held/$$")" "emulator emulator-5554"
+touch "$t/stop"; wait $launch
+
+reset
+check "an emulator launch that ends at once, its AVD taken by another session, holds nothing" \
+  "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=3 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel")$([ -e "$t/held/$$" ] && echo held || echo nothing)" 1nothing
+
+# An xcrun that names two simulators, and a docker that gives each of two projects its compose file. The second simulator's
+# name and the second project's begin with the first's, and the second project's folder is named like a service.
+mkdir -p "$t/names" "$t/work/app/api" "$t/work/app/mcp" "$t/work/postgres"; touch "$t/work/app/"{,mcp/}compose.yaml "$t/work/postgres/compose.yaml"
+printf '#!/bin/bash\necho "    iPhone 16 (SIM-A) (Booted) "\necho "    iPhone 16 Pro (SIM-B) (Booted) "\n' > "$t/names/xcrun"
+printf '#!/bin/bash\necho '"'"'[{"Name":"app","ConfigFiles":"%s/work/app/compose.yaml"},{"Name":"app-db","ConfigFiles":"%s/work/postgres/compose.yaml"}]'"'"'\n' "$t" "$t" > "$t/names/docker"
+chmod +x "$t/names/"*
+holds() {  # what the session holds after command $1, when the rest of the arguments came up while it ran
+  printf '%s\n' "${@:2}" > "$t/coming"
+  PATH="$t/names:$PATH" run $$ "cat $t/coming >> $t/stacks; : $1" >/dev/null; tr '\n' ' ' 2>/dev/null < "$t/held/$$"
+}
+two=("simulator SIM-A" "simulator SIM-B")
+reset; check "a simulator booted by its id is held, and one another session boots is not" \
+  "$(holds "xcrun simctl boot SIM-A" "${two[@]}")" "simulator SIM-A "
+reset; check "a simulator booted by its name is held, and one whose name begins with it is not" \
+  "$(holds "xcrun simctl boot 'iPhone 16'" "${two[@]}")" "simulator SIM-A "
+reset; check "and the other way round" "$(holds 'xcrun simctl boot "iPhone 16 Pro"' "${two[@]}")" "simulator SIM-B "
+reset; check "a simulator whose id only the shell can work out is held" \
+  "$(holds 'xcrun simctl boot $(cat the-id)' "simulator SIM-B")" "simulator SIM-B "
+reset; check "a simulator Expo picks is held" "$(holds "expo run:ios" "simulator SIM-B")" "simulator SIM-B "
+reset; check "a simulator another session boots during an expo run on a named one is not held" \
+  "$(holds "expo run:ios --device SIM-A" "${two[@]}")" "simulator SIM-A "
+reset; check "a simulator another session boots during an expo run for Android is not held" \
+  "$(holds "expo run:android" "simulator SIM-B")" ""
+reset; check "a simulator another session boots during a stack start is not held" \
+  "$(holds "docker compose -p app up -d" app "simulator SIM-B")" "app "
+reset; check "a stack is held by its project name, and one whose name begins with it is not" \
+  "$(holds "docker compose -p app up -d" app app-db)" "app "
+reset; check "a stack whose project is named docker-compose is held" \
+  "$(holds "docker compose -p docker-compose up -d" docker-compose app)" "docker-compose "
+reset; check "a stack is held by the project name in its environment" \
+  "$(COMPOSE_PROJECT_NAME=app-db holds "docker compose up -d" app app-db)" "app-db "
+reset; check "a stack started in a folder the command goes to is held, and one whose folder is named like its service is not" \
+  "$(holds "cd $t/work/app && docker compose up -d postgres" app app-db)" "app "
+reset; check "a stack started from below its own folder is held" \
+  "$(cd "$t/work/app/api" && holds "docker compose up -d" app app-db)" "app "
+reset; check "a stack started by its compose file is held" \
+  "$(cd "$t/work" && holds "docker compose -f app/compose.yaml up -d" app app-db)" "app "
+reset; check "a stack started by the file COMPOSE_FILE names is held" \
+  "$(cd "$t/work" && holds "COMPOSE_FILE=app/compose.yaml docker compose up -d" app app-db)" "app "
+reset; check "a stack started by an exported COMPOSE_FILE is held" \
+  "$(cd "$t/work" && COMPOSE_FILE=postgres/compose.yaml holds "docker compose up -d" app app-db)" "app-db "
+reset; check "a stack started by the project name written before the command is held" \
+  "$(holds "COMPOSE_PROJECT_NAME=app docker compose up -d" app app-db)" "app "
+reset; check "a stack started by its project directory is held" \
+  "$(cd "$t/work" && holds "docker compose --project-directory app up -d" app app-db)" "app "
+reset; check "a stack in the folder of another command that only says up is not held" \
+  "$(holds "cd $t/work/app && echo up && cd ../postgres && docker compose up -d" app app-db)" "app-db "
+reset; check "a stack whose folder the command only passes through is not held" \
+  "$(holds "cd $t/work/postgres && ls && cd ../app && docker compose up -d" app app-db)" "app "
+reset; check "a stack whose folder is above the command's own is not held" \
+  "$(holds "cd $t/work/app/mcp && docker compose up -d" app)" ""
+reset; check "a stack in a folder only the shell can work out is held" \
+  "$(holds 'cd $W && docker compose up -d' app)" "app "
+reset; check "a stack in a folder whose last part only the shell can work out is held" \
+  "$(holds "cd $t/work/"'$N && docker compose up -d' app)" "app "
+reset; check "a stack in a folder with only its last part in quotes is held" \
+  "$(holds "cd $t/work/"'"$N" && docker compose up -d' app)" "app "
+for line in "bash -c \"cd $t/work/app && docker compose up -d\"" "bash -c \$'cd $t/work/app && docker compose up -d'" \
+  "bash -c \"cd \\\"$t/work/app\\\" && docker compose up -d\"" 'docker compose -p"app" up -d' "docker compose -f$t/work/app/compose.yaml up -d"; do
+  reset; check "a stack is held however its command is quoted: ${line//$t/}" "$(holds "$line" app app-db)" "app "
+done
+for line in "bash -c \"bash -c \\\"docker compose up -d\\\"\"" "docker compose up -d>/dev/null"; do
+  reset; check "a stack start is seen before a quote or a redirection: $line" "$(cd "$t/work/app" && holds "$line" app app-db)" "app "
+done
+reset; check "a stack taken down and started again is held" \
+  "$(cd "$t/work/app" && holds "docker compose down; docker compose up -d" app app-db)" "app "
+reset; check "a stack is held, whatever project an earlier compose command names" \
+  "$(cd "$t/work/app" && holds "docker compose -p app-db ps && docker compose up -d" app app-db)" "app "
+reset; check "a stack is held, whatever port a command before it publishes" \
+  "$(cd "$t/work/app" && holds "docker compose pull && docker run -d -p8080:80 x && docker compose up -d" app app-db)" "app "
+reset; check "a stack started from below its own folder is held, though a compose command before it forces" \
+  "$(cd "$t/work/app/api" && holds "docker compose rm -f && docker compose up -d" app app-db)" "app "
+reset; check "a stack in the folder of a later command that only says up is not held" \
+  "$(holds "cd $t/work/app && docker compose up -d && cd ../postgres && echo up" app app-db)" "app "
+reset; check "a stack started by name and one started in its folder are both held" \
+  "$(holds "docker compose -p app-db up -d && cd $t/work/app && docker compose up -d" app app-db)" "app app-db "
+reset; check "a stack started by a compose file only the shell can work out is held" \
+  "$(holds 'docker compose -f "$F" up -d' app)" "app "
+
 reset; PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=1 run $$ ": emulator -avd test_pixel; sleep 30$$" >/dev/null
 check "an emulator that never boots is ended with its launch" "$(pgrep -f "sleep 30$$" || echo gone)" gone
 
 reset; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-5554"
-PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=5 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel" >/dev/null
+PATH="$t/bin:$PATH" launch test_pixel "emulator emulator-5554"
 check "an emulator booted under the name of one taken down earlier counts its time from the new boot" \
   "$([ "$(cat "$t/held.devices/emulator_emulator-5554")" -gt 100 ] && echo new || echo old)" new
+touch "$t/stop"; wait $launch
 
 reset; echo "emulator emulator-5554" > "$t/stacks"; mkdir -p "$t/held"; echo "emulator emulator-5554" > "$t/held/$other"
 check "another session's emu kill is refused while the emulator is held" "$(run $$ "adb -s emulator-5554 emu kill")" 4
@@ -152,9 +253,16 @@ reset; hold $other "simulator $sim" 100; past $sim 100
 IOS_DEVICE=$sim node -e 'setTimeout(() => {}, 300000)' & user=$!
 out=$(HEAVY_SESSION=$$ PATH="$t/down:$PATH" bash "$here/heavy-run.sh" ": xcrun simctl boot C" 2>&1; echo "exit $?")
 check "a device a run names in its environment is not taken down, however long it has been up" "$(tail -1 <<<"$out") $(up $sim)" "exit 3 1"
-check "the waiting device says what uses the one past the limit" \
-  "$(grep -c "^heavy-run: waiting\..*simulator $sim is past the 60-minute device limit, and stays up while pid $user (node) uses it" <<<"$out")" 1
+check "the waiting device says what uses the one that is up" \
+  "$(grep -c "^heavy-run: waiting\..*simulator $sim stays up while pid $user (node) uses it" <<<"$out")" 1
 kill $user
+check "a device whose run just ended stays up for the limit" "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "3 1"
+
+for minutes in 14 16; do
+  reset; hold $other "simulator $sim" 100; past $sim $(($(date +%s) - minutes * 60))
+  check "an idle device up $minutes minutes $([ $minutes = 14 ] && echo stays || echo gives way)" \
+    "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "$([ $minutes = 14 ] && echo 3 1 || echo 0 0)"
+done
 
 reset; hold $other "simulator $sim" 100; past $sim 100
 perl -e 'sleep 300' -- --device $sim & user=$!
@@ -270,6 +378,15 @@ reset; rm -f "$t/ran"; out=$(probed "$t/probe" "touch $t/ran")
 check "a hung probe ends the run with exit 5" "$(tail -1 <<<"$out")" "exit 5"
 check "a hung probe is named" "$(grep -c "probe failed: 'xcrun simctl list devices booted' ran past 1s" <<<"$out")" 1
 check "a hung probe leaves the command unstarted" "$(ran)" unstarted
+
+# A docker that never answers, beside a simctl and an adb that do.
+mkdir -p "$t/nodocker"; cp "$t/late/adb" "$t/late/xcrun" "$t/nodocker/"; printf '#!/bin/bash\nexec sleep 5\n' > "$t/nodocker/docker"; chmod +x "$t/nodocker/docker"
+reset; rm -f "$t/ran"; mkdir -p "$t/held"; echo proj-a > "$t/held/$other"
+check "a device starts while Docker does not answer" "$(probed "$t/nodocker" "touch $t/ran; : xcrun simctl boot A" | tail -1) $(ran)" "exit 0 ran"
+check "a stack on record stays on record through a device start" "$(cat "$t/held/$other")" proj-a
+reset; rm -f "$t/ran"
+check "a stack does not start while Docker does not answer" \
+  "$(probed "$t/nodocker" "touch $t/ran; : docker compose up -d; : xcrun simctl boot A" | tail -1) $(ran)" "exit 5 unstarted"
 
 reset; rm -f "$t/ran"
 check "a take-down is not run while a probe hangs" "$(probed "$t/probe" "touch $t/ran; : xcrun simctl shutdown A" | tail -1) $(ran)" "exit 5 unstarted"
