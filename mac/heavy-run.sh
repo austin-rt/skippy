@@ -1,5 +1,5 @@
 #!/bin/bash
-# heavy-run.sh [--check] <command...>
+# heavy-run.sh [--check [--rerun]] <command...>
 # Runs one heavy command (an install, a build, an image or a stack) when the Mac has room: it waits until the load
 # check says OK and no other heavy command is running, runs the command, and frees the lock. One command at a time on
 # the Mac. Waiters take the slot in the order they arrived, the earliest one the rules let run first. Exits with the
@@ -9,6 +9,10 @@
 # so the next check reads a load that includes this one. Any number run together while the Mac has room. Check waiters
 # go in the order they arrived, and only the earliest runs the load check, every 10 seconds. heavy-gate.py sends check
 # runs here.
+# With --check --rerun, the check is safe to start again (a test runner, a site build). It runs under time-limit.sh and
+# is recorded in $lock.reruns. Once a minute, the heavy-run.sh whose run is the newest recorded reads the load check, and
+# after two OVER in a row stops its own run, logs it in ~/Library/Logs/heavy-run.log and waits for room again as a new
+# arrival. A run is stopped twice at most, then runs to its end, and the exit status is its last run's.
 # A stack started detached (`docker compose ... up -d`) or a simulator booted (`xcrun simctl boot`, `expo run:ios`)
 # stays recorded as held by the Claude session that started it, until that session takes it down through here
 # (`docker compose ... down` or `stop`, `xcrun simctl shutdown`) or ends. What another session starts meanwhile is not
@@ -24,14 +28,18 @@
 # run_in_background and end it with TaskStop or `adb -s <serial> emu kill`.
 # Each probe (docker, xcrun simctl, adb, the load check) runs under time-limit.sh. One that runs past HEAVY_PROBE_SECONDS
 # is named on stderr, and the run ends with exit 5 before its command starts.
-check=; [ "${1:-}" = --check ] && { check=1; shift; }
-[ $# -gt 0 ] || { echo "usage: heavy-run.sh [--check] <command...>"; exit 1; }
+check=; rerun=
+[ "${1:-}" = --check ] && { check=1; shift; [ "${1:-}" = --rerun ] && { rerun=1; shift; }; }
+[ $# -gt 0 ] || { echo "usage: heavy-run.sh [--check [--rerun]] <command...>"; exit 1; }
 lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOAD, HEAVY_SESSION, HEAVY_STACKS,
 held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_CHECK_HOLD and HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
 load=${HEAVY_LOAD:-~/.claude/skills/team-system/scripts/load.sh}
 wait_s=${HEAVY_WAIT:-30}
+reruns=$lock.reruns                            # one record per --rerun run that can still be stopped: <start time>-<pid>
 if [ -n "$check" ]; then lock=$lock.check; wait_s=${HEAVY_WAIT:-10}; fi
 hold_s=${HEAVY_CHECK_HOLD:-15}
+every_s=${HEAVY_RERUN_EVERY:-60}               # HEAVY_RERUN_EVERY and HEAVY_LOG are for heavy-run.test.sh too
+log=${HEAVY_LOG:-~/Library/Logs/heavy-run.log}
 probe_s=${HEAVY_PROBE_SECONDS:-60}
 limit=$(dirname "$0")/time-limit.sh
 PATH=$PATH:${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools  # a Claude Bash call's PATH often lacks adb
@@ -109,7 +117,7 @@ clear_queue() {
 enqueue() {
   ticket=$waiting/$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
   printf '%s %s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" > "$ticket"
-  trap 'rm -f "$ticket"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
+  trap 'rm -f "$ticket"; [ -n "${record:-}" ] && rm -f "$record" "$record.handle"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
 }
 take_lock() {
   local rc=1; guard
@@ -118,21 +126,57 @@ take_lock() {
 }
 
 tree() { local c; for c in $(pgrep -P "$1"); do tree "$c"; done; echo "$1"; }
+# The newest --rerun run still going, once the records of runs whose heavy-run.sh ended are cleared.
+newest_rerun() {
+  local f n=
+  for f in "$reruns"/*; do
+    [ -f "$f" ] && [[ $f != *.handle ]] || continue
+    [ "$(started "${f##*-}")" = "$(sed -n 2p "$f")" ] || { rm -f "$f" "$f.handle"; continue; }
+    n=$f
+  done
+  echo "$n"
+}
+# One line in the log, with the command's first word past any variable assignment, since the rest can carry a secret.
+note() {
+  local w words; read -ra words <<<"$cmd"
+  for w in "${words[@]}"; do [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break; done
+  mkdir -p "$(dirname "$log")"; echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $w (session $me): $2" >> "$log"
+}
 # A check run starts as this script's child, so ending its whole task with TaskStop ends the command, and ending this
-# script alone ends the command and every process it started, such as each side of a pipe.
+# script alone ends the command and every process it started, such as each side of a pipe. A --rerun run stopped twice
+# or fewer is recorded, and the newest recorded one stops itself after two OVER readings in a row, into $stopped.
 run_check() {
-  local child s=0
-  bash -c "$cmd" <&0 & child=$!
+  local child s=0 over=0 v rc
+  stopped=; record=
+  if [ -n "$rerun" ] && [ "$stops" -lt 2 ]; then
+    mkdir -p "$reruns"; record=$reruns/$(perl -MTime::HiRes=time -e 'printf "%.6f", time')-$$
+    # Written whole and then moved in, so another run never reads it half written and clears it as ended.
+    printf '%s\n%s\n%s\n' "$me" "$(started $$)" "${cmd//$'\n'/ }" > "$reruns/.new-$$" && mv "$reruns/.new-$$" "$record"
+    TIME_LIMIT_PIDFILE=$record.handle bash "$limit" "${HEAVY_RERUN_LIMIT:-86400}" bash -c "$cmd" <&0 & child=$!
+  else
+    bash -c "$cmd" <&0 & child=$!
+  fi
   trap 'kill $(tree "$child") 2>/dev/null; exit 143' TERM
   trap 'kill $(tree "$child") 2>/dev/null; exit 130' INT
   trap 'kill $(tree "$child") 2>/dev/null; exit 129' HUP
-  while [ $s -lt "$hold_s" ] && kill -0 "$child" 2>/dev/null; do sleep 1; s=$((s + 1)); done
+  while kill -0 "$child" 2>/dev/null && { [ -n "$record" ] || [ $s -lt "$hold_s" ]; }; do
+    sleep 1; s=$((s + 1))
+    [ $s = "$hold_s" ] && { guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard; }
+    [ -n "$record" ] && [ $((s % every_s)) = 0 ] || continue
+    [ "$(newest_rerun)" = "$record" ] || { over=0; continue; }
+    v=$(limited bash "$load" --top 0); v=${v%%$'\n'*}
+    if [ "${v%%:*}" = OVER ]; then over=$((over + 1)); else over=0; fi
+    [ $over -ge 2 ] && bash "$limit" stop "$record.handle" 2>/dev/null && { stopped=$v; break; }
+  done
   guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard
-  wait "$child"
+  wait "$child"; rc=$?
+  [ -n "$record" ] && rm -f "$record" "$record.handle"; record=
+  return $rc
 }
-if [ -n "$check" ]; then
+# Waits for its turn and an OK load, and returns holding the check lock, or ends the run.
+await_check() {
+  local i=0 told= first pause
   enqueue
-  i=0; told=
   while :; do
     clear_queue
     for first in "$waiting"/*; do break; done
@@ -143,7 +187,7 @@ if [ -n "$check" ]; then
       if [ "${verdict%%:*}" = OK ] && take_lock; then
         rm -f "$ticket"
         echo "heavy-run: go ($verdict)"
-        run_check; exit $?
+        return
       fi
       [ $((i % 20)) = 1 ] && echo "heavy-run: waiting. $verdict"
       pause=$wait_s
@@ -156,6 +200,17 @@ if [ -n "$check" ]; then
   done
   echo "heavy-run: gave up waiting. ${verdict:-An earlier check goes first}"
   exit 3
+}
+if [ -n "$check" ]; then
+  stops=0
+  while :; do
+    await_check
+    [ "$stops" -gt 0 ] && note restarted "$verdict"
+    run_check; rc=$?
+    [ -n "$stopped" ] || exit $rc
+    stops=$((stops + 1)); note stopped "$stopped"
+    echo "heavy-run: stopped at OVER ($stopped). It starts again from the beginning once there is room."
+  done
 fi
 
 compose_call='(docker[[:space:]]+compose|docker-compose)([[:space:]]|$)'

@@ -31,6 +31,99 @@ def checked(command):
     return "%s --check %s" % (WRAPPER, shlex.quote(command))
 
 
+def rerun(command):
+    return "%s --check --rerun %s" % (WRAPPER, shlex.quote(command))
+
+
+class OnlyChecksSafeToStartAgainGetRerun(unittest.TestCase):
+    def test_pnpm_exec_vitest(self):
+        self.assertEqual(reaches("pnpm exec vitest run"), rerun("pnpm exec vitest run"))
+
+    def test_npm_run_test(self):
+        self.assertEqual(reaches("npm run test"), rerun("npm run test"))
+
+    def test_assignment_and_redirect(self):
+        self.assertEqual(reaches("CI=1 npx vitest run > out.txt 2>&1"), rerun("CI=1 npx vitest run > out.txt 2>&1"))
+
+    def test_jest(self):
+        self.assertEqual(reaches("npx jest"), rerun("npx jest"))
+
+    def test_pnpm_site_build(self):
+        self.assertEqual(reaches("pnpm vite build"), rerun("pnpm vite build"))
+
+    def test_after_cd(self):
+        self.assertEqual(reaches("cd web && pnpm test"), "cd web && " + rerun("pnpm test"))
+
+    def test_a_pipe_is_run_whole(self):
+        self.assertEqual(reaches("npx vitest run | tail -5"), checked("npx vitest run | tail -5"))
+
+    def test_a_runner_around_it(self):
+        self.assertEqual(reaches("time-limit.sh 300 npx vitest run"), checked("time-limit.sh 300 npx vitest run"))
+
+    def test_a_nested_line(self):
+        self.assertEqual(reaches("D=src; npx vitest run $D"), checked("D=src; npx vitest run $D"))
+
+    def test_playwright(self):
+        self.assertEqual(reaches("npx playwright test"), checked("npx playwright test"))
+
+    def test_a_named_test_script(self):
+        self.assertEqual(reaches("npm run test:e2e"), checked("npm run test:e2e"))
+
+    def test_a_package_build_script(self):
+        self.assertEqual(reaches("npm run build"), checked("npm run build"))
+
+    def test_a_site_builder_dev_server_is_no_check(self):
+        self.assertEqual(reaches("npx vite"), "npx vite")
+
+    def test_pnpm_exec_node_test(self):
+        self.assertEqual(reaches("pnpm exec node --test a.js"), rerun("pnpm exec node --test a.js"))
+
+    def test_node_test_after_an_import(self):
+        self.assertEqual(reaches("node --import tsx --test a.ts"), rerun("node --import tsx --test a.ts"))
+
+    def test_node_test_as_a_script_argument(self):
+        self.assertEqual(reaches("node app.js --test"), checked("node app.js --test"))
+
+    def test_c8_around_vitest(self):
+        self.assertEqual(reaches("c8 vitest run"), rerun("c8 vitest run"))
+
+    def test_c8_around_playwright(self):
+        self.assertEqual(reaches("npx c8 playwright test"), checked("npx c8 playwright test"))
+
+    def test_c8_around_a_script(self):
+        self.assertEqual(reaches("c8 bash e2e.sh"), checked("c8 bash e2e.sh"))
+
+    def test_a_line_read_as_one(self):
+        self.assertEqual(reaches("npx vitest run && (cd web && ls)"), checked("npx vitest run && (cd web && ls)"))
+
+    def test_rerun_written_by_hand_is_taken_off(self):
+        self.assertEqual(reaches("heavy-run.sh --rerun npm test"), "heavy-run.sh --check npm test")
+
+    def test_rerun_written_by_hand_on_a_heavy_command(self):
+        self.assertEqual(reaches("heavy-run.sh --check --rerun 'npm ci'"), "heavy-run.sh 'npm ci'")
+
+    def test_rerun_written_by_hand_on_a_phone_run(self):
+        self.assertEqual(reaches("heavy-run.sh --check --rerun phone-run.sh flows"), "heavy-run.sh --check phone-run.sh flows")
+
+    def test_a_phone_run_wrapped_by_hand_stays(self):
+        self.assertEqual(reaches("heavy-run.sh phone-run.sh flows"), "heavy-run.sh phone-run.sh flows")
+
+    def test_browser_python(self):
+        self.assertEqual(reaches("~/.local/bin/browser-python flows.py"), checked("~/.local/bin/browser-python flows.py"))
+
+    def test_make_target(self):
+        self.assertEqual(reaches("make e2e-coverage"), checked("make e2e-coverage"))
+
+    def test_a_call_wrapped_by_hand(self):
+        command = "bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check npx vitest run"
+        self.assertEqual(reaches(command), command)
+
+    def test_a_script_handed_to_heavy_run_with_both_flags_is_still_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "run.sh").write_text("bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check --rerun npx vitest run\n")
+            self.assertEqual(reaches("bash run.sh", d), checked("bash run.sh"))
+
+
 class HeavyCommandsGoThroughHeavyRun(unittest.TestCase):
     def test_compose_up(self):
         self.assertEqual(reaches("docker compose -f stack.yml up -d"), through_heavy_run("docker compose -f stack.yml up -d"))
@@ -166,7 +259,7 @@ class LightCommandsRunAsTheyAre(unittest.TestCase):
 
 class ChecksGoThroughHeavyRunCheck(unittest.TestCase):
     def test_vitest(self):
-        self.assertEqual(reaches("npx vitest run src"), checked("npx vitest run src"))
+        self.assertEqual(reaches("npx vitest run src"), rerun("npx vitest run src"))
 
     def test_jest_inside_time_limit(self):
         command = "~/.claude/skills/team-system/scripts/time-limit.sh 900 npx jest src/api"
@@ -179,13 +272,13 @@ class ChecksGoThroughHeavyRunCheck(unittest.TestCase):
         self.assertEqual(reaches("pnpm exec playwright test"), checked("pnpm exec playwright test"))
 
     def test_node_test(self):
-        self.assertEqual(reaches("node --test infra/a.test.ts"), checked("node --test infra/a.test.ts"))
+        self.assertEqual(reaches("node --test infra/a.test.ts"), rerun("node --test infra/a.test.ts"))
 
     def test_c8(self):
-        self.assertEqual(reaches("npx c8 node --test"), checked("npx c8 node --test"))
+        self.assertEqual(reaches("npx c8 node --test"), rerun("npx c8 node --test"))
 
     def test_npm_test(self):
-        self.assertEqual(reaches("npm test"), checked("npm test"))
+        self.assertEqual(reaches("npm test"), rerun("npm test"))
 
     def test_npm_run_of_a_test_script(self):
         self.assertEqual(reaches("npm run -s test:coverage"), checked("npm run -s test:coverage"))
@@ -197,25 +290,25 @@ class ChecksGoThroughHeavyRunCheck(unittest.TestCase):
         self.assertEqual(reaches("pnpm e2e"), checked("pnpm e2e"))
 
     def test_pnpm_script_after_a_filter(self):
-        self.assertEqual(reaches("pnpm --filter web test"), checked("pnpm --filter web test"))
+        self.assertEqual(reaches("pnpm --filter web test"), rerun("pnpm --filter web test"))
 
     def test_yarn_binary(self):
-        self.assertEqual(reaches("yarn vitest"), checked("yarn vitest"))
+        self.assertEqual(reaches("yarn vitest"), rerun("yarn vitest"))
 
     def test_yarn_workspace_test(self):
-        self.assertEqual(reaches("yarn workspace web-app test"), checked("yarn workspace web-app test"))
+        self.assertEqual(reaches("yarn workspace web-app test"), rerun("yarn workspace web-app test"))
 
     def test_yarn_workspaces_foreach_run_test(self):
         self.assertEqual(reaches("yarn workspaces foreach -A run test"), checked("yarn workspaces foreach -A run test"))
 
     def test_corepack_pnpm_test(self):
-        self.assertEqual(reaches("corepack pnpm test"), checked("corepack pnpm test"))
+        self.assertEqual(reaches("corepack pnpm test"), rerun("corepack pnpm test"))
 
     def test_site_build(self):
-        self.assertEqual(reaches("npx astro build"), checked("npx astro build"))
+        self.assertEqual(reaches("npx astro build"), rerun("npx astro build"))
 
     def test_storybook_build(self):
-        self.assertEqual(reaches("storybook build"), checked("storybook build"))
+        self.assertEqual(reaches("storybook build"), rerun("storybook build"))
 
     def test_make_test_target(self):
         self.assertEqual(reaches("make e2e-coverage"), checked("make e2e-coverage"))
@@ -228,7 +321,7 @@ class ChecksGoThroughHeavyRunCheck(unittest.TestCase):
         self.assertEqual(reaches(command), checked(command))
 
     def test_only_the_check_of_a_line_waits(self):
-        self.assertEqual(reaches("npx eslint src && npx vitest run"), "npx eslint src && " + checked("npx vitest run"))
+        self.assertEqual(reaches("npx eslint src && npx vitest run"), "npx eslint src && " + rerun("npx vitest run"))
 
 
 def script(text, name="run.sh"):

@@ -479,4 +479,67 @@ until [ "$(checktickets)" = 1 ]; do sleep 0.1; done
 kill -TERM $waiter; wait $waiter; status=$?; sleep 1.5
 check "ending a waiting check leaves no ticket and never starts its command" "$status $(checktickets) $(ran)" "143 0 unstarted"
 
+# --rerun: the newest recorded run reads the load every HEAVY_RERUN_EVERY seconds and stops itself after two OVER.
+export HEAVY_LOG=$t/log HEAVY_CHECK_HOLD=1
+reset() { rm -rf "$t/lock" "$t/lock.reruns" "$t/lock.check" "$t/lock.check.waiting" "$t/held" "$t/held.since" "$t/held.devices"
+  : > "$t/stacks"; : > "$t/log"; : > "$t/starts"; load OK; }
+# A load check that gives the verdicts in $1, one per reading, and the last one from then on.
+sequence() { printf '%s\n' $1 > "$t/seq"; : > "$t/reads"
+  printf '#!/bin/bash\necho r >> %s/reads; v=$(sed -n "$(wc -l < %s/reads | tr -d " ")p" %s/seq); echo "${v:-$(tail -1 %s/seq)}: test"\n' \
+    "$t" "$t" "$t" "$t" > "$t/load.sh"; }
+rrun() { HEAVY_WAIT=${WAIT:-1} HEAVY_RERUN_EVERY=${EVERY:-1} HEAVY_SESSION=$1 bash "$here/heavy-run.sh" --check --rerun "${@:2}"; }
+starts() { grep -c "^$1$" "$t/starts"; }
+within() { local n=0; until eval "$2"; do sleep 0.1; n=$((n + 1)); [ $n -ge $(($1 * 10)) ] && return 1; done; }
+
+reset
+EVERY=2 rrun $other "echo a >> $t/starts; perl -e 'sleep 25' -- older-$$; echo older done" > "$t/a.out" 2>&1 & a=$!
+within 10 '[ "$(starts a)" = 1 ]'; sleep 1.5
+EVERY=2 rrun $$ "echo b >> $t/starts; perl -e 'sleep 8' -- newer-$$; echo newer done" > "$t/b.out" 2>&1 & b=$!
+within 10 '[ "$(starts b)" = 1 ]'; load OVER
+within 15 'grep -q stopped "$t/log"'; load OK
+check "at OVER the newest run stops, the older goes on, and the log names the one stopped" \
+  "$(pgrep -f "^perl.*newer-$$" >/dev/null && echo left || echo gone) $(pgrep -f "^perl.*older-$$" >/dev/null && echo running || echo ended) $(grep -c "stopped echo (session $$): OVER: test" "$t/log")" \
+  "gone running 1"
+wait $b; bstatus=$?; wait $a; astatus=$?
+check "the stopped run starts again once there is room and ends as an undisturbed run does" \
+  "$bstatus $(starts b) $(grep -c '^newer done$' "$t/b.out") $(grep -c "restarted echo (session $$): OK: test" "$t/log") $astatus $(starts a)" "0 2 1 1 0 1"
+check "the stopped run's output says it stopped and starts again" \
+  "$(grep -c '^heavy-run: stopped at OVER (OVER: test). It starts again from the beginning once there is room.$' "$t/b.out")" 1
+
+reset; sequence "OK OVER OK OVER OK OVER OK OVER OK"
+check "an OVER reading between two OK ones stops nothing" \
+  "$(rrun $$ "echo c >> $t/starts; sleep 5" >/dev/null 2>&1; echo $?) $(starts c) $(wc -l < "$t/log" | tr -d ' ')" "0 1 0"
+
+reset; sequence "OK OVER OVER OK OVER OVER OK OVER"
+check "a run stopped twice finishes on its third start with the load still OVER" \
+  "$(rrun $$ "echo d >> $t/starts; sleep 4; exit 6" >/dev/null 2>&1; echo $?) $(starts d) $(grep -c stopped "$t/log")" "6 3 2"
+
+reset; sequence "OK OVER"
+check "a check without --rerun is never stopped" \
+  "$(HEAVY_WAIT=1 HEAVY_RERUN_EVERY=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "echo e >> $t/starts; sleep 4" >/dev/null 2>&1; echo $?) $(starts e) $(wc -l < "$t/log" | tr -d ' ') $(ls "$t/lock.reruns" 2>/dev/null | wc -l | tr -d ' ')" "0 1 0 0"
+
+reset; sequence "OK OVER"; mkdir -p "$t/lock.reruns"; printf '%s\n%s\n' $other "Thu Jan  1 00:00:00 1970" > "$t/lock.reruns/9999999999.000000-999999"
+check "a record whose heavy-run.sh ended is cleared, and a stopped run that cannot wait gives up" \
+  "$(WAIT=0 rrun $$ "echo f >> $t/starts; sleep 6" >/dev/null 2>&1; echo $?) $(starts f) $(grep -c stopped "$t/log") $(ls "$t/lock.reruns" | wc -l | tr -d ' ')" "3 1 1 0"
+
+reset; sequence "OK OVER"
+check "a stopped run leaves no process behind, its children included" \
+  "$(WAIT=0 rrun $$ "perl -e 'sleep 60' -- child-$$ & perl -e 'sleep 60' -- main-$$" >/dev/null 2>&1; echo $?) $(pgrep -f "^perl.*(child|main)-$$" | wc -l | tr -d ' ')" "3 0"
+
+reset
+HEAVY_WAIT=1 HEAVY_RERUN_EVERY=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check --rerun "touch $t/started; perl -e 'sleep 300' -- rerun-run-$$ | cat" >/dev/null 2>&1 & running=$!
+within 10 '[ -e "$t/started" ]'; kill -TERM $running; wait $running; status=$?; sleep 2.5
+check "ending a running --rerun check ends its command and leaves no record" \
+  "$status $(pgrep -f "^perl.*rerun-run-$$" >/dev/null && echo left || echo gone) $(find "$t/lock.reruns" -type f 2>/dev/null | wc -l | tr -d ' ')" "143 gone 0"
+
+reset; sequence "OK OVER OVER OVER"
+HEAVY_WAIT=1 HEAVY_RERUN_EVERY=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check --rerun "echo g >> $t/starts; perl -e 'sleep 300' -- stopped-run-$$" >/dev/null 2>&1 & running=$!
+within 15 'grep -q stopped "$t/log"'; kill -TERM $running; wait $running; status=$?
+check "ending a stopped --rerun check while it waits again leaves no process, ticket or record" \
+  "$status $(pgrep -f "^perl.*stopped-run-$$" >/dev/null && echo left || echo gone) $(find "$t/lock.reruns" "$t/lock.check.waiting" -type f | wc -l | tr -d ' ')" "143 gone 0"
+
+reset; sequence "OK OVER OVER OK"
+check "the log carries the command's first word past its variables, never its other words" \
+  "$(rrun $$ "TOKEN=secret-$$ sleep 3" >/dev/null 2>&1; echo $?) $(grep -c "stopped sleep (session $$)" "$t/log") $(grep -c "secret-$$" "$t/log")" "0 1 0"
+
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

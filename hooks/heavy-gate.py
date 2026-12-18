@@ -5,7 +5,9 @@ Installs, builds, images, stacks and devices (npm ci, docker build, make build a
 files and fill the Mac every session shares, so they go through heavy-run.sh, which runs one at a time once the load
 check says OK. Check runs (a test runner, a site build, a browser, or a script that runs one) take every core for
 minutes, so they go through `heavy-run.sh --check`, which waits for the same OK but starts any number of them beside
-each other and beside a build. Everything else (lint, tsc, git, gh) runs at once.
+each other and beside a build. A check that stands alone and is safe to start again (a test runner that stays on the
+Mac, a site build) also gets --rerun, so heavy-run.sh can stop it once the Mac reads OVER and start it again with room.
+Everything else (lint, tsc, git, gh) runs at once.
 
 This hook alone decides what is heavy and what is a check, command by command: a bare heavy command goes through
 heavy-run.sh, a bare check through heavy-run.sh --check, and a heavy-run.sh call is never taken away, only given --check
@@ -28,9 +30,10 @@ from shell_words import (ASSIGNMENT, KEYWORDS, RUNNERS, SHELLS, blank_quotes, co
 
 WRAPPER = "~/.claude/skills/team-system/scripts/heavy-run.sh"
 CHECK = "--check"
+RERUN = "--rerun"
 HEAVY, CHECKED, PHONE = "heavy", "check", "phone"
-# A heavy-run.sh word, and the --check after it when there is one.
-INVOCATION = re.compile(r"(?<!\S)(\S*heavy-run\.sh)(\s+--check)?(?!\S)")
+# A heavy-run.sh word, and the --check and --rerun after it when there are any.
+INVOCATION = re.compile(r"(?<!\S)(\S*heavy-run\.sh)((?:\s+--(?:check|rerun))*)(?!\S)")
 # Where one command ends and the next starts: && || ; a newline, or a lone & (not the & of >&, &> or |&).
 SEPARATOR = re.compile(r"&&|\|\||;|\n|(?<![>&|])&(?![>&])")
 # The same inside a line read as one, where a pipe, a bracket or a backtick also ends a command.
@@ -63,6 +66,7 @@ MAKE_TARGETS = ("test", "check", "e2e", "coverage", "export")
 CHECK_TOOLS = TEST_RUNNERS | SITE_BUILDERS | PACKAGE_MANAGERS | PACKAGE_RUNNERS | {"playwright", "make"}
 # A package manager's options that take the next word as their value, so that word is not its command.
 VALUE_OPTIONS = {"--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "-w", "--workspace"}
+NODE_VALUE_OPTIONS = {"--import", "--require", "-r", "--loader", "--experimental-loader", "--conditions", "-C"}
 INTERPRETER = re.compile(r"(?:bash|sh|zsh|python[\d.]*|node|tsx)")
 # What makes Python or JavaScript code a check: it imports Camoufox or Playwright, or it hands a check command to a call
 # that runs one: subprocess.run("npx vitest run"), spawn("pnpm", ["test"]), execSync(`npm run e2e`), $`pnpm test`. A
@@ -187,6 +191,53 @@ def is_check(name, args, cwd, depth):
     return None
 
 
+def reruns(name, args):
+    """Whether this check is safe to stop and start again: a test runner that stays on the Mac or a site build. A
+    script, a browser or a Playwright run may be part way through changing dev or a file, so it never is."""
+    plain = operands(args)
+    first = plain[0] if plain else ""
+    if name in ("vitest", "jest"):
+        return True
+    if name == "c8":  # c8 runs the command after its options: c8 vitest, c8 node --test
+        return bool(first) and reruns(os.path.basename(first), after(args, first))
+    if name == "node":  # --test before the file: in `node app.js --test` it is the script's own argument
+        skip = False
+        for arg in args:
+            if skip:
+                skip = False
+            elif arg == "--test":
+                return True
+            elif arg in NODE_VALUE_OPTIONS:
+                skip = True
+            elif not arg.startswith("-"):
+                return False
+        return False
+    if name in SITE_BUILDERS:
+        return first == "build"
+    if name in PACKAGE_RUNNERS:
+        return bool(first) and reruns(os.path.basename(first), after(args, first))
+    if name in PACKAGE_MANAGERS:
+        if name == "yarn" and first == "workspace" and len(plain) > 2:
+            return reruns(name, after(args, plain[1]))
+        if first in ("exec", "dlx", "x") and len(plain) > 1:
+            return reruns(os.path.basename(plain[1]), after(args, plain[1]))
+        if first in ("run", "run-script"):
+            return plain[1:2] == ["test"]
+        if name != "npm" and first in {"vitest", "jest", "c8"} | SITE_BUILDERS:
+            return reruns(first, after(args, first))
+        return first == "test"
+    return False
+
+
+def rerunnable(text, masked):
+    """Whether this command, standing alone with no pipe and no runner around it, is a check safe to start again."""
+    words = next(commands(text), [])
+    j = 0
+    while j < len(words) and ASSIGNMENT.match(words[j]):
+        j += 1
+    return "|" not in masked and j < len(words) and reruns(os.path.basename(words[j]), words[j + 1:])
+
+
 def script_kind(name, args, cwd, depth):
     """What the code an interpreter runs, from its -c or -e option, a heredoc or a script file, does: PHONE when it
     runs phone-run.sh, CHECKED when it runs a check or drives a browser. Only the script the line runs is read, not the
@@ -270,7 +321,9 @@ def checks(command, cwd, depth=0):
                 return PHONE
             if name == "heavy-run.sh":  # in a script: what its command is
                 rest = words[j + 1:]
-                kind = checks(" ".join(rest[1:] if rest[:1] == [CHECK] else rest), cwd, depth)
+                while rest[:1] in ([CHECK], [RERUN]):
+                    rest = rest[1:]
+                kind = checks(" ".join(rest), cwd, depth)
             elif "/" in words[j] and name not in CHECK_TOOLS and not INTERPRETER.fullmatch(name):  # a script run by its path
                 kind = script_kind(name, [words[j]] + words[j + 1:], cwd, depth)
             else:
@@ -312,8 +365,9 @@ def keeps_state(command):
     return False
 
 
-def wrapped(command, check):
-    return "bash %s%s %s" % (WRAPPER, " " + CHECK if check else "", shlex.quote(command))
+def wrapped(command, check, rerun=False):
+    flags = (" " + CHECK if check else "") + (" " + RERUN if rerun else "")
+    return "bash %s%s %s" % (WRAPPER, flags, shlex.quote(command))
 
 
 def joined(text):
@@ -326,7 +380,8 @@ def joined(text):
 
 def rechecked(text, masked, cwd):
     """The text with each heavy-run.sh call given --check when its command is not heavy, and that flag taken off when
-    it is, and the text with those calls taken out. A call whose command runs phone-run.sh stays as it is."""
+    it is, and the text with those calls taken out. --rerun is always taken off. A call whose command runs phone-run.sh
+    otherwise stays as it is."""
     out, rest, last, kept = [], [], 0, 0
     for found in INVOCATION.finditer(masked):
         start = max((m.end() for m in BOUNDARY.finditer(masked, 0, found.start())), default=0)
@@ -335,21 +390,28 @@ def rechecked(text, masked, cwd):
         stop = next((m.start() for m in BOUNDARY.finditer(masked, found.end())), len(text))
         rest.append(text[kept:max(start, kept)])
         kept = max(stop, kept)
-        inner = kind(joined(text[found.end():stop]), cwd)
+        inner, flags = kind(joined(text[found.end():stop]), cwd), found.group(2).split()
         if inner == PHONE:
-            continue
-        out += [text[last:found.start()], found.group(1) + ("" if inner == HEAVY else " " + CHECK)]
+            if RERUN not in flags:
+                continue
+            call = found.group(1) + (" " + CHECK if CHECK in flags else "")
+        else:  # --rerun is the hook's alone: a call wrapped by hand may be part way through changing something
+            call = found.group(1) + ("" if inner == HEAVY else " " + CHECK)
+        out += [text[last:found.start()], call]
         last = found.end()
     return "".join(out) + text[last:], "".join(rest) + text[kept:]
 
 
-def routed_one(text, masked, cwd):
+def routed_one(text, masked, cwd, alone=False):
     """One command, or a line read as one, as it should run. A heavy-run.sh call keeps it, with --check as its command
     needs. Otherwise a heavy command goes through heavy-run.sh and a check through heavy-run.sh --check, the spaces
     around it where they were, and anything else, a phone run included, as it is. A line read as one that holds both a
-    heavy-run.sh call and a bare check goes to heavy-run.sh --check whole, so the check waits too."""
+    heavy-run.sh call and a bare check goes to heavy-run.sh --check whole, so the check waits too. A check that is a
+    command of its own (alone) and safe to start again also gets --rerun, so heavy-run.sh may stop it at OVER."""
+    rerun = False
     if next(handed(text), None) is None:
         found = kind(text, cwd)
+        rerun = alone and found == CHECKED and rerunnable(text, masked)
     else:
         text, rest = rechecked(text, masked, cwd)
         found = CHECKED if kind(rest, cwd) == CHECKED else None
@@ -357,7 +419,7 @@ def routed_one(text, masked, cwd):
     if found not in (HEAVY, CHECKED) or not body:
         return text
     start = text.index(body)
-    return text[:start] + wrapped(body, found == CHECKED) + text[start + len(body):]
+    return text[:start] + wrapped(body, found == CHECKED, rerun) + text[start + len(body):]
 
 
 def routed(command, cwd):
@@ -370,10 +432,10 @@ def routed(command, cwd):
     out, start = [], 0
     for sep in SEPARATOR.finditer(masked):
         piece = command[start:sep.start()]
-        out += [routed_one(piece, masked[start:sep.start()], cwd), sep.group()]
+        out += [routed_one(piece, masked[start:sep.start()], cwd, alone=True), sep.group()]
         cwd = moved(next(commands(piece), []), cwd)
         start = sep.end()
-    out.append(routed_one(command[start:], masked[start:], cwd))
+    out.append(routed_one(command[start:], masked[start:], cwd, alone=True))
     return "".join(out)
 
 
