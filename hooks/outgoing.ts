@@ -41,7 +41,7 @@ const READS = new Set(['cd', 'pwd', 'echo', 'printf', 'true', 'test', '[', '[[',
   'date']);
 // git options and environment that point it at a repository other than the folder it runs in.
 const POINTS_ELSEWHERE = /^--(?:git-dir|work-tree)/u;
-const ELSEWHERE_ENVIRONMENT = /(?<![\w$])GIT_(?:DIR|WORK_TREE)=/u;
+const ELSEWHERE_ENVIRONMENT = /(?<!\w)GIT_(?:DIR|WORK_TREE)(?!\w)/u;
 
 /** The folder a git command runs in, after its -C options, the index of its subcommand in words, or -1, and whether
  * --git-dir or --work-tree points it at a repository other than the folder's. */
@@ -107,8 +107,8 @@ const ghSources = (words: Words, at: number, cwd: string): Source[] => [
 export function bashOutgoing(command: string, cwd: string): Outgoing {
   const sent: Outgoing = { commits: [], texts: [] };
   let indexChanged = false;
-  // Read inside quotes and heredoc bodies too, since bash runs an assignment in a shell string, eval or a quoted export.
-  const pointed = ELSEWHERE_ENVIRONMENT.test(command);
+  // Any mention counts, past quotes and escapes, since bash sets a variable in more ways than NAME= (read, printf -v, for).
+  const pointed = ELSEWHERE_ENVIRONMENT.test(command.replaceAll(/[\\'"]/gu, ''));
   for (const [words, folder] of inFolders(command, cwd)) {
     const at = commandIndex(words, new Set(['git', 'gh']));
     const name = path.basename(words[at] ?? '');
