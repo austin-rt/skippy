@@ -31,10 +31,19 @@ const XARGS_LONG_VALUE = new Set(['--arg-file', '--delimiter', '--max-args', '--
 const PARALLEL_JOBS = new Set(['-j', '--jobs', '-P', '--max-procs']);
 const PARALLEL_JOBS_JOINED = /^(?:-[jP]|--(?:jobs|max-procs)=)(.*)$/u;
 const CURL_PARALLEL = /^(?:--parallel|-[sSfLkvi]*Z[sSfLkvi]*)$/u;
-// An & that sends a command to the background, not part of &&, >&, &>, |& or an escaped \&.
-const BACKGROUND = /(?<![&>|<\\])&(?![&>])/gu;
-// Where a command starts: after a ;, a newline, a pipe, a ( or {, or an & that is no redirect.
-const SEPARATOR = /[;\n|({]|(?<![<>\\])&(?!>)/gu;
+// GNU parallel's options that take the next word as their value, and the words that start its inputs.
+const PARALLEL_VALUE = new Set(['-j', '--jobs', '-P', '--max-procs', '-N', '-n', '--max-args', '-L', '--max-lines', '-a',
+  '--arg-file', '-d', '--delimiter', '-I', '--replace', '-S', '--sshlogin', '--slf', '--sshloginfile', '--delay', '--timeout',
+  '--colsep', '-C', '--retries', '--halt', '--joblog', '--results', '--tmpdir', '--tagstring', '--workdir', '--wd', '-E',
+  '--eof', '--memfree', '--load']);
+const PARALLEL_INPUTS = /^::::?\+?$/u;
+// Where a job ends: a ;, a newline, or an & that sends it to the background, not part of &&, >&, &>, |& or an escaped \&.
+const JOB_END = /[;\n]|(?<![&>|<\\])&(?![&>])/gu;
+const AND_OR = /&&|\|\|/gu;
+// A job that ends a { } group, a ( ) subshell, a loop or an if or case.
+const CLOSES_COMPOUND = /^\s*(?:[})]|(?:done|fi|esac)(?![\w-]))/u;
+// NAME=value, which the line may use as $NAME.
+const ASSIGNMENT = /(?<![\w$])([A-Za-z_]\w*)=(\S+)/gu;
 // 2>&1 and &>, which the word splitter would cut into commands of their own.
 const REDIRECTS = /\d*>&\d+|&>/gu;
 // How a line runs calls at once, as the reason names it.
@@ -50,6 +59,11 @@ const REASON = (call: string, how: string): string =>
   + 'up its rate limit. Make the calls one at a time, in the smallest piece that answers the question: a filter, a count, '
   + 'one record by id, or the log that already holds the answer (AGENTS.md, Project context). If this call reaches no prod '
   + 'or vendor service, fix the match in hooks/parallel-prod-calls.ts in austin-rt/skippy.';
+
+interface Job {
+  text: string;
+  background: boolean;
+}
 
 const name = (word: string | undefined): string => path.basename(word ?? '');
 
@@ -98,11 +112,18 @@ function parallelJobs(args: Words): string {
   return jobs;
 }
 
-/** Whether GNU parallel runs a local tool: its words with its options and job count left out, read again as a command,
- * since its command is often one quoted word. */
+/** The command GNU parallel runs: the words after its own options and their values, up to its first ::: input. */
+function parallelCommand(args: Words): Words {
+  let at = 0;
+  while (args[at]?.startsWith('-') === true) at += PARALLEL_VALUE.has(String(args[at])) ? 2 : 1;
+  const inputs = args.findIndex((w, k) => k >= at && PARALLEL_INPUTS.test(w));
+  return args.slice(at, inputs === -1 ? undefined : inputs);
+}
+
+/** Whether GNU parallel runs a local tool, reading a command given as one quoted word as a command line of its own. */
 function parallelRunsLocal(args: Words): boolean {
-  const run = args.filter((w, i) => !w.startsWith('-') && !PARALLEL_JOBS.has(args[i - 1] ?? ''));
-  return commands(run.join(' ')).every(local);
+  const run = parallelCommand(args);
+  return (run.length === 1 ? commands(String(run[0])) : [run]).every(local);
 }
 
 /** How one command runs several calls at a time, or null when it runs one or only local tools. */
@@ -122,24 +143,48 @@ function parallelIn(words: Words): string | null {
   return null;
 }
 
-/** The text of each command sent to the background with &, from where it starts to the &. */
-function backgrounded(line: string): string[] {
+/** The line's jobs, the and-or lists a ;, a newline or a background & ends, each with whether & sends it to the
+ * background. A job that closes a group, a subshell or a loop is read from the line's start, since bash sends the whole
+ * compound away. */
+function jobs(line: string): Job[] {
   const [head] = splitHeredocs(line);
   const [blanked] = blankQuotes(head, true);
-  const starts = [...blanked.matchAll(SEPARATOR)].map((m) => m.index + 1);
-  return [...blanked.matchAll(BACKGROUND)].map((m) => head.slice(Math.max(0, ...starts.filter((s) => s <= m.index)), m.index));
+  const found: Job[] = [];
+  let start = 0;
+  for (const end of blanked.matchAll(JOB_END)) {
+    const background = end[0] === '&';
+    const from = background && CLOSES_COMPOUND.test(blanked.slice(start, end.index)) ? 0 : start;
+    found.push({ text: head.slice(from, end.index), background });
+    start = end.index + 1;
+  }
+  found.push({ text: head.slice(start), background: false });
+  return found;
+}
+
+/** A job's pipelines, which its && and || run one after another. */
+function pipelines(job: string): string[] {
+  const [blanked] = blankQuotes(job, true);
+  const cuts = [...blanked.matchAll(AND_OR)].map((m) => m.index);
+  return [...cuts, job.length].map((end, k) => job.slice(k === 0 ? 0 : Number(cuts[k - 1]) + 2, end));
 }
 
 /** Why this shell command is denied, or null. */
 export function denied(command: string): string | null {
   const line = command.replaceAll('\\\n', ' ');
   if (!namesProd(line)) return null;
-  for (const words of [...commands(line), ...expanded(line)]) {
-    const how = parallelIn(words);
-    if (how !== null) return how;
+  // A variable the line sets to a prod address names the service wherever the line uses it.
+  const held = [...line.matchAll(ASSIGNMENT)].filter((m) => namesProd(String(m[2]))).map((m) => String(m[1]));
+  const prod = (text: string): boolean => namesProd(text) || held.some((v) => new RegExp(String.raw`\$\{?${v}(?!\w)`, 'u').test(text));
+  for (const job of jobs(line)) {
+    for (const pipeline of pipelines(job.text).filter(prod)) {
+      for (const words of [...commands(pipeline), ...expanded(pipeline)]) {
+        const how = parallelIn(words);
+        if (how !== null) return how;
+      }
+    }
+    if (job.background && prod(job.text) && !commands(job.text.replaceAll(REDIRECTS, '')).every(local)) return HOW.background;
   }
-  const away = backgrounded(line).map((part) => part.replaceAll(REDIRECTS, ''));
-  return away.some((part) => namesProd(part) && !commands(part).every(local)) ? HOW.background : null;
+  return null;
 }
 
 export function decide(data: HookInput): PreToolUseOutput | null {

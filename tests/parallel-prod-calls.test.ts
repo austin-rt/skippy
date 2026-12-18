@@ -44,7 +44,7 @@ allows('a single read whose & sits inside its quoted address', [`K=$(cat key); c
 
 refuses('xargs running more than one process, in every spelling', HOW.xargs, [`xargs -P 4 -I{} curl ${API}/{} < ids`,
   `xargs -P0 -I{} curl ${API}/{} < ids`, `xargs --max-procs=4 -I{} curl ${API}/{} < ids`,
-  `xargs --max-procs 4 -I{} curl ${API}/{} < ids`, `xargs --max-args 1 -P 4 curl < urls # ${API}`, `xargs -tP4 -I{} curl ${API}/{} < ids`, `xargs -n 1 -P 4 curl < urls # ${API}`,
+  `xargs --max-procs 4 -I{} curl ${API}/{} < ids`, `echo ${API}/1 | xargs --max-args 1 -P 4 curl`, `xargs -tP4 -I{} curl ${API}/{} < ids`, `echo ${API}/1 | xargs -n 1 -P 4 curl`,
   `xargs -P "$N" -I{} curl ${API}/{} < ids`, `sudo xargs -P4 -I{} curl ${API}/{} < ids`,
   `bash -c 'xargs -P4 -I{} curl ${API}/{} < ids'`]);
 
@@ -59,15 +59,15 @@ allows('a local command run in parallel that only names a prod host', ['git ls-f
 refuses('a call through a shell string', HOW.xargs, [`xargs -P4 -I{} bash -lc 'curl ${API}/{}' < ids`,
   `xargs -P4 -I{} sudo ssh prod-box docker logs {} < names`]);
 
-refuses('anything but a local tool run in parallel on a line that names prod', HOW.xargs, [`xargs -P4 sh < scripts # ${API}`,
-  `xargs -P4 sh -c # ${API}`, `xargs -P4 -I{} python3 -c 'echo {}' < ids # ${API}`,
+refuses('anything but a local tool run in parallel in a pipeline that names prod', HOW.xargs, [`echo ${API} | xargs -P4 sh`,
+  `echo ${API} | xargs -P4 sh -c`, `echo ${API} | xargs -P4 -I{} python3 -c 'echo {}'`,
   "xargs -P4 -I{} sh scripts/read-db.sh db 'select {}' < ids", `xargs -P4 -I{} python3 fetch.py ${API}/{} < ids`,
   `xargs -P4 -I{} node fetch.js ${API}/{} < ids`, `xargs -P4 -I{} sh -c 'grep x {} | curl -d @- ${API}' < files`]);
 
 refuses("GNU parallel's command as one quoted word", HOW.parallel, [`parallel 'curl -s ${API}/{}' ::: 1 2 3`,
   "parallel -j4 'ssh prod-box docker logs {}' ::: a b", `parallel --delay 1 curl ${API}/{} ::: 1 2`]);
 
-allows('xargs running one process at a time', [`xargs --max-args 1 --no-run-if-empty -P1 curl < urls # ${API}`,`xargs -I{} curl ${API}/{} < ids`, `xargs -P1 -I{} curl ${API}/{} < ids`,
+allows('xargs running one process at a time', [`echo ${API}/1 | xargs --max-args 1 --no-run-if-empty -P1 curl`, `xargs -I{} curl ${API}/{} < ids`, `xargs -P1 -I{} curl ${API}/{} < ids`,
   `xargs -P 1 -I{} curl ${API}/{} < ids`, `xargs --max-procs 1 -I{} curl ${API}/{} < ids`, `xargs --max-procs=1 -I{} curl ${API}/{} < ids`,
   "xargs -n1 grep -P 'flows.example.com' < files", "xargs -I {} grep -P4 'flows.example.com' {} < files"]);
 
@@ -89,7 +89,20 @@ refuses('a call sent to the background through a shell string, beside a redirect
   `x=1; curl ${API}/1 & wait`]);
 
 allows('a local job sent to the background beside one prod read', [`npm run dev & sleep 5; curl -s ${API}/healthz`,
-  'grep -l flows.example.com f 2>&1 & wait', `curl -s ${API}/1 && grep x f & wait`]);
+  'grep -l flows.example.com f 2>&1 & wait', `grep x f & curl -s ${API}/1; wait`]);
+
+refuses('a whole pipeline, and-list, group or loop sent to the background, which bash runs as one job', HOW.background, [
+  `curl -s ${API}/1 | jq .data & curl -s ${API}/2 | jq .data & wait`, `for i in 1 2 3; do curl -s ${API}/$i | jq .id & done; wait`,
+  'ssh prod-box docker logs a | tail -5 & ssh prod-box docker logs b | tail -5 & wait',
+  'stripe customers list | jq . & stripe charges list', `{ curl -s ${API}/1; } & curl -s ${API}/2; wait`,
+  `curl -s ${API}/1 && grep x f & curl -s ${API}/2; wait`, `U=${API}; curl -s $U/1 & curl -s $U/2 & wait`]);
+
+allows('local work run in parallel beside a plain prod read', [
+  `curl -s ${API}/healthz; git ls-files '*.ts' | xargs -P4 npx prettier --check`,
+  `curl -s ${API}/healthz; find . -name '*.png' | xargs -P8 -n1 optipng`,
+  "parallel -j4 sh -c 'grep -l flows.example.com $1' _ ::: a b", 'parallel -N 1 grep -l flows.example.com ::: a b',
+  "parallel 'grep -c prod-box' ::: a b", "parallel 'grep -c prod-box' :::: files",
+  `curl -s ${API}/healthz && git ls-files | xargs -P4 npx prettier --check`, `D=build; curl -s ${API}/healthz; npm run dev -- --dir $D & wait`]);
 
 refuses('each prod and vendor service', HOW.xargs, ['xargs -P4 -I{} ssh prod-box docker logs {} < names',
   'xargs -P4 -I{} ssh host1.example.com docker logs {} < names',
