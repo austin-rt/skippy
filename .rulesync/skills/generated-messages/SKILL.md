@@ -32,7 +32,7 @@ One markdown block quote, never a fenced codeblock. Every line of the message st
 - No em dashes, no semicolons, no parentheses. Use a comma or a second sentence.
 - Lowercase `i`. Say "i think we should" rather than "i'd".
 - Present tense. Describe what the code does and what the change does, never what it did. "computes the total but never applies the discount, so i point the summary at `discountedTotal`".
-- Every citation is an inline markdown link on the citation itself, to the tracker or host the project uses: `[PROJ-123](<ticket url>)`, `[#482](<pull request url>)`, advisories, specs and schemas to their page or file. Never a bare key, never a raw URL, never a list of sources at the end, unless the destination cannot render markdown links, then the bare key with the URL beside it.
+- Citations follow Bare citations in the Writing style rules.
 
 ## Voice
 
