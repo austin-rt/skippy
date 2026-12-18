@@ -51,8 +51,6 @@ const LEADS = new Set(['{', '(', 'if', 'while', 'until', 'then', 'do', 'else', '
 // A compound's own words, and the headers that list words for it to run over rather than run anything.
 const KEYWORDS = new Set([...LEADS, 'in']);
 const HEADERS = new Set(['for', 'select', 'case']);
-// An arithmetic $(( )), whose parentheses run no command.
-const ARITHMETIC = /\$\(\((?:[^()]|\([^()]*\))*\)\)/gu;
 // What ends a simple command, read outside quotes.
 const SEPARATORS = new Set([';', '\n', '&', '&&', '||', '|', '|&']);
 // A word as bash splits it, and the quoting bash takes away from it: single quotes, double quotes and a backslash.
@@ -221,7 +219,7 @@ function localJob(text: string): boolean {
  * does, and the commands inside it are read as well. */
 function simpleCommands(line: string): string[] {
   const [head] = splitHeredocs(line);
-  const [blanked] = blankQuotes(head.replaceAll(ARITHMETIC, (expression) => ' '.repeat(expression.length)), true);
+  const [blanked] = blankQuotes(head, true);
   const found: string[] = [];
   let span: Span = { start: 0 };
   for (const token of blanked.matchAll(TOKEN)) {
@@ -248,18 +246,25 @@ const bashWords = (text: string): string[] => [...text.matchAll(WORD)].map(([wor
 /** The command lines a line runs inside it, each with whether it runs on a prod host: a shell's -c string, eval's
  * words, and the remote command of an ssh to a prod host. */
 function innerLines(line: string): [text: string, onProd: boolean][] {
-  // Every word, not only the command's first, since a case item, a function body or exec -a starts its simple command.
-  return simpleCommands(line).map(bashWords).flatMap((words) => words.flatMap((word, at): [string, boolean][] => {
-    const called = name(word);
-    const args = words.slice(at + 1);
-    if (called === 'eval') return [[args.join(' '), false]];
-    if (called === 'ssh') {
-      const host = args.findIndex((w) => PROD.test(w));
-      return host === -1 ? [] : [[args.slice(host + 1).join(' '), true]];
+  return simpleCommands(line).map(bashWords).flatMap((words) => {
+    const found: [string, boolean][] = [];
+    // Every word, not only the command's first, since a case item, a function body or exec -a starts its simple command.
+    // eval and an ssh to a prod host pass on every word after them, so reading theirs reads the rest.
+    let end = words.length;
+    for (let at = 0; at < end; at += 1) {
+      const called = name(words[at]);
+      const args = words.slice(at + 1, end);
+      if (called === 'eval') return [...found, [args.join(' '), false]];
+      const host = called === 'ssh' ? args.findIndex((w) => PROD.test(w)) : -1;
+      if (host !== -1) {
+        found.push([args.slice(host + 1).join(' '), true]);
+        end = at + host + 2;
+      }
+      const flag = args.findIndex((w) => SHELL_STRING_FLAG.test(w));
+      if (SHELLS.has(called) && flag !== -1) found.push([String(args[flag + 1]), false]);
     }
-    const flag = args.findIndex((w) => SHELL_STRING_FLAG.test(w));
-    return SHELLS.has(called) && flag !== -1 ? [[String(args[flag + 1]), false]] : [];
-  }));
+    return found;
+  });
 }
 
 /** A job's pipelines, which its && and || run one after another. */

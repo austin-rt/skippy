@@ -85,7 +85,22 @@ refuses('a subshell, group, if or case sent to the background, and & inside a sh
     "case $x in a) ssh prod-box 'docker logs a & docker logs b';; esac",
     `f() { eval curl -s ${API}/1 '&' curl -s ${API}/2; }; f`, `cd /tmp;eval curl -s ${API}/1 '&' curl -s ${API}/2`,
     '(echo case x in a|scripts/read-db.sh) & scripts/read-db.sh', `case $x in sh ) eval curl -s ${API}/1 '&' curl -s ${API}/2;; esac`,
-    "exec -a ssh bash -c 'scripts/read-db.sh & scripts/read-db.sh'"]);
+    "exec -a ssh bash -c 'scripts/read-db.sh & scripts/read-db.sh'",
+    `echo '$((' ; bash -c "echo '))' & curl -s ${API}/1 & curl -s ${API}/2"`,
+    `echo '$((' ; eval "echo '))' & curl -s ${API}/1 & curl -s ${API}/2"`,
+    `echo '$((' ; ssh prod-box "echo '))' & docker logs a & docker logs b"`,
+    `echo "\\$((" ; bash -c 'echo "))" & curl -s ${API}/1 & curl -s ${API}/2'`,
+    `for p in 1 2 3; do curl -s "${API}?cursor=$((p*50))" & done; wait`,
+    `curl -s "${API}/$((page+1))" & curl -s ${API}/2; wait`]);
+
+void describe('a line of many eval or ssh words', () => {
+  void it('is read in time, since each passes on every word after it', () => {
+    const started = performance.now();
+    assert.equal(denied(`${'eval '.repeat(20)}curl -s ${API}/1`), null);
+    assert.equal(denied(`${'ssh prod-box '.repeat(20)}docker ps`), null);
+    assert.ok(performance.now() - started < 1000);
+  });
+});
 
 refuses('GNU parallel with no command reading its inputs from a file', HOW.parallel, [`echo ${API}/1 | parallel :::: cat`]);
 

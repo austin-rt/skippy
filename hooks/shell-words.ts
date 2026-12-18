@@ -45,7 +45,7 @@ const VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/gu;
 const CD_OPTION = /^(?:-[LPe@]+|--)$/u;
 
 export type Words = string[];
-type Quote = "'" | '"' | '$(';
+type Quote = "'" | '"' | '$(' | '(';
 // A command's words, or the ( or ) of a subshell around commands.
 type Part = Words | '(' | ')';
 interface Scope {
@@ -235,7 +235,9 @@ export function blankQuotes(text: string, blankDouble = false, open: readonly Qu
       stack.push('"');
       out += blankDouble ? fill : c;
     } else {
-      if (c === ')' && top === '$(') stack.pop();
+      // A ( inside $( ), as in $(( )), is closed by its own ), not the substitution's.
+      if (c === '(' && (top === '$(' || top === '(')) stack.push('(');
+      else if (c === ')' && (top === '$(' || top === '(')) stack.pop();
       out += c;
     }
     i += 1;

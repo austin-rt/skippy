@@ -61,6 +61,11 @@ void describe('blankQuotes', () => {
     assert.deepEqual(blankQuotes(`"$(echo 'x')"`, true), [' $(echo    ) ', []]);
   });
 
+  void it('closes an arithmetic $(( )) inside double quotes at its last )', () => {
+    assert.deepEqual(blankQuotes('"$((1+1))" x', true), [' $((1+1))  x', []]);
+    assert.deepEqual(blankQuotes('"$((1+(2)))', true), [' $((1+(2)))', ['"']]);
+  });
+
   void it('blanks an escaped pair inside double quotes when asked', () => {
     assert.deepEqual(blankQuotes('"a\\"b"', true), ['      ', []]);
   });
