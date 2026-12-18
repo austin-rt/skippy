@@ -48,10 +48,18 @@ refuses('xargs running more than one process, in every spelling', HOW.xargs, [`x
   `xargs -P "$N" -I{} curl ${API}/{} < ids`, `sudo xargs -P4 -I{} curl ${API}/{} < ids`,
   `bash -c 'xargs -P4 -I{} curl ${API}/{} < ids'`]);
 
-refuses('a process count with no value, which the hook cannot read as one', HOW.xargs, [`echo ${API} | xargs -P`,
-  `echo ${API} | xargs --max-procs`]);
+allows('xargs or parallel with no command, which runs echo', [`echo ${API} | xargs -P`, `echo ${API} | xargs --max-procs`,
+  `echo ${API} | parallel -j`]);
 
-refuses('a job count with no value', HOW.parallel, [`echo ${API} | parallel -j`]);
+allows('a local command run in parallel that only names a prod host', ['git ls-files | xargs -P4 grep -l flows.example.com',
+  "rg -l 'app.example.com' | xargs -P8 -n1 wc -l", "xargs -P4 sh -c 'grep -c prod-box \"$1\"' _ < files",
+  'parallel grep -l cms.example.com ::: a b', 'npm view stripe version & wait',
+  "xargs -P4 -I{} grep -c 'curl https://flows.example.com' {} < files"]);
+
+refuses('a call through a shell string', HOW.xargs, [`xargs -P4 -I{} bash -lc 'curl ${API}/{}' < ids`,
+  `xargs -P4 -I{} sudo ssh prod-box docker logs {} < names`]);
+
+allows('a shell run in parallel with no string to run', [`xargs -P4 sh < scripts # ${API}`, `xargs -P4 sh -c # ${API}`]);
 
 allows('xargs running one process at a time', [`xargs --max-args 1 --no-run-if-empty -P1 curl < urls # ${API}`,`xargs -I{} curl ${API}/{} < ids`, `xargs -P1 -I{} curl ${API}/{} < ids`,
   `xargs -P 1 -I{} curl ${API}/{} < ids`, `xargs --max-procs 1 -I{} curl ${API}/{} < ids`, `xargs --max-procs=1 -I{} curl ${API}/{} < ids`,
@@ -67,9 +75,13 @@ refuses("curl's own parallel transfers", HOW.curl, [`curl --parallel ${API}/1 ${
 refuses('calls sent to the background', HOW.background, [`for i in 1 2 3; do curl ${API}/$i & done; wait`,
   `curl ${API}/1 & curl ${API}/2`]);
 
-allows('& in an and-list or a redirect', [`curl ${API}/1 2>&1 | head && curl ${API}/2 &> out`, `curl ${API}/1 |& head`]);
+allows('& in an and-list, a redirect or an escaped query string', [`curl ${API}/1 2>&1 | head && curl ${API}/2 &> out`,
+  `curl ${API}/1 |& head`, String.raw`curl -s ${API}?workflowId=x\&limit=5`]);
+
+refuses('a call through a shell string sent to the background', HOW.background, [`sh -c 'curl ${API}/1' & wait`]);
 
 refuses('each prod and vendor service', HOW.xargs, ['xargs -P4 -I{} ssh prod-box docker logs {} < names',
+  'xargs -P4 -I{} ssh host1.example.com docker logs {} < names',
   'xargs -P4 -I{} ssh root@192.0.2.10 docker logs {} < names', 'xargs -P4 -I{} ssh prod-box-2 docker logs {} < names',
   'xargs -P4 -I{} curl https://app.example.com/api/v1/contacts/{} < ids', 'xargs -P4 -I{} curl https://cms.example.com/api/x/{} < ids',
   'xargs -P4 -I{} curl https://example.com/{} < paths', "xargs -P4 -I{} scripts/read-db.sh db 'select {}' < ids",
@@ -80,7 +92,8 @@ refuses('each prod and vendor service', HOW.xargs, ['xargs -P4 -I{} ssh prod-box
 allows('parallel calls to dev, test and local services, and names that are no host', [
   'xargs -P4 -I{} curl https://dev-flows.example.com/api/v1/executions/{} < ids',
   'xargs -P4 -I{} curl https://flows.acme.dev/api/v1/executions/{} < ids',
-  'xargs -P4 -I{} curl https://test.example.com/{} < ids', 'xargs -P4 -I{} curl http://localhost:5678/api/v1/executions/{} < ids',
+  'xargs -P4 -I{} curl https://test.example.com/{} < ids', 'xargs -P8 -I{} curl -s https://dev.example.com/pages/{} < ids',
+  'xargs -P4 -I{} curl https://dev-2.example.com/{} < ids', 'xargs -P4 -I{} curl http://localhost:5678/api/v1/executions/{} < ids',
   'xargs -P4 -I{} mail-read --to team@example.com {} < ids', 'xargs -P4 -I{} grep -l pipestripe {} < files']);
 
 void describe('the hook as a command', () => {
