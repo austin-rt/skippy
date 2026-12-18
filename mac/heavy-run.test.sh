@@ -132,14 +132,85 @@ check "a second device waits while one is up and under the time limit" "$(PATH="
 reset; echo "emulator emulator-5554" > "$t/stacks"
 check "a device started outside heavy-run counts toward the limit" "$(run $$ ": xcrun simctl boot C")" 3
 
-reset; hold $other "emulator emulator-5554" 100; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-5554"
-check "a device up past the time limit is taken down for a waiting device, which then starts" \
+reset; hold $other "emulator emulator-t$$" 100; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-t$$"
+check "an idle device up past the time limit is taken down for a waiting device, which then starts" \
   "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C")$(cat "$t/stacks" "$t/held/$other" 2>/dev/null)" 0
 
-reset; hold $other "emulator emulator-5554" 100; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-5554"
+reset; hold $other "emulator emulator-t$$" 100; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-t$$"
 mkdir -p "$t/lock"; echo $third > "$t/lock/run"
 check "a device taken down is cleared from its session's record while the waiter still waits on the lock" \
   "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C")$([ -e "$t/held/$other" ] && echo kept || echo cleared)" 3cleared
+
+# A run on a device, found through the real process list: ids no real device has, so only a run on every simulator, such
+# as an xcodebuild aimed at one by name, matches them.
+# A flow run is node (Playwright), and the stand-in is too: ps shows no environment for some of the system's own
+# programs, such as sleep and bash.
+sim=HEAVYTEST-$$-SIM; sim2=HEAVYTEST-$$-SIM2
+past() { mkdir -p "$t/held.devices"; echo "$2" > "$t/held.devices/simulator_$1"; }
+up() { grep -cxF "simulator $1" "$t/stacks"; }
+reset; hold $other "simulator $sim" 100; past $sim 100
+IOS_DEVICE=$sim node -e 'setTimeout(() => {}, 300000)' & user=$!
+out=$(HEAVY_SESSION=$$ PATH="$t/down:$PATH" bash "$here/heavy-run.sh" ": xcrun simctl boot C" 2>&1; echo "exit $?")
+check "a device a run names in its environment is not taken down, however long it has been up" "$(tail -1 <<<"$out") $(up $sim)" "exit 3 1"
+check "the waiting device says what uses the one past the limit" \
+  "$(grep -c "^heavy-run: waiting\..*simulator $sim is past the 60-minute device limit, and stays up while pid $user (node) uses it" <<<"$out")" 1
+kill $user
+
+reset; hold $other "simulator $sim" 100; past $sim 100
+perl -e 'sleep 300' -- --device $sim & user=$!
+check "a device a run names in its command line is not taken down" "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "3 1"
+kill $user
+
+reset; hold $other "simulator $sim" 100; past $sim 100
+perl -e 'sleep 300' -- "/x/CoreSimulator/Devices/$sim/data/var/run/launchd_bootstrap.plist" & user=$!
+SIMULATOR_UDID=$sim node -e 'setTimeout(() => {}, 300000)' & daemon=$!
+check "the simulator's own processes do not keep it up" "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "0 0"
+kill $user $daemon
+
+reset; hold $other "simulator $sim" 100; past $sim 100
+perl -e 'sleep 300' -- "/x/CoreSimulator/Devices/$sim/data/Containers/Bundle/Application/G/maestro-driver-iosUITests-Runner.app/maestro-driver-iosUITests-Runner" & user=$!
+check "a UI-test runner inside the simulator keeps it up, as Maestro's driver with no --device does" \
+  "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "3 1"
+kill $user
+
+reset; hold $other "simulator $sim" 100; past $sim 100
+(exec -a xcodebuild perl -e 'sleep 300' -- test -destination 'platform=iOS Simulator,name=iPhone 17') & user=$!
+check "an xcodebuild aimed at a simulator by name keeps it up" "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "3 1"
+kill $user
+
+reset; hold $other "simulator $sim" 100; past $sim 100
+(exec -a claude perl -e 'sleep 300' -- --agent engineer "Item: the simulator $sim") & user=$!
+perl -e 'sleep 300' -- "/Applications/Xcode.app/Contents/Applications/DeviceHub.app/Contents/MacOS/DeviceHub" "$sim" & hub=$!
+check "a session's prompt and the simulator window naming a device do not keep it up" \
+  "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "0 0"
+kill $user $hub
+
+# An adb that answers the activity dump with a running instrumentation, reading its input as adb shell does, and takes an
+# emulator down like the one above.
+mkdir -p "$t/instr"
+printf '#!/bin/bash\n[ "$3 $4 $5" = "shell dumpsys activity" ] && { cat >/dev/null; echo "  Active instrumentation:"; exit; }\nexec "%s/down/adb" "$@"\n' "$t" > "$t/instr/adb"
+chmod +x "$t/instr/adb"
+reset; hold $other "emulator emulator-t$$" 100; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-t$$"
+check "an instrumentation on the emulator keeps it up, as Maestro or Appium with no --device does" \
+  "$(PATH="$t/instr:$t/down:$PATH" run $$ ": xcrun simctl boot C") $(grep -c "emulator-t$$" "$t/stacks")" "3 1"
+
+reset; hold $other "emulator emulator-t$$" 100; mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-t$$"
+ANDROID_DEVICE=emulator-t$$ node -e 'setTimeout(() => {}, 300000)' & user=$!
+out=$(HEAVY_SESSION=$$ PATH="$t/instr:$t/down:$PATH" bash "$here/heavy-run.sh" ": xcrun simctl boot C" 2>&1)
+check "a run that names the emulator and runs an instrumentation on it is named once, on the waiting line" \
+  "$(grep "^heavy-run: waiting\." <<<"$out" | grep -c "stays up while pid $user (node) uses it; running now")" 1
+kill $user
+
+reset; hold $other "emulator emulator-t$$" 100; hold $third "simulator $sim" 200
+mkdir -p "$t/held.devices"; echo 100 > "$t/held.devices/emulator_emulator-t$$"; echo 200 > "$t/held.devices/simulator_$sim"
+check "an idle device past the limit goes while an older emulator runs an instrumentation" \
+  "$(HEAVY_MAX_DEVICES=2 PATH="$t/instr:$t/down:$PATH" run $$ ": xcrun simctl boot C") $(grep -c "emulator-t$$" "$t/stacks") $(up $sim)" "0 1 0"
+
+reset; hold $other "simulator $sim" 100; hold $third "simulator $sim2" 200; past $sim 100; past $sim2 200
+IOS_DEVICE=$sim node -e 'setTimeout(() => {}, 300000)' & user=$!
+check "an idle device past the limit goes for a waiting one while an older one in use stays" \
+  "$(HEAVY_MAX_DEVICES=2 PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim) $(up $sim2)" "0 1 0"
+kill $user
 
 reset; rm -rf "$t/held.since"; printf '#!/bin/bash\necho "OK: CPU 65%% busy, 40%% memory free"\n' > "$t/load.sh"
 check "a device waits while CPU is over the device line, though the Mac reads OK" "$(run $$ "xcrun simctl boot C")" 3

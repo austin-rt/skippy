@@ -10,8 +10,8 @@
 # commands: what it costs shows in the load check, which every new command waits on. The session holding the oldest
 # stack skips the load check, so one run always moves on a full Mac. A device (simulator, emulator, expo run) also needs
 # fewer than HEAVY_MAX_DEVICES emulators and simulators up, however they started, and CPU under HEAVY_DEVICE_CPU.
-# heavy-run cannot see when the run that needed a device ends, so one up longer than HEAVY_DEVICE_MINUTES is taken
-# down for a device waiting behind it. Otherwise a down from a session that holds nothing is refused (exit 4) while
+# One up longer than HEAVY_DEVICE_MINUTES is taken down for a device waiting behind it, unless a run still uses it
+# (device_user): a flow run's IOS_DEVICE or ANDROID_DEVICE, Maestro, xcodebuild, Appium, idb_companion. Otherwise a down from a session that holds nothing is refused (exit 4) while
 # another session holds a stack, so a shared stack or simulator is never taken down under the session using it.
 # An emulator launch (`emulator -avd <name>`) runs until the emulator exits, so start it with the Bash tool's
 # run_in_background and end it with TaskStop or `adb -s <serial> emu kill`.
@@ -28,7 +28,7 @@ PATH=$PATH:${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools  # a Claude
 since_dir=$held.since                          # when each session's first held stack started, so the oldest is known
 max_devices=${HEAVY_MAX_DEVICES:-1}            # one emulator or simulator per Mac: two beside the rest pushed the large Mac into swap
 device_cpu=${HEAVY_DEVICE_CPU:-60}             # a device starts only below this CPU share, so it lands under load.sh's 80
-device_minutes=${HEAVY_DEVICE_MINUTES:-60}     # a device up longer than this is taken down for a device waiting behind it
+device_minutes=${HEAVY_DEVICE_MINUTES:-60}     # a device up longer than this, and in no run, is taken down for one waiting
 seen_dir=$held.devices                         # when each running emulator or simulator was first seen
 waiting=$lock.waiting                          # one ticket per waiter: <arrival time>.<waiter pid>
 mkdir -p "$(dirname "$lock")" "$held" "$since_dir" "$waiting" "$seen_dir"
@@ -145,11 +145,39 @@ note_devices() {
     <<<"$(grep -E '^(simulator|emulator) ' <<<"$1")"
   for f in "$seen_dir"/*; do [ -f "$f" ] && ! grep -qxF "$(basename "$f" | tr _ ' ')" <<<"$1" && rm -f "$f"; done
 }
-# The device that has been up longest, when it is past device_minutes.
+# What uses the device "$1 $2" (simulator or emulator, then its id), as "pid <pid> (<program>)", or nothing when no run
+# does. A run is a process that names the device in its command line or environment, a UI-test runner inside the
+# simulator (Maestro's driver, Appium's WebDriverAgent, an xcodebuild UI test), an xcodebuild aimed at a simulator by
+# name, or an instrumentation on the emulator (Maestro, Appium, Espresso). The simulator's own processes (SIMULATOR_UDID
+# in their environment, or a path under /CoreSimulator/), the simulator window, the adb server, heavy-run and a Claude session's prompt name it without running on it. Only the program is
+# printed, since a command line can carry a secret.
+device_user() {
+  local env names args found
+  env=$(ps -axwwE -o pid=,command= 2>/dev/null); names=$(ps -axo pid=,comm= 2>/dev/null); args=$(ps -axww -o pid=,command= 2>/dev/null)
+  found=$(KIND=$1 DEVICE=$2 awk 'FNR == 1 { f++ }
+    f == 1 { if (index($0, ENVIRON["DEVICE"])) named[$1] = !/ SIMULATOR_UDID=/; next }
+    f == 2 { pid = $1; sub(/^ *[0-9]+ /, ""); n = split($0, p, "/"); name[pid] = p[n]; next }
+    { pid = $1; sub(/^ *[0-9]+ /, ""); split($0, w, " "); n = split(w[1], p, "/"); prog = p[n]; sim = ENVIRON["KIND"] == "simulator" }
+    sim && index($0, "/CoreSimulator/Devices/" ENVIRON["DEVICE"] "/") && /-Runner\.app\// ||
+    sim && prog == "xcodebuild" && /platform=iOS Simulator/ && !/id=/ ||
+    named[pid] && prog != "claude" && !/\/CoreSimulator\/|Simulator\.app\/|DeviceHub\.app\/|heavy-run\.sh|fork-server/ {
+      print "pid " pid " (" name[pid] ")"; exit }' <(echo "$env") <(echo "$names") <(echo "$args"))
+  [ -n "$found" ] && { echo "$found"; return; }
+  [ "$1" = emulator ] && limited adb -s "$2" shell dumpsys activity processes </dev/null | grep -q 'Active instrumentation' &&
+    echo "an instrumentation on $2"
+}
+# The device up longest past device_minutes that no run uses. When a run uses every one past it, says what uses the
+# longest-up one and fails.
 expired_device() {
-  local f; note_devices "$stacks"
-  for f in "$seen_dir"/*; do [ -f "$f" ] && echo "$(cat "$f") $(basename "$f" | tr _ ' ')"; done | sort -n | head -1 |
-    awk -v cut=$(($(date +%s) - device_minutes * 60)) '$1 <= cut {print $2, $3}'
+  local f age d user busy=
+  note_devices "$stacks"
+  while read -r age d; do
+    user=$(device_user $d)
+    [ -z "$user" ] && { echo "$d"; return 0; }
+    [ -n "$busy" ] || busy="$d is past the ${device_minutes}-minute device limit, and stays up while $user uses it"
+  done < <(for f in "$seen_dir"/*; do [ -f "$f" ] && echo "$(cat "$f") $(basename "$f" | tr _ ' ')"; done | sort -n |
+    awk -v cut=$(($(date +%s) - device_minutes * 60)) '$1 <= cut')
+  [ -z "$busy" ] || { echo "$busy"; return 1; }
 }
 take_down() { case $1 in simulator) limited xcrun simctl shutdown "$2" ;; emulator) limited adb -s "$2" emu kill ;; esac; }
 # Keeps only the held stacks that are still up ($1).
@@ -246,7 +274,7 @@ verdict_for() {
   else v=$load_verdict; fi
   if [ "$2" = 1 ]; then  # a device needs room for itself, not only a Mac under its line
     n=$(held_devices); busy=$(sed -n 's/^[A-Z]*: CPU \([0-9]*\)% busy.*/\1/p' <<<"$v")
-    if [ "$n" -ge "$max_devices" ]; then v="FULL: $n emulators or simulators up, at most $max_devices, each taken down for a waiting one after ${device_minutes} minutes"
+    if [ "$n" -ge "$max_devices" ]; then v="FULL: $n emulators or simulators up, at most $max_devices, each taken down for a waiting one after ${device_minutes} minutes once no run uses it"
     elif [ -n "$busy" ] && [ "$busy" -ge "$device_cpu" ]; then v="FULL: CPU ${busy}% busy, a device starts under ${device_cpu}%"
     fi
   fi
@@ -280,9 +308,13 @@ while :; do
   scan_or_stop
   load_verdict=$(limited bash "$load" --top 0); [ $? = 124 ] && { echo "heavy-run: not run. The load check hung"; exit 5; }
   load_verdict=${load_verdict%%$'\n'*}
-  if [ -n "$device" ] && [ "$(held_devices)" -ge "$max_devices" ] && old=$(expired_device) && [ -n "$old" ]; then
-    echo "heavy-run: taking down $old: it has been up past the ${device_minutes}-minute device limit and this device waits for its place"
-    take_down $old && { scan_or_stop; prune_held "$stacks"; continue; }
+  in_use=
+  if [ -n "$device" ] && [ "$(held_devices)" -ge "$max_devices" ]; then
+    if ! old=$(expired_device); then in_use="; $old"
+    elif [ -n "$old" ]; then
+      echo "heavy-run: taking down $old: it has been up past the ${device_minutes}-minute device limit, no run uses it, and this device waits for its place"
+      take_down $old && { scan_or_stop; prune_held "$stacks"; continue; }
+    fi
   fi
   verdict=$(verdict_for "$me" "${device:-0}")
   [ "${verdict%%:*}" = OK ] && first=$(ahead) && verdict="WAIT: an earlier waiter goes first: $first"
@@ -291,9 +323,9 @@ while :; do
     echo "heavy-run: go ($verdict)"
     run_cmd; exit $?
   fi
-  [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. ${verdict}; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
+  [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. ${verdict}${in_use}; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
   [ "$wait_s" = 0 ] && break
   sleep "$wait_s"
 done
-echo "heavy-run: gave up waiting. $verdict"
+echo "heavy-run: gave up waiting. ${verdict}${in_use}"
 exit 3
