@@ -39,9 +39,26 @@ watch "the watch returns at the third OVER in a row" "OVER OVER OVER OVER" 3 0 "
 if [[ $(sort -u "$stubs/slept") == 60 ]]; then echo "ok   the watch reads once a minute"; else echo "FAIL the watch reads once a minute: $(sort -u "$stubs/slept")"; fails=$((fails + 1)); fi
 watch "an OK reading starts the count of OVER again" "OVER OVER OK OVER OVER OVER" 6 0 "OVER:"
 watch "a FULL reading starts the count of OVER again" "OVER OVER FULL OVER OVER OVER" 6 0 "OVER:"
-watch "the watch returns at the tenth FULL in a row" "$full9 FULL FULL" 10 0 "FULL:"
-watch "an OVER reading counts toward the ten" "OVER $full9 FULL" 10 0 "FULL:"
-watch "an OK reading starts the count of ten again" "$full9 OK FULL OVER OVER OVER" 14 0 "OVER:"
+watch "FULL readings alone never end the watch" "$full9 $full9 FULL FULL OVER OVER OVER" 23 0 "OVER:"
 watch "a reading with no verdict ends the watch as failed" "OK" 1 1 "load.sh gave no verdict: BROKEN:" 500 BROKEN
 watch "the watch ends once what started it is gone" "OVER OVER OVER" 0 1 "" 1
+
+# macOS's CPU verdict, on a set core count and share busy, with paging and memory fixed at no load.
+cpu=$stubs/cpu; mkdir "$cpu"
+# shellcheck disable=SC2016
+echo 'case "$*" in "-n hw.ncpu") echo "$STUB_CORES";; *) exec /usr/sbin/sysctl "$@";; esac' > "$cpu/sysctl"
+# shellcheck disable=SC2016
+echo 'printf "h\nh\nh\n"; for i in 1 2 3 4; do echo "$STUB_BUSY 0 0"; done' > "$cpu/iostat"
+echo 'echo "Swapins: 5."' > "$cpu/vm_stat"
+echo 'echo "System-wide memory free percentage: 50%"' > "$cpu/memory_pressure"
+chmod +x "$cpu"/*
+cpu() { # name, cores, busy percent, expected line start
+  local out; out=$(STUB_CORES=$2 STUB_BUSY=$3 PATH=$cpu:$PATH LOAD_DOCKER_VM=true bash "$here/load.sh" --top 0 | head -1)
+  if [[ $out == "$4"* ]]; then echo "ok   $1"; else echo "FAIL $1: $out"; fails=$((fails + 1)); fi
+}
+cpu "8 cores with four free and five points to grow read OK" 8 44 OK:
+cpu "8 cores read FULL once four cores and five points are not free" 8 45 FULL:
+cpu "10 cores with four free and five points to grow read OK" 10 54 OK:
+cpu "10 cores read FULL once four cores and five points are not free" 10 55 FULL:
+cpu "95 percent busy reads OVER" 10 95 OVER:
 exit $((fails > 0))

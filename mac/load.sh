@@ -1,24 +1,23 @@
 #!/bin/bash
 # load.sh [--top N | --until-over]
-# Prints the Mac's load and a verdict: OK (room for more work), FULL (no new work starts, in a new session or a
-# running one), or OVER (the same), judged on macOS and on Docker's VM, whichever is shorter.
+# Prints the Mac's load and a verdict: OK (room for more work), FULL (at its limit and still working efficiently: no
+# new work starts, in a new session or a running one, and what runs carries on), or OVER (past the point where work
+# slows: no new work starts, and the load is brought back down), judged on macOS and on Docker's VM, whichever is shorter.
 # Then the N heaviest sessions (default 5) by memory footprint, resident plus compressed, of their whole
 # process tree, and the heaviest processes by CPU. Read-only.
-# --until-over reads it once a minute and returns, with the last reading, after three OVER in a row or ten in a row that
-# are FULL or OVER. The lead keeps one running for each Mac, and its end is what has the lead bring the load down
-# . It exits 1 on a reading with no verdict, and once what started it is gone,
+# --until-over reads it once a minute and returns, with the last reading, after three OVER in a row. The lead keeps one
+# running for each Mac, and its end is what has the lead bring the load down . It exits 1 on a reading with no verdict, and once what started it is gone,
 # so a dropped SSH connection leaves none behind.
 if [ "${1:-}" = "--until-over" ]; then
-  over=0; high=0
+  over=0
   while [ "$(ps -o ppid= -p $$ | tr -d ' ')" != 1 ]; do
     reading=$(bash "$0")
     case "$reading" in
-      OVER:*) over=$((over + 1)); high=$((high + 1));;
-      FULL:*) over=0; high=$((high + 1));;
-      OK:*) over=0; high=0;;
+      OVER:*) over=$((over + 1));;
+      FULL:* | OK:*) over=0;;
       *) echo "load.sh gave no verdict: $reading"; exit 1;;
     esac
-    if [ "$over" -ge 3 ] || [ "$high" -ge 10 ]; then echo "$reading"; exit 0; fi
+    if [ "$over" -ge 3 ]; then echo "$reading"; exit 0; fi
     sleep 60
   done
   exit 1
@@ -39,10 +38,12 @@ swapins() { vm_stat | awk '/Swapins/{gsub("\\.","",$2); print $2}'; }
 s0=$(swapins)
 busy=$(iostat -c 4 -w 1 -n 0 | awk 'NR > 3 {b += $1 + $2; n++} END {printf "%d", n ? b / n : 0}')
 swap_rate=$(( ($(swapins) - s0) / 3 ))
-# shortcut: first thresholds, set from one evening's readings (47-87% busy, about 60 swap-ins a second); revisit
-# once a week of verdicts shows whether they pause work too early or too late.
+# CPU reads FULL while it still has room for one more check run, which takes four cores (VITEST_MAX_WORKERS in
+# settings.json), and five points to grow: on both Macs the same test run took 30 to 60 percent longer once it started
+# past that point. The swap and memory figures are first values from one evening's readings.
+full_cpu=$((100 - 400 / cores - 5))
 verdict=OK
-[ "$busy" -ge 80 ] && verdict=FULL
+[ "$busy" -ge "$full_cpu" ] && verdict=FULL
 [ "$swap_rate" -ge 1000 ] && verdict=FULL
 [ "${free_pct:-100}" -lt 20 ] && verdict=FULL
 [ "$busy" -ge 95 ] && verdict=OVER
