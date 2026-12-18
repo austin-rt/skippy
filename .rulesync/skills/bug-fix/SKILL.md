@@ -64,8 +64,7 @@ release cannot pass without it.
 
 ## 5. What reaches the developer
 
-No question and no push. The rundown of the item in flight lists each ticket filed, commented on or fixed in place.
-
+No question and no push.
 
 ## 6. The branch
 
