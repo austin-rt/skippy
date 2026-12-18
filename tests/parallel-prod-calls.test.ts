@@ -65,7 +65,11 @@ refuses('a subshell, group, if or case sent to the background, and & inside a sh
     `eval "curl -s ${API}/1 & curl -s ${API}/2"`, "ssh prod-box 'docker logs a & docker logs b & wait'",
     `x=$(date); (y=$(date); curl -s ${API}/1) & wait`, `(echo $(date); curl -s ${API}/1; true) & wait`,
     `{ echo }; curl -s ${API}/1; } & curl -s ${API}/2`, `{ echo if; curl -s ${API}/1; } & wait`,
-    `case $x in a) { curl -s ${API}/1; } & ;; esac`]);
+    `case $x in a) { curl -s ${API}/1; } & ;; esac`, `for x in "$(curl -s ${API}/ids)"; do echo $x; done & curl -s ${API}/2; wait`,
+    `for x in \`curl -s ${API}/ids\`; do echo $x; done & curl -s ${API}/2; wait`,
+    `case "$(curl -s ${API}/1)" in a) echo;; esac & curl -s ${API}/2; wait`, '(scripts/read-db.sh) & scripts/read-db.sh',
+    '(jq . f; scripts/read-db.sh)& scripts/read-db.sh q', 'ssh prod-box docker logs a \\& docker logs b',
+    `eval curl -s ${API}/1 \\& curl -s ${API}/2`]);
 
 refuses('GNU parallel with no command reading its inputs from a file', HOW.parallel, [`echo ${API}/1 | parallel :::: cat`]);
 
@@ -74,7 +78,9 @@ allows('a local group, loop or if sent to the background beside a prod read, and
   `curl -s ${API}/healthz; while true; do date; sleep 1; done & wait`, 'for f in a b; do grep -l flows.example.com $f; done & wait',
   'if grep -q flows.example.com f; then echo y; fi & wait', "case $x in (a) grep -l flows.example.com f;; esac & wait",
   "ssh prod-box 'grep x f & wait'", 'ssh prod-box docker ps', 'ssh prod-box', 'bash -c',
-  `ssh dev-box 'curl -s a & curl -s b'; curl -s ${API}/healthz`]);
+  `ssh dev-box 'curl -s a & curl -s b'; curl -s ${API}/healthz`,
+  `for f in $(ls *.json); do jq . $f; done & curl -s ${API}/healthz; wait`, `bash -c 'curl -s ${API}/1?a=1\\&b=2'`,
+  `eval "curl -s '${API}/1?a=1\\&b=2'"`]);
 
 allows('a local command run in parallel that only names a prod host', ['git ls-files | xargs -P4 grep -l flows.example.com',
   "rg -l 'app.example.com' | xargs -P8 -n1 wc -l", "xargs -P4 sh -c 'grep -c prod-box \"$1\"' _ < files",

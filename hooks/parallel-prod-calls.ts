@@ -52,8 +52,10 @@ const LEADS = new Set(['{', '(', 'if', 'while', 'until', 'then', 'do', 'else', '
 const KEYWORDS = new Set([...LEADS, 'in']);
 const HEADERS = new Set(['for', 'select', 'case']);
 // A case item's pattern, after the case's in or the last item's ;;, which names no command.
-const CASE_PATTERN = /(?:\bin|;;)\s*\(?[^\s;()]+\)/gu;
+const CASE_PATTERN = /(?:(?<![^\s;])in\s|;;)\s*\(?[^\s;()]+\)/gu;
 const INNER = new Set([...SHELLS, 'eval', 'ssh']);
+// Stands in for an escaped \& while the line is split into commands, which would cut it there.
+const ESCAPED_AND = '';
 // NAME=value, which the line may use as $NAME.
 const ASSIGNMENT = /(?<![\w$])([A-Za-z_]\w*)=(\S+)/gu;
 // 2>&1 and &>, which the word splitter would cut into commands of their own.
@@ -198,9 +200,10 @@ function jobs(line: string): Job[] {
   return found;
 }
 
-/** Whether a job runs only local tools, past its compounds' own words and the word lists of a for, select or case. */
+/** Whether a job runs only local tools, past its compounds' own words and the word lists of a for, select or case, with
+ * the commands inside $( ) or backticks, a header's included. */
 function localJob(text: string): boolean {
-  return commands(text.replaceAll(REDIRECTS, '').replaceAll(CASE_PATTERN, ';')).every((words) => {
+  return expanded(text.replaceAll(REDIRECTS, '').replaceAll(CASE_PATTERN, ';')).every((words) => {
     const k = words.findIndex((w) => !KEYWORDS.has(w));
     return k === -1 || HEADERS.has(String(words[k])) || local(words.slice(k));
   });
@@ -209,14 +212,16 @@ function localJob(text: string): boolean {
 /** The command lines a line runs inside it, each with whether it runs on a prod host: a shell's -c string, eval's
  * words, and the remote command of an ssh to a prod host. */
 function innerLines(line: string): [text: string, onProd: boolean][] {
-  return commands(line).flatMap((words): [string, boolean][] => {
+  // The line's own shell drops the \ of an escaped & in eval's or ssh's words, so the shell they start runs it as one.
+  return commands(line.replaceAll('\\&', ESCAPED_AND)).flatMap((words): [string, boolean][] => {
     const at = commandIndex(words, INNER);
     const called = name(words[at]);
     const args = words.slice(at + 1);
-    if (called === 'eval') return [[args.join(' '), false]];
+    const unescaped = (from: number): string => args.slice(from).join(' ').replaceAll(ESCAPED_AND, '&');
+    if (called === 'eval') return [[unescaped(0), false]];
     if (called === 'ssh') {
       const host = args.findIndex((w) => PROD.test(w));
-      return host === -1 ? [] : [[args.slice(host + 1).join(' '), true]];
+      return host === -1 ? [] : [[unescaped(host + 1), true]];
     }
     const flag = args.findIndex((w) => SHELL_STRING_FLAG.test(w));
     return SHELLS.has(called) && flag !== -1 ? [[String(args[flag + 1]), false]] : [];
