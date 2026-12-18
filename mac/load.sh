@@ -1,10 +1,28 @@
 #!/bin/bash
-# load.sh [--top N]
+# load.sh [--top N | --until-over]
 # Prints the Mac's load and a verdict: OK (room for more work), FULL (no new work starts, in a new session or a
-# running one), or OVER (the same, and bring it down),
-# judged on macOS and on Docker's VM, whichever is shorter.
+# running one), or OVER (the same), judged on macOS and on Docker's VM, whichever is shorter.
 # Then the N heaviest sessions (default 5) by memory footprint, resident plus compressed, of their whole
 # process tree, and the heaviest processes by CPU. Read-only.
+# --until-over reads it once a minute and returns, with the last reading, after three OVER in a row or ten in a row that
+# are FULL or OVER. The lead keeps one running for each Mac, and its end is what has the lead bring the load down
+# . It exits 1 on a reading with no verdict, and once what started it is gone,
+# so a dropped SSH connection leaves none behind.
+if [ "${1:-}" = "--until-over" ]; then
+  over=0; high=0
+  while [ "$(ps -o ppid= -p $$ | tr -d ' ')" != 1 ]; do
+    reading=$(bash "$0")
+    case "$reading" in
+      OVER:*) over=$((over + 1)); high=$((high + 1));;
+      FULL:*) over=0; high=$((high + 1));;
+      OK:*) over=0; high=0;;
+      *) echo "load.sh gave no verdict: $reading"; exit 1;;
+    esac
+    if [ "$over" -ge 3 ] || [ "$high" -ge 10 ]; then echo "$reading"; exit 0; fi
+    sleep 60
+  done
+  exit 1
+fi
 n=5; [ "${1:-}" = "--top" ] && n=$2
 cores=$(sysctl -n hw.ncpu)
 ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
