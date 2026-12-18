@@ -52,10 +52,13 @@ const LEADS = new Set(['{', '(', 'if', 'while', 'until', 'then', 'do', 'else', '
 const KEYWORDS = new Set([...LEADS, 'in']);
 const HEADERS = new Set(['for', 'select', 'case']);
 // A case item's pattern, after the case's in or the last item's ;;, which names no command.
-const CASE_PATTERN = /(?:(?<![^\s;])in\s|;;)\s*\(?[^\s;()]+\)/gu;
+const CASE_PATTERN = /(?:(?<=\bcase\s[^;\n]*\sin)|;;)\s*\(?[^\s;()]+\)/gu;
 const INNER = new Set([...SHELLS, 'eval', 'ssh']);
-// Stands in for an escaped \& while the line is split into commands, which would cut it there.
-const ESCAPED_AND = '';
+// What ends a simple command, read outside quotes.
+const SEPARATORS = new Set([';', '\n', '&', '&&', '||', '|', '|&', '(', ')']);
+// A word as bash splits it, and the quoting bash takes away from it: single quotes, double quotes and a backslash.
+const WORD = /(?:'[^']*'?|"(?:[^"\\]|\\.)*"?|\\.?|[^\s'"\\])+/gsu;
+const QUOTING = /'([^']*)'?|"((?:[^"\\]|\\.)*)"?|\\(.?)/gsu;
 // NAME=value, which the line may use as $NAME.
 const ASSIGNMENT = /(?<![\w$])([A-Za-z_]\w*)=(\S+)/gu;
 // 2>&1 and &>, which the word splitter would cut into commands of their own.
@@ -209,19 +212,37 @@ function localJob(text: string): boolean {
   });
 }
 
+/** The line's simple commands as written, cut where bash cuts them. */
+function simpleCommands(line: string): string[] {
+  const [head] = splitHeredocs(line);
+  const [blanked] = blankQuotes(head, true);
+  const found: string[] = [];
+  let start = 0;
+  for (const token of blanked.matchAll(TOKEN)) {
+    if (!SEPARATORS.has(token[0])) continue;
+    found.push(head.slice(start, token.index));
+    start = token.index + token[0].length;
+  }
+  return [...found, head.slice(start)];
+}
+
+/** The words bash passes a simple command, with its quotes and escapes taken away, so eval, ssh and a shell's -c get
+ * the text bash gives them. */
+const bashWords = (text: string): string[] => [...text.matchAll(WORD)].map(([word]) => word.replaceAll(QUOTING,
+  (_, single?: string, double?: string, escaped?: string) =>
+    single ?? double?.replaceAll(/\\([$`"\\])/gu, '$1') ?? String(escaped)));
+
 /** The command lines a line runs inside it, each with whether it runs on a prod host: a shell's -c string, eval's
  * words, and the remote command of an ssh to a prod host. */
 function innerLines(line: string): [text: string, onProd: boolean][] {
-  // The line's own shell drops the \ of an escaped & in eval's or ssh's words, so the shell they start runs it as one.
-  return commands(line.replaceAll('\\&', ESCAPED_AND)).flatMap((words): [string, boolean][] => {
+  return simpleCommands(line).map(bashWords).flatMap((words): [string, boolean][] => {
     const at = commandIndex(words, INNER);
     const called = name(words[at]);
     const args = words.slice(at + 1);
-    const unescaped = (from: number): string => args.slice(from).join(' ').replaceAll(ESCAPED_AND, '&');
-    if (called === 'eval') return [[unescaped(0), false]];
+    if (called === 'eval') return [[args.join(' '), false]];
     if (called === 'ssh') {
       const host = args.findIndex((w) => PROD.test(w));
-      return host === -1 ? [] : [[unescaped(host + 1), true]];
+      return host === -1 ? [] : [[args.slice(host + 1).join(' '), true]];
     }
     const flag = args.findIndex((w) => SHELL_STRING_FLAG.test(w));
     return SHELLS.has(called) && flag !== -1 ? [[String(args[flag + 1]), false]] : [];
