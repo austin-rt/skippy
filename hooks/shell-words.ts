@@ -313,9 +313,9 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       const [match, dollar] = found;
       const open = dollar === undefined ? 1 : 2;
       const at = found.index + open;
-      // shortcut: a substitution runs from the folder its line starts in, not one a cd before it moved to; revisit if a
-      // hook needs a cd followed into a substitution.
-      out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, values, start).commands);
+      // It runs from the folder the line has moved to by then.
+      const from = walk(restoreHeredocs(kept.slice(0, found.index), bodies), MAX_DEPTH, new Map(values), start).scope;
+      out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, values, from).commands);
     }
   }
   const parents: Scope[] = [];
