@@ -6,7 +6,7 @@
 // local tool is one in LOCAL, alone or as every command of a shell string, so a search run in parallel that only names a
 // host runs. It is not a sandbox: a script that hides the host or the runner is out of its scope. Any exception exits 0 with no decision.
 import path from 'node:path';
-import { blankQuotes, commandIndex, commands, expanded, splitHeredocs, type Words } from './shell-words.ts';
+import { blankQuotes, commandIndex, commands, expanded, HEREDOC_WORD, splitHeredocs, SUBSTITUTION, type Words } from './shell-words.ts';
 import { output, callRoot, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // The vendor APIs whose account prod shares, and the prod hosts, boxes and scripts the settings name.
@@ -38,16 +38,18 @@ const PARALLEL_VALUE = new Set(['-j', '--jobs', '-P', '--max-procs', '-N', '-n',
   '--eof', '--memfree', '--load']);
 const PARALLEL_INPUTS = /^::::?\+?$/u;
 const NAMED_INPUTS = /^:::\+?$/u;
-// What the job reader walks: a ; or newline, && or ||, a pipe, a background &, a parenthesis, or a word. An & that is
-// part of a redirect such as 2>&1 or &>, or an escaped \&, is none of them.
-const TOKEN = /[;\n]|&&|\|\||\|&?|(?<![&>|<\\])&(?![&>])|[()]|[^\s;&|()]+/gu;
+// What the job reader walks: a ; or newline, && or ||, a pipe, a background &, a parenthesis, a backtick, or a word. An &
+// that is part of a redirect such as 2>&1 or &>, or an escaped \&, is none of them.
+const TOKEN = /[;\n]|&&|\|\||\|&?|(?<![&>|<\\])&(?![&>])|[()]|(?<!\\)`|[^\s;&|()`]+/gu;
+// A coprocess, which bash runs in the background with no &.
+const COPROC = /^\s*coproc(?!\S)/u;
 const AND_OR = /&&|\|\|/gu;
 // The compound commands bash runs, and sends to the background, as one job, each with the word that closes it.
 const OPENS = new Map([['{', '}'], ['(', ')'], ['if', 'fi'], ['for', 'done'], ['while', 'done'], ['until', 'done'],
-  ['select', 'done'], ['case', 'esac']]);
+  ['select', 'done'], ['case', 'esac'], ['`', '`']]);
 // Words after which a new command starts.
 const LEADS = new Set(['{', '(', 'if', 'while', 'until', 'then', 'do', 'else', 'elif', '!', '}', ')', 'fi', 'done', 'esac', ';',
-  '\n', '&', '&&', '||', '|', '|&']);
+  '\n', '&', '&&', '||', '|', '|&', '`', 'coproc']);
 // A compound's own words, and the headers that list words for it to run over rather than run anything.
 const KEYWORDS = new Set([...LEADS, 'in']);
 const HEADERS = new Set(['for', 'select', 'case']);
@@ -192,11 +194,11 @@ function jobs(line: string): Job[] {
     if (word === ';' || word === '\n' || word === '&') {
       found.push({ text: head.slice(frame.start, token.index), background: word === '&' });
       frame.start = token.index + 1;
-    } else if (opens !== undefined && (commandStart || word === '(')) {
-      frame = { start: token.index + word.length, closer: opens, parent: frame };
-    } else if (frame.parent !== undefined && word === frame.closer && (commandStart || word === ')')) {
+    } else if (frame.parent !== undefined && word === frame.closer && (commandStart || word === ')' || word === '`')) {
       found.push({ text: head.slice(frame.start, token.index), background: false });
       frame = frame.parent;
+    } else if (opens !== undefined && (commandStart || word === '(' || word === '`')) {
+      frame = { start: token.index + word.length, closer: opens, parent: frame };
     }
     commandStart = LEADS.has(word);
   }
@@ -246,6 +248,12 @@ const bashWords = (text: string): string[] => [...text.matchAll(WORD)].map(([wor
 /** The command lines a line runs inside it, each with whether it runs on a prod host: a shell's -c string, eval's
  * words, and the remote command of an ssh to a prod host. */
 function innerLines(line: string): [text: string, onProd: boolean][] {
+  const [, bodies] = splitHeredocs(line);
+  // The heredocs on a command's input, which a shell or an ssh runs as its script.
+  const scripts = (args: Words, onProd: boolean): [string, boolean][] => args.flatMap((w): [string, boolean][] => {
+    const n = HEREDOC_WORD.exec(w)?.[1];
+    return n === undefined ? [] : [[String(bodies[Number(n)]), onProd]];
+  });
   return simpleCommands(line).map(bashWords).flatMap((words) => {
     const found: [string, boolean][] = [];
     // Every word, not only the command's first, since a case item, a function body or exec -a starts its simple command.
@@ -257,14 +265,25 @@ function innerLines(line: string): [text: string, onProd: boolean][] {
       if (called === 'eval') return [...found, [args.join(' '), false]];
       const host = called === 'ssh' ? args.findIndex((w) => PROD.test(w)) : -1;
       if (host !== -1) {
-        found.push([args.slice(host + 1).join(' '), true]);
+        found.push([args.slice(host + 1).join(' '), true], ...scripts(args, true));
         end = at + host + 2;
       }
       const flag = args.findIndex((w) => SHELL_STRING_FLAG.test(w));
-      if (SHELLS.has(called) && flag !== -1) found.push([String(args[flag + 1]), false]);
+      const run: [string, boolean][] = flag === -1 ? scripts(args, false) : [[String(args[flag + 1]), false]];
+      if (SHELLS.has(called)) found.push(...run);
     }
     return found;
   });
+}
+
+/** The text with each $( ) or backtick substitution made one word of the same length, so an option keeps its value, as in
+ * xargs -P $(nproc). */
+function wholeSubstitutions(text: string): string {
+  let out = text;
+  for (const found of blankQuotes(text)[0].matchAll(SUBSTITUTION)) {
+    out = out.slice(0, found.index) + '$'.padEnd(found[0].length, '_') + out.slice(found.index + found[0].length);
+  }
+  return out;
 }
 
 /** A job's pipelines, which its && and || run one after another. */
@@ -284,12 +303,12 @@ export function denied(command: string, onProd = false): string | null {
     || held.some((v) => new RegExp(String.raw`\$\{?${v}(?!\w)`, 'u').test(text));
   for (const job of jobs(line)) {
     for (const pipeline of pipelines(job.text).filter(prod)) {
-      for (const words of commands(pipeline)) {
+      for (const words of [...commands(pipeline), ...commands(wholeSubstitutions(pipeline))]) {
         const how = parallelIn(words);
         if (how !== null) return how;
       }
     }
-    if (job.background && prod(job.text) && !localJob(job.text)) return HOW.background;
+    if ((job.background || COPROC.test(job.text)) && prod(job.text) && !localJob(job.text)) return HOW.background;
   }
   for (const [inner, there] of innerLines(line)) {
     const how = denied(inner, onProd || there);

@@ -31,11 +31,11 @@ const DECLARATIONS = new Set<string | undefined>(['export', 'declare', 'local', 
 // A shell's -c, or a cluster of its short options that ends in c (-lc, -ec), takes the code to run as the next word.
 const SHELL_CODE_OPTION = /^-[a-zA-Z]*c$/u;
 // $(...) with one level of parentheses inside, or `...`.
-const SUBSTITUTION = /\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`/gu;
+export const SUBSTITUTION = /\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`/gu;
 const MAX_DEPTH = 3;
 const HEREDOC = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/uy;
 const HEREDOC_MARKER = /<<HEREDOC(\d+)/gu;
-const HEREDOC_WORD = /^<<HEREDOC(\d+)$/u;
+export const HEREDOC_WORD = /^<<HEREDOC(\d+)$/u;
 const OPERATOR = /(?<!<)<<(?!<)/gu;
 // A # that starts a word, which the line it sits on has blanked when quoted.
 const COMMENT = /(?:^|(?<=[\s;&|()]))#/u;

@@ -93,6 +93,19 @@ refuses('a subshell, group, if or case sent to the background, and & inside a sh
     `for p in 1 2 3; do curl -s "${API}?cursor=$((p*50))" & done; wait`,
     `curl -s "${API}/$((page+1))" & curl -s ${API}/2; wait`]);
 
+refuses('xargs -P with a substitution for its count', HOW.xargs, [`xargs -P $((2+2)) -I{} curl -s ${API}/{} < ids`,
+  `xargs -P$((2+2)) -I{} curl -s ${API}/{} < ids`, `xargs -P $(nproc) -I{} curl -s ${API}/{} < ids`]);
+
+refuses('& inside backticks, a heredoc a shell or an ssh to a prod host runs, and a coprocess', HOW.background, [
+  `echo \`curl -s ${API}/1 &\``, `{ echo \`date\`; curl -s ${API}/1; } & curl -s ${API}/2; wait`,
+  `sh <<EOF\ncurl -s ${API}/1 &\nwait\nEOF`, `bash <<'EOF'\nfor p in 1 2; do curl -s "${API}/$p" & done; wait\nEOF`,
+  'ssh prod-box <<EOF\ndocker logs a & docker logs b\nEOF', `coproc curl -s ${API}/1`,
+  `{ echo \\\`; curl -s ${API}/1; } & curl -s ${API}/2; wait`]);
+
+allows('a local tool given a substitution, backticks, a heredoc or a coprocess beside a prod read', [
+  'xargs -P $(nproc) grep -l flows.example.com < files', `cat \`ls\` & curl -s ${API}/healthz; wait`,
+  'coproc grep -l flows.example.com f', `bash <<EOF\ncurl -s ${API}/healthz\nEOF`, 'ssh prod-box <<EOF\ndocker ps\nEOF']);
+
 void describe('a line of many eval or ssh words', () => {
   void it('is read in time, since each passes on every word after it', () => {
     const started = performance.now();
