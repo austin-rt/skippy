@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { decide, denied, HOW } from '../hooks/parallel-prod-calls.ts';
+
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-parallel-prod-')));
+fs.writeFileSync(path.join(base, '.agent-workspace'), '');
+after(() => {
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+/** Each command is refused for the way it runs calls at once. */
+function refuses(title: string, how: string, commands: string[]): void {
+  void describe(title, () => {
+    for (const command of commands) {
+      void it(`refuses ${JSON.stringify(command)}`, () => {
+        assert.equal(denied(command), how);
+      });
+    }
+  });
+}
+
+function allows(title: string, commands: string[]): void {
+  void describe(title, () => {
+    for (const command of commands) {
+      void it(`allows ${JSON.stringify(command)}`, () => {
+        assert.equal(denied(command), null);
+      });
+    }
+  });
+}
+
+const API = 'https://flows.example.com/api/v1/executions';
+
+refuses('150 reads by id, six at a time', HOW.xargs, [`K=$(cat key); curl -s -H "X-API-KEY: $K" "${API}?limit=250" | jq -r '.data[].id' | head -150 | `
+  + `xargs -I{} -P6 sh -c 'curl -s -H "X-API-KEY: '"$K"'" "${API}/{}?includeData=true" | jq -r .id 2>/dev/null || echo "{} unreadable"'`]);
+
+allows('a single read whose & sits inside its quoted address', [`K=$(cat key); cd /tmp && curl -s -H "X-API-KEY: $K" "${API}?limit=250&includeData=true" > main.json; `
+  + `jq -r '.data[] | [.id, (.error.message // empty | .[0:120])] | @tsv' main.json | awk -F'\\t' '$2!=""' | head -20; echo done`]);
+
+refuses('xargs running more than one process, in every spelling', HOW.xargs, [`xargs -P 4 -I{} curl ${API}/{} < ids`,
+  `xargs -P0 -I{} curl ${API}/{} < ids`, `xargs --max-procs=4 -I{} curl ${API}/{} < ids`,
+  `xargs --max-procs 4 -I{} curl ${API}/{} < ids`, `xargs --max-args 1 -P 4 curl < urls # ${API}`, `xargs -tP4 -I{} curl ${API}/{} < ids`, `xargs -n 1 -P 4 curl < urls # ${API}`,
+  `xargs -P "$N" -I{} curl ${API}/{} < ids`, `sudo xargs -P4 -I{} curl ${API}/{} < ids`,
+  `bash -c 'xargs -P4 -I{} curl ${API}/{} < ids'`]);
+
+refuses('a process count with no value, which the hook cannot read as one', HOW.xargs, [`echo ${API} | xargs -P`,
+  `echo ${API} | xargs --max-procs`]);
+
+refuses('a job count with no value', HOW.parallel, [`echo ${API} | parallel -j`]);
+
+allows('xargs running one process at a time', [`xargs --max-args 1 --no-run-if-empty -P1 curl < urls # ${API}`,`xargs -I{} curl ${API}/{} < ids`, `xargs -P1 -I{} curl ${API}/{} < ids`,
+  `xargs -P 1 -I{} curl ${API}/{} < ids`, `xargs --max-procs 1 -I{} curl ${API}/{} < ids`, `xargs --max-procs=1 -I{} curl ${API}/{} < ids`,
+  "xargs -n1 grep -P 'flows.example.com' < files", "xargs -I {} grep -P4 'flows.example.com' {} < files"]);
+
+refuses('GNU parallel with more than one job, its default', HOW.parallel, [`parallel curl ${API}/{} ::: 1 2 3`,
+  `parallel -j 4 curl ${API}/{} ::: 1 2 3`, `parallel --jobs=4 curl ${API}/{} ::: 1 2 3`]);
+
+allows('GNU parallel with one job', [`parallel -j1 curl ${API}/{} ::: 1 2 3`, `parallel --jobs 1 curl ${API}/{} ::: 1 2 3`]);
+
+refuses("curl's own parallel transfers", HOW.curl, [`curl --parallel ${API}/1 ${API}/2`, `curl -sZ ${API}/1 ${API}/2`]);
+
+refuses('calls sent to the background', HOW.background, [`for i in 1 2 3; do curl ${API}/$i & done; wait`,
+  `curl ${API}/1 & curl ${API}/2`]);
+
+allows('& in an and-list or a redirect', [`curl ${API}/1 2>&1 | head && curl ${API}/2 &> out`, `curl ${API}/1 |& head`]);
+
+refuses('each prod and vendor service', HOW.xargs, ['xargs -P4 -I{} ssh prod-box docker logs {} < names',
+  'xargs -P4 -I{} ssh root@192.0.2.10 docker logs {} < names', 'xargs -P4 -I{} ssh prod-box-2 docker logs {} < names',
+  'xargs -P4 -I{} curl https://app.example.com/api/v1/contacts/{} < ids', 'xargs -P4 -I{} curl https://cms.example.com/api/x/{} < ids',
+  'xargs -P4 -I{} curl https://example.com/{} < paths', "xargs -P4 -I{} scripts/read-db.sh db 'select {}' < ids",
+  'xargs -P4 -I{} aws ssm send-command --document-name prod-read --parameters {} < p',
+  'xargs -P4 -I{} curl https://api.openai.com/v1/{} < p', 'xargs -P4 -I{} curl https://api.anthropic.com/v1/{} < p',
+  'xargs -P4 -I{} curl https://api.stripe.com/v1/customers/{} < ids', 'xargs -P4 -I{} stripe customers retrieve {} < ids']);
+
+allows('parallel calls to dev, test and local services, and names that are no host', [
+  'xargs -P4 -I{} curl https://dev-flows.example.com/api/v1/executions/{} < ids',
+  'xargs -P4 -I{} curl https://flows.acme.dev/api/v1/executions/{} < ids',
+  'xargs -P4 -I{} curl https://test.example.com/{} < ids', 'xargs -P4 -I{} curl http://localhost:5678/api/v1/executions/{} < ids',
+  'xargs -P4 -I{} mail-read --to team@example.com {} < ids', 'xargs -P4 -I{} grep -l pipestripe {} < files']);
+
+void describe('the hook as a command', () => {
+  void it('prints the deny for a refused call', () => {
+    const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command: `xargs -P4 -I{} curl ${API}/{} < ids` }, cwd: base });
+    const hook = fileURLToPath(new URL('../hooks/parallel-prod-calls.ts', import.meta.url));
+    assert.match(spawnSync('node', [hook], { input, encoding: 'utf8' }).stdout, /"permissionDecision":"deny"/u);
+  });
+});
+
+void describe('decide', () => {
+  void it('denies a parallel prod call, quoting it and saying how to read instead', () => {
+    const command = `xargs -P4 -I{} curl ${API}/{} < ids`;
+    const reason = decide({ tool_name: 'Bash', tool_input: { command }, cwd: base })?.hookSpecificOutput.permissionDecisionReason ?? '';
+    assert.ok(reason.includes(`denied \`${command}\`: it calls a prod or vendor service ${HOW.xargs}.`));
+    assert.match(reason, /one at a time, in the smallest piece/u);
+  });
+
+  void it('gives no decision for another tool, an allowed command or a call outside an acme workspace', () => {
+    const command = `xargs -P4 -I{} curl ${API}/{} < ids`;
+    assert.deepEqual([decide({ tool_name: 'Read', tool_input: { command }, cwd: base }),
+      decide({ tool_name: 'Bash', tool_input: { command: `curl ${API}/1` }, cwd: base }),
+      decide({ tool_name: 'Bash', tool_input: { command }, cwd: os.tmpdir() }), decide({ tool_name: 'Bash', cwd: base })],
+    [null, null, null, null]);
+  });
+});
