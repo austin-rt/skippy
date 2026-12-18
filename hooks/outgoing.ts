@@ -2,7 +2,7 @@
 // outgoing text (no-secrets.ts, writing-style.ts) share this reading. Not a hook itself.
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, commitWords, fullPath, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
+import { blankQuotes, commandIndex, commitWords, fullPath, GIT_VALUE_OPTIONS, inFolders, splitHeredocs, type Words } from './shell-words.ts';
 import { isObject, settings, text, type HookInput } from './workspace.ts';
 
 /** Whether a tool posts to a chat, by the names the settings give. */
@@ -37,11 +37,11 @@ const TAKES_MORE = new Set(['-a', '--all', '-p', '--patch', '--interactive', '--
 // git subcommands that leave the index as they find it, so a commit after them still takes only what was staged.
 const LEAVES_INDEX = new Set(['status', 'diff', 'log', 'show', 'rev-parse']);
 // Other commands that change no index. Any command not here, a script or make included, may stage files.
-const READS = new Set(['cd', 'pwd', 'echo', 'printf', 'true', 'test', 'ls', 'cat', 'grep', 'rg', 'head', 'tail', 'wc', 'sleep',
+const READS = new Set(['cd', 'pwd', 'echo', 'printf', 'true', 'test', '[', '[[', 'ls', 'cat', 'grep', 'rg', 'head', 'tail', 'wc', 'sleep',
   'date']);
 // git options and environment that point it at a repository other than the folder it runs in.
 const POINTS_ELSEWHERE = /^--(?:git-dir|work-tree)/u;
-const ELSEWHERE_ENVIRONMENT = /\bGIT_(?:DIR|WORK_TREE)=/u;
+const ELSEWHERE_ENVIRONMENT = /(?<![\w$])GIT_(?:DIR|WORK_TREE)=/u;
 
 /** The folder a git command runs in, after its -C options, the index of its subcommand in words, or -1, and whether
  * --git-dir or --work-tree points it at a repository other than the folder's. */
@@ -107,7 +107,8 @@ const ghSources = (words: Words, at: number, cwd: string): Source[] => [
 export function bashOutgoing(command: string, cwd: string): Outgoing {
   const sent: Outgoing = { commits: [], texts: [] };
   let indexChanged = false;
-  const pointed = ELSEWHERE_ENVIRONMENT.test(command);
+  // Read outside quotes and heredoc bodies, so a commit message that names GIT_DIR= sets nothing.
+  const pointed = ELSEWHERE_ENVIRONMENT.test(blankQuotes(splitHeredocs(command)[0], true)[0]);
   for (const [words, folder] of inFolders(command, cwd)) {
     const at = commandIndex(words, new Set(['git', 'gh']));
     const name = path.basename(words[at] ?? '');

@@ -151,7 +151,7 @@ export const commitOptions = (args: Words): [name: string, value: string][] => c
 /** A git commit's options, as commitOptions gives them, and its paths: every word that is neither an option nor an
  * option's value, and every word after --. */
 const REDIRECT = /^\d*(?:&>|[<>])/u;
-const REDIRECT_ALONE = /^\d*(?:&>>?|>>?|>\||<>?|>&|<&|<<)$/u;
+const REDIRECT_ALONE = /^\d*(?:&>>?|>>?|>\||<>?|>&|<&|<<<?)$/u;
 
 export function commitWords(args: Words): [options: [name: string, value: string][], paths: Words] {
   const found: [string, string][] = [];

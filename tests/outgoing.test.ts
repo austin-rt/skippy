@@ -19,7 +19,7 @@ void describe('bashOutgoing', () => {
     const marks = (command: string): [boolean, boolean][] => bashOutgoing(command, '/r').commits.map((c) => [c.elsewhere, c.staged]);
     assert.deepEqual(['git --git-dir=/o/.git commit -m x', 'git --git-dir /o/.git commit -m x', 'git --work-tree=/o commit -m x',
       'GIT_DIR=/o/.git git commit -m x', 'export GIT_WORK_TREE=/o; git commit -m x'].map(marks).flat(), Array(5).fill([true, false]));
-    assert.deepEqual(marks('git -C /o commit -m x'), [[false, true]]);
+    assert.deepEqual(['git -C /o commit -m x', 'git commit -m "docs: unset GIT_DIR= first"', "git commit -F - <<'EOF'\nGIT_DIR=x\nEOF", 'MY_GIT_DIR=/o git commit -m x'].map(marks).flat(), Array(4).fill([false, true]));
   });
 
   void it('gives the message file of a commit pointed elsewhere no folder, so it is scanned wherever it lands', () => {
@@ -32,8 +32,8 @@ void describe('bashOutgoing', () => {
     const staged = (command: string): boolean[] => bashOutgoing(command, '/r').commits.map((c) => c.staged);
     assert.deepEqual(['git commit --amend --no-edit', "git commit -F - <<'EOF'\nx\nEOF", 'git log -1; git commit -m x',
       'git diff --cached && git show HEAD && git rev-parse HEAD && git status && git commit -m x', 'git commit -m x > out.log 2> err.log',
-      'git commit -m x >out.log', 'git commit -m x &> out.log', 'git commit -m x < in.txt', 'cd /r && echo x && ls && git commit -m x']
-      .map(staged), Array(9).fill([true]));
+      'git commit -m x >out.log', 'git commit -m x &> out.log', 'git commit -m x < in.txt', 'cd /r && echo x && ls && git commit -m x', '[ -n x ] && [[ -n x ]] && git commit -m x',
+      'git commit -F - <<< "the message"'].map(staged), Array(11).fill([true]));
     assert.deepEqual(['git commit -a -m x', 'git commit --all -m x', 'git commit --include -m x f', 'git commit -i -m x f',
       'git commit -o -m x f', 'git commit --only -m x f', 'git commit -p', 'git commit --patch', 'git commit --interactive',
       'git commit --pathspec-from-file=f -m x', 'git commit -m x f', 'git commit -m x -- f', 'git -C r add f; git -C s commit -m x',
