@@ -11,19 +11,24 @@ HOOK = Path(__file__).resolve().parent.parent / "heavy-gate.py"
 WRAPPER = "bash ~/.claude/skills/team-system/scripts/heavy-run.sh"
 
 
-def answer(command):
+def answer(command, cwd=None):
     out = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True,
-                         input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})).stdout.strip()
+                         input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                                           "cwd": cwd or os.getcwd()})).stdout.strip()
     return json.loads(out)["hookSpecificOutput"] if out else {}
 
 
-def reaches(command):
+def reaches(command, cwd=None):
     """The command the shell runs once the hook has answered."""
-    return answer(command).get("updatedInput", {}).get("command", command)
+    return answer(command, cwd).get("updatedInput", {}).get("command", command)
 
 
 def through_heavy_run(command):
     return "%s %s" % (WRAPPER, shlex.quote(command))
+
+
+def checked(command):
+    return "%s --check %s" % (WRAPPER, shlex.quote(command))
 
 
 class HeavyCommandsGoThroughHeavyRun(unittest.TestCase):
@@ -143,47 +148,302 @@ class LightCommandsRunAsTheyAre(unittest.TestCase):
     def test_gradlew_tasks(self):
         self.assertEqual(answer("./gradlew tasks"), {})
 
+    def test_lint_and_types(self):
+        self.assertEqual(answer("npx eslint src && npx tsc --noEmit && npm run lint && make lint"), {})
 
-UNWRAPPED = "bash -c 'eval \"$*\"' bash"
+    def test_git_and_gh(self):
+        self.assertEqual(answer("git push && gh pr view 12"), {})
+
+    def test_npm_view_of_a_test_runner(self):
+        self.assertEqual(answer("npm view vitest version"), {})
+
+    def test_playwright_install(self):
+        self.assertEqual(answer("npx playwright install chromium"), {})
+
+    def test_a_site_dev_server(self):
+        self.assertEqual(answer("npx astro dev"), {})
+
+
+class ChecksGoThroughHeavyRunCheck(unittest.TestCase):
+    def test_vitest(self):
+        self.assertEqual(reaches("npx vitest run src"), checked("npx vitest run src"))
+
+    def test_jest_inside_time_limit(self):
+        command = "~/.claude/skills/team-system/scripts/time-limit.sh 900 npx jest src/api"
+        self.assertEqual(reaches(command), checked(command))
+
+    def test_playwright_test(self):
+        self.assertEqual(reaches("npx playwright test e2e/flows"), checked("npx playwright test e2e/flows"))
+
+    def test_playwright_test_through_pnpm_exec(self):
+        self.assertEqual(reaches("pnpm exec playwright test"), checked("pnpm exec playwright test"))
+
+    def test_node_test(self):
+        self.assertEqual(reaches("node --test infra/a.test.ts"), checked("node --test infra/a.test.ts"))
+
+    def test_c8(self):
+        self.assertEqual(reaches("npx c8 node --test"), checked("npx c8 node --test"))
+
+    def test_npm_test(self):
+        self.assertEqual(reaches("npm test"), checked("npm test"))
+
+    def test_npm_run_of_a_test_script(self):
+        self.assertEqual(reaches("npm run -s test:coverage"), checked("npm run -s test:coverage"))
+
+    def test_npm_run_build_is_a_check_not_a_build_slot(self):
+        self.assertEqual(reaches("npm run build"), checked("npm run build"))
+
+    def test_pnpm_script_without_run(self):
+        self.assertEqual(reaches("pnpm e2e"), checked("pnpm e2e"))
+
+    def test_pnpm_script_after_a_filter(self):
+        self.assertEqual(reaches("pnpm --filter web test"), checked("pnpm --filter web test"))
+
+    def test_yarn_binary(self):
+        self.assertEqual(reaches("yarn vitest"), checked("yarn vitest"))
+
+    def test_yarn_workspace_test(self):
+        self.assertEqual(reaches("yarn workspace web-app test"), checked("yarn workspace web-app test"))
+
+    def test_yarn_workspaces_foreach_run_test(self):
+        self.assertEqual(reaches("yarn workspaces foreach -A run test"), checked("yarn workspaces foreach -A run test"))
+
+    def test_corepack_pnpm_test(self):
+        self.assertEqual(reaches("corepack pnpm test"), checked("corepack pnpm test"))
+
+    def test_site_build(self):
+        self.assertEqual(reaches("npx astro build"), checked("npx astro build"))
+
+    def test_storybook_build(self):
+        self.assertEqual(reaches("storybook build"), checked("storybook build"))
+
+    def test_make_test_target(self):
+        self.assertEqual(reaches("make e2e-coverage"), checked("make e2e-coverage"))
+
+    def test_browser_python(self):
+        self.assertEqual(reaches("~/.local/bin/browser-python flows.py"), checked("~/.local/bin/browser-python flows.py"))
+
+    def test_playwright_run_by_its_path(self):
+        command = "./node_modules/.bin/playwright test"
+        self.assertEqual(reaches(command), checked(command))
+
+    def test_only_the_check_of_a_line_waits(self):
+        self.assertEqual(reaches("npx eslint src && npx vitest run"), "npx eslint src && " + checked("npx vitest run"))
+
+
+def script(text, name="run.sh"):
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, name)
+    with open(path, "w") as f:
+        f.write(text)
+    return folder, path
+
+
+class ScriptsThatRunAChecks(unittest.TestCase):
+    def test_a_shell_script_that_runs_vitest(self):
+        folder, _ = script("cd app\nnpx vitest run\n")
+        self.assertEqual(reaches("bash run.sh", folder), checked("bash run.sh"))
+
+    def test_a_shell_script_run_by_its_path(self):
+        _, path = script("#!/bin/bash\nnpm test\n")
+        self.assertEqual(reaches(path), checked(path))
+
+    def test_a_script_after_a_cd(self):
+        folder, _ = script("npx playwright test\n")
+        self.assertEqual(reaches("cd %s && bash run.sh" % folder), "cd %s && %s" % (folder, checked("bash run.sh")))
+
+    def test_a_python_script_that_imports_camoufox(self):
+        folder, _ = script("from camoufox.sync_api import Camoufox\n", "shot.py")
+        self.assertEqual(reaches("python3 shot.py", folder), checked("python3 shot.py"))
+
+    def test_a_node_script_that_requires_playwright(self):
+        folder, _ = script("const { chromium } = require('playwright');\n", "shot.js")
+        self.assertEqual(reaches("node shot.js", folder), checked("node shot.js"))
+
+    def test_python_code_in_a_heredoc_that_starts_jest(self):
+        command = "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['npx', 'jest'])\nEOF"
+        self.assertEqual(reaches(command), checked(command))
+
+    def test_a_shell_script_whose_comment_names_a_browser(self):
+        folder, _ = script("# signs in with Camoufox elsewhere\necho hi\n")
+        self.assertEqual(answer("bash run.sh", folder), {})
+
+    def test_a_python_script_that_edits_a_playwright_file(self):
+        folder, _ = script("p = 'e2e/playwright.config.ts'\nprint(open(p).read())\n", "edit.py")
+        self.assertEqual(answer("python3 edit.py", folder), {})
+
+    def test_a_script_that_a_script_runs_is_not_read(self):
+        folder, _ = script("bash inner.sh\n")
+        with open(os.path.join(folder, "inner.sh"), "w") as f:
+            f.write("npx vitest run\n")
+        self.assertEqual(answer("bash run.sh", folder), {})
+
+    def test_a_module_run_does_not_read_its_arguments_as_the_script(self):
+        folder, _ = script("from camoufox.sync_api import Camoufox\n", "shot.py")
+        self.assertEqual(answer("python3 -m pyflakes shot.py", folder), {})
+
+    def test_a_syntax_check_runs_no_script(self):
+        folder, _ = script("npx vitest run\n")
+        self.assertEqual(answer("bash -n run.sh", folder), {})
+
+    def test_code_on_stdin_does_not_read_its_arguments_as_the_script(self):
+        folder, _ = script("from camoufox.sync_api import Camoufox\n", "shot.py")
+        self.assertEqual(answer("python3 - shot.py <<'EOF'\nprint(1)\nEOF", folder), {})
+
+    def test_a_script_run_by_its_path_is_read_in_the_language_of_its_first_line(self):
+        _, path = script("#!/usr/bin/env python3\nfrom playwright.sync_api import sync_playwright\n", "shoot")
+        self.assertEqual(reaches(path), checked(path))
+
+    def test_a_script_run_by_its_path_is_read_in_the_language_of_its_extension(self):
+        _, path = script("from playwright.sync_api import sync_playwright\n", "shoot.py")
+        self.assertEqual(reaches(path), checked(path))
+
+    def test_a_file_of_no_known_language_is_not_read(self):
+        _, path = script("const { chromium } = require('playwright');\n", "shoot")
+        self.assertEqual(answer(path), {})
+
+    def test_python_code_that_starts_vitest_in_a_string(self):
+        folder, _ = script("import subprocess\nsubprocess.run('npx vitest run', shell=True)\n", "t.py")
+        self.assertEqual(reaches("python3 t.py", folder), checked("python3 t.py"))
+
+    def test_python_code_that_runs_browser_python(self):
+        folder, _ = script("import subprocess\nsubprocess.run(['/Users/me/.local/bin/browser-python', 'shot.py'])\n", "t.py")
+        self.assertEqual(reaches("python3 t.py", folder), checked("python3 t.py"))
+
+    def test_python_code_that_imports_camoufox_after_another_statement(self):
+        command = "python3 -c 'import json; from camoufox.sync_api import Camoufox'"
+        self.assertEqual(reaches(command), checked(command))
+
+    def test_python_code_that_runs_a_package_test_from_a_list(self):
+        folder, _ = script("import subprocess\nsubprocess.run([\"pnpm\", \"test\"])\n", "t.py")
+        self.assertEqual(reaches("python3 t.py", folder), checked("python3 t.py"))
+
+    def test_python_code_whose_strings_only_name_a_runner(self):
+        folder, _ = script("print('Frontend (vitest): upstream')\nDEPS = ['vitest', 'jest']\nx = 'npx vitest run'\n", "t.py")
+        self.assertEqual(answer("python3 t.py", folder), {})
+
+    def test_a_node_script_whose_comment_names_a_build(self):
+        folder, _ = script("// Part of `npm run build`.\nconsole.log('links ok');\n", "links.mjs")
+        self.assertEqual(answer("node links.mjs", folder), {})
+
+    def test_a_node_script_that_spawns_a_package_test(self):
+        folder, _ = script("import { spawn } from 'node:child_process';\nspawn('pnpm', ['test'], { stdio: 'inherit' });\n", "t.mjs")
+        self.assertEqual(reaches("node t.mjs", folder), checked("node t.mjs"))
+
+    def test_python_code_that_runs_a_check_from_an_f_string(self):
+        folder, _ = script("import subprocess\nsubprocess.run(f\"pnpm test --filter {x}\", shell=True)\n", "t.py")
+        self.assertEqual(reaches("python3 t.py", folder), checked("python3 t.py"))
+
+    def test_python_code_that_runs_a_check_through_an_imported_name(self):
+        folder, _ = script("from subprocess import check_output\ncheck_output(['npx', 'vitest', 'run'])\n", "t.py")
+        self.assertEqual(reaches("python3 t.py", folder), checked("python3 t.py"))
+
+    def test_python_code_that_runs_a_check_through_a_module_alias(self):
+        folder, _ = script("import subprocess as sp\nsp.run(['pnpm', 'test'])\n", "t.py")
+        self.assertEqual(reaches("python3 t.py", folder), checked("python3 t.py"))
+
+    def test_a_node_script_whose_regex_matches_a_runner(self):
+        folder, _ = script("const m = /npm test/.exec('npm test');\nconsole.log(m);\n", "t.mjs")
+        self.assertEqual(answer("node t.mjs", folder), {})
+
+    def test_a_zx_script_that_runs_a_package_test(self):
+        folder, _ = script("import { $ } from 'zx';\nawait $`pnpm test`;\n", "t.mjs")
+        self.assertEqual(reaches("node t.mjs", folder), checked("node t.mjs"))
+
+    def test_a_node_script_that_runs_a_template_command(self):
+        folder, _ = script("import { execSync } from 'node:child_process';\nexecSync(`npm run e2e`);\n", "t.mjs")
+        self.assertEqual(reaches("node t.mjs", folder), checked("node t.mjs"))
+
+    def test_a_node_script_that_imports_camoufox(self):
+        folder, _ = script("import { Camoufox } from \"camoufox-js\";\n", "cf.mjs")
+        self.assertEqual(reaches("node cf.mjs", folder), checked("node cf.mjs"))
+
+    def test_a_node_script_that_loads_playwright_when_it_runs(self):
+        folder, _ = script("const { chromium } = await import(\"playwright\");\n", "dyn.mjs")
+        self.assertEqual(reaches("node dyn.mjs", folder), checked("node dyn.mjs"))
+
+    def test_a_tsx_script_run_through_pnpm(self):
+        folder, _ = script("import { chromium } from 'playwright';\n", "pw.ts")
+        self.assertEqual(reaches("pnpm tsx pw.ts", folder), checked("pnpm tsx pw.ts"))
+
+    def test_a_script_that_hands_a_check_to_heavy_run(self):
+        folder, _ = script("bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check npx vitest run\n")
+        self.assertEqual(reaches("bash run.sh", folder), checked("bash run.sh"))
+
+
+class PhoneRunsStayAsTheyAre(unittest.TestCase):
+    def test_a_phone_run(self):
+        self.assertEqual(answer("~/.claude/skills/team-system/scripts/phone-run.sh iphone-14 npx playwright test"), {})
+
+    def test_a_script_that_runs_phone_run(self):
+        folder, _ = script("phone-run.sh android maestro test flows\nnpx vitest run\n")
+        self.assertEqual(answer("bash run.sh", folder), {})
+
+    def test_a_heavy_run_call_of_a_phone_run(self):
+        self.assertEqual(answer("heavy-run.sh phone-run.sh android maestro test flows"), {})
+
+    def test_a_python_script_that_drives_a_browser_on_a_phone_run(self):
+        folder, _ = script("from playwright.sync_api import sync_playwright\nimport subprocess\n"
+                           "subprocess.run(['phone-run.sh', 'android', 'adb', 'devices'])\n", "drive.py")
+        self.assertEqual(answer("python3 drive.py", folder), {})
+
+    def test_a_line_with_a_check_and_a_phone_run(self):
+        self.assertEqual(answer("(npx vitest run; python3 -c 'import os; os.system(\"phone-run.sh android true\")')"), {})
+
+    def test_a_line_with_a_heavy_command_and_a_phone_run(self):
+        self.assertEqual(answer("(npm ci && phone-run.sh android npx expo run:android)"), {})
 
 
 class HeavyRunCalls(unittest.TestCase):
     def test_a_heavy_command_stays_through_heavy_run(self):
         self.assertEqual(answer("bash ~/.claude/skills/team-system/scripts/heavy-run.sh 'docker compose down'"), {})
 
-    def test_a_device_script_runs_without_heavy_run(self):
+    def test_a_light_command_becomes_a_check(self):
         self.assertEqual(reaches("bash ~/.claude/skills/team-system/scripts/heavy-run.sh bash wait-queue.sh"),
-                         UNWRAPPED + " bash wait-queue.sh")
+                         "bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check bash wait-queue.sh")
 
-    def test_a_test_run_runs_without_heavy_run(self):
+    def test_a_test_run_becomes_a_check(self):
         self.assertEqual(reaches("cd ~/code/web-app && heavy-run.sh 'npx playwright test' > run.log"),
-                         "cd ~/code/web-app && " + UNWRAPPED + " 'npx playwright test' > run.log")
+                         "cd ~/code/web-app && heavy-run.sh --check 'npx playwright test' > run.log")
 
-    def test_an_unwrapped_command_runs_in_a_child_shell(self):
-        with tempfile.TemporaryDirectory() as here:
-            out = subprocess.run(["bash", "-c", reaches("heavy-run.sh 'cd / && echo moved'") + "; pwd"], cwd=here,
-                                 capture_output=True, text=True).stdout.split()
-        self.assertEqual(out, ["moved", os.path.realpath(here)])
+    def test_a_check_stays_a_check(self):
+        self.assertEqual(answer("heavy-run.sh --check 'npx vitest run'"), {})
 
-    def test_a_call_behind_time_limit_runs_without_heavy_run(self):
+    def test_heavy_run_named_as_a_file_beside_a_call(self):
+        self.assertEqual(reaches("(cat scripts/heavy-run.sh && heavy-run.sh npx vitest run)"),
+                         "(cat scripts/heavy-run.sh && heavy-run.sh --check npx vitest run)")
+
+    def test_a_bare_check_beside_a_call_in_a_line_read_as_one(self):
+        command = "(bash ~/.claude/skills/team-system/scripts/heavy-run.sh 'pnpm lint'; vitest run)"
+        self.assertEqual(reaches(command), checked(
+            "(bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check 'pnpm lint'; vitest run)"))
+
+    def test_a_loop_with_a_call_and_a_bare_check(self):
+        command = "for p in a b; do heavy-run.sh 'pnpm install'; vitest run; done"
+        self.assertEqual(reaches(command), checked(command))
+
+    def test_a_heavy_command_marked_as_a_check_goes_back_to_the_slot(self):
+        self.assertEqual(reaches("heavy-run.sh --check npm ci"), "heavy-run.sh npm ci")
+
+    def test_a_call_behind_time_limit_becomes_a_check(self):
         self.assertEqual(reaches("time-limit.sh 3600 bash ~/.claude/skills/team-system/scripts/heavy-run.sh bash wait-queue.sh"),
-                         "time-limit.sh 3600 " + UNWRAPPED + " bash wait-queue.sh")
+                         "time-limit.sh 3600 bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check bash wait-queue.sh")
 
     def test_a_quoted_mention_of_heavy_run_stays(self):
         self.assertEqual(reaches("git commit -m 'retry; heavy-run.sh adb' && heavy-run.sh adb devices"),
-                         "git commit -m 'retry; heavy-run.sh adb' && " + UNWRAPPED + " adb devices")
+                         "git commit -m 'retry; heavy-run.sh adb' && heavy-run.sh --check adb devices")
 
     def test_each_call_is_routed_by_its_own_command(self):
         self.assertEqual(reaches("heavy-run.sh 'npm ci' && heavy-run.sh 'npx playwright test'"),
-                         "heavy-run.sh 'npm ci' && " + UNWRAPPED + " 'npx playwright test'")
+                         "heavy-run.sh 'npm ci' && heavy-run.sh --check 'npx playwright test'")
 
     def test_only_the_heavy_command_of_a_line_goes_through_heavy_run(self):
-        self.assertEqual(reaches("cd app && npm ci && npx playwright test"),
-                         "cd app && " + through_heavy_run("npm ci") + " && npx playwright test")
+        self.assertEqual(reaches("cd app && npm ci && npx eslint src"),
+                         "cd app && " + through_heavy_run("npm ci") + " && npx eslint src")
 
-    def test_an_unwrapped_call_beside_a_heavy_command_stays_out_of_heavy_run(self):
+    def test_a_check_call_beside_a_heavy_command(self):
         self.assertEqual(reaches("heavy-run.sh bash wait-queue.sh; npm ci"),
-                         UNWRAPPED + " bash wait-queue.sh; " + through_heavy_run("npm ci"))
+                         "heavy-run.sh --check bash wait-queue.sh; " + through_heavy_run("npm ci"))
 
     def test_a_redirect_to_stdout_does_not_split_the_command(self):
         self.assertEqual(reaches("npm ci > ci.log 2>&1"), through_heavy_run("npm ci > ci.log 2>&1"))
@@ -194,6 +454,9 @@ class HeavyRunCalls(unittest.TestCase):
 
     def test_a_heavy_command_using_an_unexported_variable_goes_through_heavy_run_with_it(self):
         self.assertEqual(reaches("D=apps/web; npm ci --prefix $D"), through_heavy_run("D=apps/web; npm ci --prefix $D"))
+
+    def test_a_check_using_an_unexported_variable_goes_through_heavy_run_with_it(self):
+        self.assertEqual(reaches("D=src; npx vitest run $D"), checked("D=src; npx vitest run $D"))
 
     def test_a_heavy_command_after_a_sourced_file_goes_through_heavy_run_with_it(self):
         self.assertEqual(reaches("source .env && npm ci"), through_heavy_run("source .env && npm ci"))
@@ -215,20 +478,23 @@ class HeavyRunCalls(unittest.TestCase):
         self.assertEqual(reaches("export D=web; npm ci --prefix $D && bash queue.sh"),
                          "export D=web; " + through_heavy_run("npm ci --prefix $D") + " && bash queue.sh")
 
-    def test_a_light_call_after_an_unexported_variable_runs_without_heavy_run(self):
-        self.assertEqual(reaches("D=apps/web; heavy-run.sh bash queue.sh $D"), "D=apps/web; " + UNWRAPPED + " bash queue.sh $D")
+    def test_a_light_call_after_an_unexported_variable_becomes_a_check(self):
+        self.assertEqual(reaches("D=apps/web; heavy-run.sh bash queue.sh $D"), "D=apps/web; heavy-run.sh --check bash queue.sh $D")
 
     def test_a_command_naming_heavy_run_as_a_file_stays(self):
         self.assertEqual(answer("time-limit.sh 60 shellcheck ~/.claude/skills/team-system/scripts/heavy-run.sh"), {})
 
-    def test_a_call_through_zsh_runs_without_heavy_run(self):
-        self.assertEqual(reaches("zsh heavy-run.sh bash queue.sh"), UNWRAPPED + " bash queue.sh")
+    def test_a_call_through_zsh_becomes_a_check(self):
+        self.assertEqual(reaches("zsh heavy-run.sh bash queue.sh"), "zsh heavy-run.sh --check bash queue.sh")
 
     def test_a_nested_line_goes_through_heavy_run_whole(self):
         self.assertEqual(reaches("if true; then npm ci; fi"), through_heavy_run("if true; then npm ci; fi"))
 
     def test_a_nested_line_with_a_heavy_run_call_is_never_wrapped_again(self):
-        self.assertEqual(answer("( heavy-run.sh adb devices ) && npm ci"), {})
+        self.assertEqual(reaches("( heavy-run.sh adb devices ) && npm ci"), "( heavy-run.sh --check adb devices ) && npm ci")
+
+    def test_a_nested_check_goes_through_heavy_run_check_whole(self):
+        self.assertEqual(reaches("for p in unit e2e; do npm run test:$p; done"), checked("for p in unit e2e; do npm run test:$p; done"))
 
 
 if __name__ == "__main__":

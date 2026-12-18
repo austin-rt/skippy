@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""PreToolUse guard: a heavy command runs through heavy-run.sh, and only a heavy one does.
+"""PreToolUse guard: each command runs the way its load on the Mac needs, through heavy-run.sh.
 
-Installs, builds, images and stacks (npm ci, docker build, make build and the like) write tens of thousands of files
-and fill the Mac every session shares. Two at once, or one while load is high, slowed every session down twice.
-heavy-run.sh waits for the load check to say OK and runs one heavy command on the Mac at a time, so a command that does
-not load the Mac (a device script, a test run, a lint) must not hold its one slot.
+Installs, builds, images, stacks and devices (npm ci, docker build, make build and the like) write tens of thousands of
+files and fill the Mac every session shares, so they go through heavy-run.sh, which runs one at a time once the load
+check says OK. Check runs (a test runner, a site build, a browser, or a script that runs one) take every core for
+minutes, so they go through `heavy-run.sh --check`, which waits for the same OK but starts any number of them beside
+each other and beside a build. Everything else (lint, tsc, git, gh) runs at once.
 
-This hook alone decides what is heavy and rewrites the call to match, command by command: a bare heavy command goes
-through heavy-run.sh, and a heavy-run.sh call whose command is not heavy runs that command at once. Only a command the shell runs counts,
-found the way kill-ask.py finds one, so the same words inside a quoted argument (a commit message, a sed replacement)
-do not.
+This hook alone decides what is heavy and what is a check, command by command: a bare heavy command goes through
+heavy-run.sh, a bare check through heavy-run.sh --check, and a heavy-run.sh call is never taken away, only given --check
+when its command is not heavy, or that flag taken off when it is. A command, or a script, that runs phone-run.sh stays as
+it is: phone-run.sh gives a phone to one run at a time, and a run waiting for room would leave the phone idle. Only a
+command the shell runs counts, found the way kill-ask.py finds one, so the same words inside a quoted argument (a commit
+message, a sed replacement) do not.
 
 Fails open: any exception exits 0 with no decision.
 """
@@ -20,15 +23,18 @@ import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from shell_words import ASSIGNMENT, KEYWORDS, RUNNERS, SHELLS, blank_quotes, command_index, commands, expanded  # noqa: E402
+from shell_words import (ASSIGNMENT, KEYWORDS, RUNNERS, SHELLS, blank_quotes, command_index, commands,  # noqa: E402
+                         expanded, inline_code)
 
 WRAPPER = "~/.claude/skills/team-system/scripts/heavy-run.sh"
-# The heavy-run.sh word in a command, with the shell named before it, if any.
-INVOCATION = re.compile(r"(?:(?<!\S)(?:bash|sh|zsh)\s+)?(?<!\S)\S*heavy-run\.sh(?!\S)")
-# What a heavy-run.sh call becomes: the `bash -c "$*"` heavy-run.sh runs its command with, in a child shell, without the slot.
-UNWRAPPED = "bash -c 'eval \"$*\"' bash"
+CHECK = "--check"
+HEAVY, CHECKED, PHONE = "heavy", "check", "phone"
+# A heavy-run.sh word, and the --check after it when there is one.
+INVOCATION = re.compile(r"(?<!\S)(\S*heavy-run\.sh)(\s+--check)?(?!\S)")
 # Where one command ends and the next starts: && || ; a newline, or a lone & (not the & of >&, &> or |&).
 SEPARATOR = re.compile(r"&&|\|\||;|\n|(?<![>&|])&(?![>&])")
+# The same inside a line read as one, where a pipe, a bracket or a backtick also ends a command.
+BOUNDARY = re.compile(r"&&|\|\||;|\n|(?<![>&|])&(?![>&])|\||[(){}`]")
 # A line whose commands nest (a subshell, a group, a substitution, a heredoc, an if or a loop) is not split into commands.
 NESTED = re.compile(r"[(){}`]|<<|(?:^|[;&|\n])\s*(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function)(?!\S)")
 BRACED_VARIABLE = re.compile(r"\$\{[^{}]*\}")
@@ -46,6 +52,33 @@ TOOLS = {"npm", "pnpm", "yarn", "bun", "npx", "docker", "docker-compose", "make"
 # boot is recorded against its session in heavy-run.sh; shutdown, erase and delete go through it so another session's simulator stays up.
 SIMCTL = {"boot", "shutdown", "erase", "delete"}
 GRADLE_BUILDS = ("assemble", "bundle", "build", "install")
+
+TEST_RUNNERS = {"vitest", "jest", "c8", "browser-python"}
+SITE_BUILDERS = {"astro", "next", "vite", "storybook"}
+PACKAGE_MANAGERS = {"npm", "pnpm", "yarn", "bun"}
+PACKAGE_RUNNERS = {"npx", "bunx", "pnpx", "corepack"}
+# A package script whose name says it tests, builds or exports: test, test:unit, e2e, coverage, build, export.
+SCRIPT_NAMES = ("test", "e2e", "coverage", "build", "export")
+MAKE_TARGETS = ("test", "check", "e2e", "coverage", "export")
+CHECK_TOOLS = TEST_RUNNERS | SITE_BUILDERS | PACKAGE_MANAGERS | PACKAGE_RUNNERS | {"playwright", "make"}
+# A package manager's options that take the next word as their value, so that word is not its command.
+VALUE_OPTIONS = {"--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "-w", "--workspace"}
+INTERPRETER = re.compile(r"(?:bash|sh|zsh|python[\d.]*|node|tsx)")
+# What makes Python or JavaScript code a check: it imports Camoufox or Playwright, or it hands a check command to a call
+# that runs one: subprocess.run("npx vitest run"), spawn("pnpm", ["test"]), execSync(`npm run e2e`), $`pnpm test`. A
+# command held in a variable is not followed.
+PYTHON_CHECK = re.compile(r"(?:^|;)\s*(?:from|import)\s+(?:camoufox|playwright)\b", re.M)
+JS_CHECK = re.compile(r"""(?:\brequire\(\s*|\bfrom\s+|\bimport\s*\(?\s*)['"](?:@playwright/test|playwright(?:-core)?|camoufox(?:-js)?)['"]""")
+STRING = re.compile(r"""(['"`])((?:\\.|(?!\1)[^\\\n])*)\1""")
+# subprocess and os calls under any name they are imported as, child_process and execa calls (not a regex literal's
+# .exec), and zx or Bun's $`...`. A Python string prefix (f, r, b) may come before the quote.
+RUN_CALL = re.compile(r"""(?:\b(?:run|call|check_call|check_output|getoutput|getstatusoutput|Popen|system|popen|execSync"""
+                      r"""|execFileSync|execFile|(?<!/\.)exec|spawnSync|spawn|execaSync|execa)\s*\(\s*(?:[rRbBfFuU]{1,2}(?=['"]))?"""
+                      r"""|\$(?=`))"""
+                      r"""((['"`])(?:\\.|(?!\2)[^\\\n])*\2|\[[^\]]*\])(?:\s*,\s*(\[[^\]]*\]))?""")
+TOOL_WORD = re.compile(r"(?<![\w.-])(?:%s)(?![\w.-])" % "|".join(map(re.escape, sorted(CHECK_TOOLS | {"node"}))))
+PHONE_RUN = re.compile(r"phone-run\.sh")
+MAX_SCRIPT_BYTES = 200_000
 
 
 def expo_build(plain):
@@ -101,17 +134,167 @@ def heavy(command):
     return False
 
 
+def operands(args):
+    """A package manager's words that are neither its options nor their values."""
+    out, value = [], False
+    for arg in args:
+        if value:
+            value = False
+        elif arg in VALUE_OPTIONS:
+            value = True
+        elif not arg.startswith("-"):
+            out.append(arg)
+    return out
+
+
+def after(args, word):
+    return args[args.index(word) + 1:]
+
+
+def is_check(name, args, cwd, depth):
+    """CHECKED when this tool with these arguments is a check run, PHONE when it is a script that runs phone-run.sh."""
+    plain = operands(args)
+    first = plain[0] if plain else ""
+    if name in TEST_RUNNERS:
+        return CHECKED
+    if name == "playwright":
+        return CHECKED if first == "test" else None
+    if name in SITE_BUILDERS:
+        return CHECKED if first == "build" else None
+    if name == "make":
+        return CHECKED if any(p.startswith(MAKE_TARGETS) for p in plain) else None
+    if name in PACKAGE_RUNNERS:  # npx vitest, corepack pnpm test
+        return is_check(os.path.basename(first), after(args, first), cwd, depth) if first else None
+    if name in PACKAGE_MANAGERS:
+        if name == "yarn" and first == "workspace" and len(plain) > 2:  # yarn workspace web-app test
+            return is_check(name, after(args, plain[1]), cwd, depth)
+        if name == "yarn" and plain[:2] == ["workspaces", "foreach"]:
+            return is_check(name, after(args, "foreach"), cwd, depth)
+        if first in ("exec", "dlx", "x") and len(plain) > 1:
+            return is_check(os.path.basename(plain[1]), after(args, plain[1]), cwd, depth)
+        if first in ("run", "run-script"):
+            return CHECKED if len(plain) > 1 and plain[1].startswith(SCRIPT_NAMES) else None
+        if first == "test" or (name != "npm" and first.startswith(SCRIPT_NAMES)):
+            return CHECKED
+        # pnpm, yarn and bun run a package's binary named first: pnpm vitest, yarn playwright test, pnpm tsx pw.ts.
+        if name != "npm" and (first in TEST_RUNNERS | SITE_BUILDERS | {"playwright"} or INTERPRETER.fullmatch(first)):
+            return is_check(first, after(args, first), cwd, depth)
+        return None
+    if name == "node" and "--test" in args:
+        return CHECKED
+    if INTERPRETER.fullmatch(name):
+        return script_kind(name, args, cwd, depth)
+    return None
+
+
+def script_kind(name, args, cwd, depth):
+    """What the code an interpreter runs, from its -c or -e option, a heredoc or a script file, does: PHONE when it
+    runs phone-run.sh, CHECKED when it runs a check or drives a browser. Only the script the line runs is read, not the
+    scripts it runs in turn, and `bash -n` only reads its script."""
+    if name in SHELLS and "-n" in args:
+        return None
+    code, path = inline_code(args), None
+    for arg in args if depth == 0 else ():
+        if arg in ("-c", "-e", "-m", "-", "<<"):  # code, a module or stdin, and the words after it are its arguments
+            break
+        if not arg.startswith("-"):
+            path = os.path.join(cwd, os.path.expanduser(arg))
+            break
+    if path and os.path.isfile(path):
+        try:
+            with open(path, errors="replace") as f:
+                code += "\n" + f.read(MAX_SCRIPT_BYTES)
+        except OSError:
+            pass
+    return code_kind(code, language(name, code), cwd, depth)
+
+
+def language(name, code):
+    """bash, python, node or "", from the interpreter's name, or for a script run by its path from its first line
+    or its extension."""
+    shebang = re.search(r"^#!(.*)", code, re.M)
+    for word in (name, shebang.group(1) if shebang else "", os.path.splitext(name)[1]):
+        found = re.search(r"\b(?:(ba|z)?sh|python[\d.]*|node|tsx|deno|bun)\b|^\.(sh|py|m?[jt]s|cjs)$", word)
+        if found:
+            word = found.group(0).lstrip(".")
+            return "bash" if word in ("sh", "bash", "zsh") else "python" if word.startswith(("python", "py")) else "node"
+    return ""
+
+
+def code_kind(code, name, cwd, depth):
+    """Shell code is read command by command. Python or JavaScript code is a check when it imports Camoufox or
+    Playwright, or starts a test runner or browser-python, and a phone run when it names phone-run.sh."""
+    if name in SHELLS:
+        return checks(code, cwd, depth + 1)
+    if not name:
+        return None
+    if PHONE_RUN.search(code):
+        return PHONE
+    if (PYTHON_CHECK if name.startswith("python") else JS_CHECK).search(code):
+        return CHECKED
+    texts = [" ".join(s.group(2) for s in STRING.finditer(m.group(1) + " " + (m.group(3) or ""))) for m in RUN_CALL.finditer(code)]
+    return CHECKED if any(TOOL_WORD.search(t) and checks(t, cwd, depth + 1) == CHECKED for t in texts) else None
+
+
+def command_word(words):
+    """The index of the word a command runs: past a leading !, shell keywords, assignments, and runners such as
+    time-limit.sh or env with their own arguments."""
+    j = 0
+    while j < len(words) and (words[j] == "!" or words[j] in KEYWORDS or ASSIGNMENT.match(words[j])):
+        j += 1
+    while j < len(words) and os.path.basename(words[j]) in RUNNERS:
+        j += 1
+        while j < len(words) and (RUNNER_ARGUMENT.fullmatch(words[j]) or ASSIGNMENT.match(words[j])):
+            j += 1
+    return j
+
+
+def moved(words, cwd):
+    """The folder after this command: a cd changes it."""
+    if words and words[0] == "cd":
+        return os.path.join(cwd, os.path.expanduser(words[1] if len(words) > 1 else "~"))
+    return cwd
+
+
+def checks(command, cwd, depth=0):
+    """PHONE when a command of the line, or a script it runs, runs phone-run.sh, else CHECKED when one is a check
+    run, else None."""
+    found = None
+    for words in expanded(command):
+        j = command_word(words)
+        if j + 1 < len(words) and os.path.basename(words[j]) in SHELLS and words[j + 1].endswith("heavy-run.sh"):
+            j += 1
+        if j < len(words):
+            name = os.path.basename(words[j])
+            if name == "phone-run.sh":
+                return PHONE
+            if name == "heavy-run.sh":  # in a script: what its command is
+                rest = words[j + 1:]
+                kind = checks(" ".join(rest[1:] if rest[:1] == [CHECK] else rest), cwd, depth)
+            elif "/" in words[j] and name not in CHECK_TOOLS and not INTERPRETER.fullmatch(name):  # a script run by its path
+                kind = script_kind(name, [words[j]] + words[j + 1:], cwd, depth)
+            else:
+                kind = is_check(name, words[j + 1:], cwd, depth)
+            if kind == PHONE:
+                return PHONE
+            found = found or kind
+        cwd = moved(words, cwd)
+    return found
+
+
+def kind(command, cwd):
+    """PHONE, HEAVY, CHECKED or None, in that order of precedence."""
+    found = checks(command, cwd)
+    if found == PHONE:
+        return PHONE
+    return HEAVY if heavy(command) else found
+
+
 def handed(command):
     """The command each heavy-run.sh call in the line is handed, joined as heavy-run.sh joins it. Only heavy-run.sh as
     the word a command runs counts, past assignments, runners with their own arguments, and a shell such as bash."""
     for words in expanded(command):
-        j = 0
-        while j < len(words) and (words[j] == "!" or words[j] in KEYWORDS or ASSIGNMENT.match(words[j])):
-            j += 1
-        while j < len(words) and os.path.basename(words[j]) in RUNNERS:
-            j += 1
-            while j < len(words) and (RUNNER_ARGUMENT.fullmatch(words[j]) or ASSIGNMENT.match(words[j])):
-                j += 1
+        j = command_word(words)
         if j < len(words) and os.path.basename(words[j]) in SHELLS:
             j += 1
         if j < len(words) and os.path.basename(words[j]) == "heavy-run.sh":
@@ -129,51 +312,69 @@ def keeps_state(command):
     return False
 
 
-def wrapped(command):
-    return "bash %s %s" % (WRAPPER, shlex.quote(command))
+def wrapped(command, check):
+    return "bash %s%s %s" % (WRAPPER, " " + CHECK if check else "", shlex.quote(command))
 
 
-def unwrapped(text, masked):
-    """One command with a heavy-run.sh call of a light command run without heavy-run.sh, in the child shell
-    heavy-run.sh would have given it. Any other command is left as it is."""
-    inner = next(handed(text), None)
-    found = INVOCATION.search(masked)
-    if inner is None or heavy(inner) or not found:
+def joined(text):
+    """The words of a piece of a line joined as heavy-run.sh joins its arguments."""
+    try:
+        return " ".join(shlex.split(text))
+    except ValueError:
         return text
-    return text[:found.start()] + UNWRAPPED + text[found.end():]
 
 
-def routed_one(text, masked):
-    """One command as it should run: unwrapped when it is a heavy-run.sh call, through heavy-run.sh when it is heavy.
-    The spaces around it stay where they were."""
-    if next(handed(text), None) is not None or not heavy(text):
-        return unwrapped(text, masked)
+def rechecked(text, masked, cwd):
+    """The text with each heavy-run.sh call given --check when its command is not heavy, and that flag taken off when
+    it is, and the text with those calls taken out. A call whose command runs phone-run.sh stays as it is."""
+    out, rest, last, kept = [], [], 0, 0
+    for found in INVOCATION.finditer(masked):
+        start = max((m.end() for m in BOUNDARY.finditer(masked, 0, found.start())), default=0)
+        if next(handed(text[start:found.start()] + found.group(1)), None) is None:
+            continue  # heavy-run.sh named as a file, not run
+        stop = next((m.start() for m in BOUNDARY.finditer(masked, found.end())), len(text))
+        rest.append(text[kept:max(start, kept)])
+        kept = max(stop, kept)
+        inner = kind(joined(text[found.end():stop]), cwd)
+        if inner == PHONE:
+            continue
+        out += [text[last:found.start()], found.group(1) + ("" if inner == HEAVY else " " + CHECK)]
+        last = found.end()
+    return "".join(out) + text[last:], "".join(rest) + text[kept:]
+
+
+def routed_one(text, masked, cwd):
+    """One command, or a line read as one, as it should run. A heavy-run.sh call keeps it, with --check as its command
+    needs. Otherwise a heavy command goes through heavy-run.sh and a check through heavy-run.sh --check, the spaces
+    around it where they were, and anything else, a phone run included, as it is. A line read as one that holds both a
+    heavy-run.sh call and a bare check goes to heavy-run.sh --check whole, so the check waits too."""
+    if next(handed(text), None) is None:
+        found = kind(text, cwd)
+    else:
+        text, rest = rechecked(text, masked, cwd)
+        found = CHECKED if kind(rest, cwd) == CHECKED else None
     body = text.strip()
+    if found not in (HEAVY, CHECKED) or not body:
+        return text
     start = text.index(body)
-    return text[:start] + wrapped(body) + text[start + len(body):]
+    return text[:start] + wrapped(body, found == CHECKED) + text[start + len(body):]
 
 
-def whole(command):
-    """A line routed as one: through heavy-run.sh when it runs a heavy command and no heavy-run.sh call, since a
-    heavy-run.sh inside another would wait on the slot its parent holds, and as it is otherwise."""
-    return wrapped(command) if next(handed(command), None) is None and heavy(command) else command
-
-
-def routed(command):
-    """The command as it should run, command by command, so a light command beside a heavy one never holds the slot.
-    A nested line goes whole. A line where one command sets something for the next (an unexported variable, a sourced
-    file) has its heavy-run.sh calls unwrapped one by one and its heavy commands wrapped whole, so they still see it."""
+def routed(command, cwd):
+    """The command as it should run, command by command, so a light command beside a heavy one or a check never waits.
+    A nested line, and a line where one command sets something for the next (an unexported variable, a sourced file),
+    goes as one, so its commands still see it."""
     masked = BRACED_VARIABLE.sub(lambda m: "_" * len(m.group()), blank_quotes(command, blank_double=True)[0])
-    if NESTED.search(masked):
-        return whole(command)
-    route = unwrapped if keeps_state(command) else routed_one
+    if NESTED.search(masked) or keeps_state(command):
+        return routed_one(command, masked, cwd)
     out, start = [], 0
     for sep in SEPARATOR.finditer(masked):
-        out += [route(command[start:sep.start()], masked[start:sep.start()]), sep.group()]
+        piece = command[start:sep.start()]
+        out += [routed_one(piece, masked[start:sep.start()], cwd), sep.group()]
+        cwd = moved(next(commands(piece), []), cwd)
         start = sep.end()
-    out.append(route(command[start:], masked[start:]))
-    line = "".join(out)
-    return whole(line) if route is unwrapped else line
+    out.append(routed_one(command[start:], masked[start:], cwd))
+    return "".join(out)
 
 
 def main():
@@ -182,14 +383,14 @@ def main():
         return
     tool_input = data.get("tool_input") or {}
     command = tool_input.get("command", "")
-    new = routed(command)
+    new = routed(command, data.get("cwd") or os.getcwd())
     if new == command:
         return
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "allow",
-        "permissionDecisionReason": ("~/.claude/hooks/heavy-gate.py: heavy commands run through heavy-run.sh, which waits for room on "
-                                     "the Mac, and other commands run at once without its slot."),
+        "permissionDecisionReason": ("~/.claude/hooks/heavy-gate.py: heavy commands run through heavy-run.sh and check runs "
+                                     "through heavy-run.sh --check, which wait for room on the Mac, and other commands run at once."),
         "updatedInput": dict(tool_input, command=new),
     }}))
 

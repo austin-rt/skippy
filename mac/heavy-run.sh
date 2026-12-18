@@ -1,9 +1,14 @@
 #!/bin/bash
-# heavy-run.sh <command...>
+# heavy-run.sh [--check] <command...>
 # Runs one heavy command (an install, a build, an image or a stack) when the Mac has room: it waits until the load
 # check says OK and no other heavy command is running, runs the command, and frees the lock. One command at a time on
 # the Mac. Waiters take the slot in the order they arrived, the earliest one the rules let run first. Exits with the
 # command's own status. heavy-gate.py sends heavy commands here.
+# With --check, the command is a check run (a test run, a site build, a browser) and never holds or waits on that slot:
+# it reads only the load check, starts once it says OK, and frees its own lock 15 seconds later or when the command ends,
+# so the next check reads a load that includes this one. Any number run together while the Mac has room. Check waiters
+# go in the order they arrived, and only the earliest runs the load check, every 10 seconds. heavy-gate.py sends check
+# runs here.
 # A stack started detached (`docker compose ... up -d`) or a simulator booted (`xcrun simctl boot`, `expo run:ios`)
 # stays recorded as held by the Claude session that started it, until that session takes it down through here
 # (`docker compose ... down` or `stop`, `xcrun simctl shutdown`) or ends. A held stack does not stop other sessions'
@@ -17,11 +22,14 @@
 # run_in_background and end it with TaskStop or `adb -s <serial> emu kill`.
 # Each probe (docker, xcrun simctl, adb, the load check) runs under time-limit.sh. One that runs past HEAVY_PROBE_SECONDS
 # is named on stderr, and the run ends with exit 5 before its command starts.
-[ $# -gt 0 ] || { echo "usage: heavy-run.sh <command...>"; exit 1; }
-lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOAD, HEAVY_SESSION, HEAVY_STACKS and
-held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
+check=; [ "${1:-}" = --check ] && { check=1; shift; }
+[ $# -gt 0 ] || { echo "usage: heavy-run.sh [--check] <command...>"; exit 1; }
+lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOAD, HEAVY_SESSION, HEAVY_STACKS,
+held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_CHECK_HOLD and HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
 load=${HEAVY_LOAD:-~/.claude/skills/team-system/scripts/load.sh}
 wait_s=${HEAVY_WAIT:-30}
+if [ -n "$check" ]; then lock=$lock.check; wait_s=${HEAVY_WAIT:-10}; fi
+hold_s=${HEAVY_CHECK_HOLD:-15}
 probe_s=${HEAVY_PROBE_SECONDS:-60}
 limit=$(dirname "$0")/time-limit.sh
 PATH=$PATH:${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools  # a Claude Bash call's PATH often lacks adb
@@ -79,6 +87,69 @@ holder_alive() {
   local run start; run=$(cat "$lock/run" 2>/dev/null); start=$(cat "$lock/start" 2>/dev/null)
   alive "$run" && { [ -z "$start" ] || [ "$(started "$run")" = "$start" ]; }
 }
+# Tickets of waiters that died, and a lock whose run died.
+clear_queue() {
+  local f p
+  for f in "$waiting"/*; do  # a dead waiter's pid can be reused, so a live one must still have the start time it wrote
+    [ -f "$f" ] || continue
+    p=$(started "${f##*.}"); [ -n "$p" ] && [ "$p" = "$(sed -n 3p "$f")" ] || rm -f "$f"
+  done
+  [ -d "$lock" ] || return
+  guard; [ -d "$lock" ] && ! holder_alive && free_lock; unguard
+}
+# First come, first served: a ticket per waiter, named <arrival time>.<waiter pid>, holding its session and whether its
+# command is a device, the command, and the waiter's start time.
+enqueue() {
+  ticket=$waiting/$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
+  printf '%s %s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" > "$ticket"
+  trap 'rm -f "$ticket"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
+}
+take_lock() {
+  local rc=1; guard
+  mkdir "$lock" 2>/dev/null && { started $$ > "$lock/start"; echo $$ > "$lock/run"; echo "$me" > "$lock/pid"; echo "$cmd" > "$lock/what"; rc=0; }
+  unguard; return $rc
+}
+
+tree() { local c; for c in $(pgrep -P "$1"); do tree "$c"; done; echo "$1"; }
+# A check run starts as this script's child, so ending its whole task with TaskStop ends the command, and ending this
+# script alone ends the command and every process it started, such as each side of a pipe.
+run_check() {
+  local child s=0
+  bash -c "$cmd" <&0 & child=$!
+  trap 'kill $(tree "$child") 2>/dev/null; exit 143' TERM
+  trap 'kill $(tree "$child") 2>/dev/null; exit 130' INT
+  trap 'kill $(tree "$child") 2>/dev/null; exit 129' HUP
+  while [ $s -lt "$hold_s" ] && kill -0 "$child" 2>/dev/null; do sleep 1; s=$((s + 1)); done
+  guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard
+  wait "$child"
+}
+if [ -n "$check" ]; then
+  enqueue
+  i=0; told=
+  while :; do
+    clear_queue
+    for first in "$waiting"/*; do break; done
+    if [ "$first" = "$ticket" ] && [ ! -d "$lock" ]; then
+      i=$((i + 1))
+      verdict=$(limited bash "$load" --top 0); [ $? = 124 ] && { echo "heavy-run: not run. The load check hung"; exit 5; }
+      verdict=${verdict%%$'\n'*}
+      if [ "${verdict%%:*}" = OK ] && take_lock; then
+        rm -f "$ticket"
+        echo "heavy-run: go ($verdict)"
+        run_check; exit $?
+      fi
+      [ $((i % 20)) = 1 ] && echo "heavy-run: waiting. $verdict"
+      pause=$wait_s
+    else
+      [ -n "$told" ] || { told=1; echo "heavy-run: waiting. An earlier check goes first: $(if [ "$first" = "$ticket" ]; then cat "$lock/what"; else sed -n 2p "$first"; fi 2>/dev/null)"; }
+      pause=1
+    fi
+    [ "$wait_s" = 0 ] && break
+    sleep "$pause"
+  done
+  echo "heavy-run: gave up waiting. ${verdict:-An earlier check goes first}"
+  exit 3
+fi
 
 compose='(docker[[:space:]]+compose|docker-compose)([[:space:]]|$)'
 kind=plain
@@ -129,12 +200,7 @@ clear_stale() {
     [ -s "$f" ] && echo "heavy-run: the session that started $(tr '\n' ' ' < "$f")ended without taking it down; its record is cleared"
     rm -f "$f" "$since_dir/$p"
   done
-  for f in "$waiting"/*; do  # a dead waiter's pid can be reused, so a live one must still have the start time it wrote
-    [ -f "$f" ] || continue
-    p=$(started "${f##*.}"); [ -n "$p" ] && [ "$p" = "$(sed -n 3p "$f")" ] || rm -f "$f"
-  done
-  [ -d "$lock" ] || return
-  guard; [ -d "$lock" ] && ! holder_alive && free_lock; unguard
+  clear_queue
 }
 # Every emulator and simulator up on the Mac counts, however it started. A physical phone is neither.
 held_devices() { grep -cE '^(simulator|emulator) ' <<<"$stacks"; }
@@ -292,15 +358,8 @@ ahead() {
   return 1
 }
 
-# First come, first served: the slot goes to the earliest waiter the rules let run, not to whoever polls first.
-ticket=$waiting/$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
-printf '%s %s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" > "$ticket"
-trap 'rm -f "$ticket"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
-take_lock() {
-  local rc=1; guard
-  mkdir "$lock" 2>/dev/null && { started $$ > "$lock/start"; echo $$ > "$lock/run"; echo "$me" > "$lock/pid"; echo "$cmd" > "$lock/what"; rc=0; }
-  unguard; return $rc
-}
+# The slot goes to the earliest waiter the rules let run, not to whoever polls first.
+enqueue
 i=0
 while :; do
   i=$((i + 1))

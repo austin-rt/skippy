@@ -283,4 +283,81 @@ check "the probes read a Mac that answers, and the command runs" "$(probed "$t/l
 check "a probe that hangs once the command has run keeps the command's own status" \
   "$(probed "$t/late" "cp $t/probe/xcrun $t/late/xcrun; exit 7" | tail -1)" "exit 7"
 
+# Check runs (--check): a lock and a queue of their own, the load check alone, and the lock freed HEAVY_CHECK_HOLD
+# seconds after the start.
+reset() { rm -rf "$t/lock" "$t/lock.waiting" "$t/lock.check" "$t/lock.check.waiting" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
+crun() { HEAVY_SESSION=$1 bash "$here/heavy-run.sh" --check "${@:2}" >/dev/null 2>&1; printf %s $?; }
+checklock() { [ -d "$t/lock.check" ] && echo held || echo free; }
+checktickets() { ls "$t/lock.check.waiting" 2>/dev/null | wc -l | tr -d ' '; }
+holdlock() { mkdir -p "$1"; echo "$2" > "$1/run"; LC_ALL=C TZ=UTC ps -o lstart= -p "$2" > "$1/start"; echo "a run" > "$1/what"; }
+
+reset
+check "a check passes on its command's output and exit status" \
+  "$(HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check 'echo out; exit 7' 2>/dev/null | grep -v '^heavy-run:'; echo "exit ${PIPESTATUS[0]}")" "out
+exit 7"
+check "a check passes its input on to the command" "$(echo in | HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check cat | grep -v '^heavy-run:')" in
+
+reset; load FULL
+check "a check waits while the load is FULL" "$(crun $$ true)$(checktickets)" 30
+
+reset; holdlock "$t/lock" $other
+check "a check runs while a build holds the slot" "$(crun $$ true)" 0
+
+reset; holdlock "$t/lock.check" $other
+check "a build runs while a check holds its lock" "$(run $$ true)" 0
+check "a check waits while the last check to start holds the check lock" "$(crun $$ true)" 3
+
+reset; mkdir -p "$t/lock.check"; echo 999999 > "$t/lock.check/run"
+check "a check lock whose run died is reclaimed" "$(crun $$ true)$(checklock)" 0free
+
+reset; rm -f "$t/ran"
+check "a check reads no device or Docker probe, so one that hangs does not stop it" \
+  "$(probed_check() { env -u HEAVY_STACKS PATH="$t/probe:$PATH" HEAVY_PROBE_SECONDS=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/ran" >/dev/null 2>&1; echo "exit $?"; }; probed_check) $(ran)" "exit 0 ran"
+
+reset; rm -f "$t/started"
+HEAVY_CHECK_HOLD=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/started; sleep 4" >/dev/null 2>&1 & running=$!
+until [ -e "$t/started" ]; do sleep 0.1; done; sleep 2
+check "a check frees its lock after the hold while its command still runs" \
+  "$(checklock) $(ps -p $running >/dev/null && echo running || echo ended)" "free running"
+wait $running
+
+reset; rm -f "$t/started" "$t/ran"
+HEAVY_CHECK_HOLD=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/started; sleep 6" >/dev/null 2>&1 & running=$!
+until [ -e "$t/started" ]; do sleep 0.1; done
+check "a check starts behind a running one once its hold ends" \
+  "$(HEAVY_WAIT=1 crun $$ "touch $t/ran") $(ran) $(ps -p $running >/dev/null && echo running || echo ended)" "0 ran running"
+wait $running
+reset; SECONDS=0
+check "a check that ends before the hold frees its lock as it ends" "$(HEAVY_CHECK_HOLD=30 crun $$ true)$(checklock) $([ $SECONDS -lt 10 ] && echo soon || echo late)" "0free soon"
+
+reset; printf '#!/bin/bash\necho x >> "%s/loadreads"\necho "OK: test"\n' "$t" > "$t/load.sh"; rm -f "$t/loadreads"
+mkdir -p "$t/lock.check.waiting"; printf '%s 0\n%s\n%s\n' $other "an earlier check" "$(LC_ALL=C TZ=UTC ps -o lstart= -p $queued)" > "$t/lock.check.waiting/1000000000.000000.$queued"
+check "a check behind an earlier waiter waits without reading the load" "$(crun $$ true) $(cat "$t/loadreads" 2>/dev/null | wc -l | tr -d ' ')" "3 0"
+reset; holdlock "$t/lock.check" $other; printf '#!/bin/bash\necho x >> "%s/loadreads"\necho "OK: test"\n' "$t" > "$t/load.sh"; rm -f "$t/loadreads"
+check "a check waiting on the check lock waits without reading the load" "$(crun $$ true) $(cat "$t/loadreads" 2>/dev/null | wc -l | tr -d ' ')" "3 0"
+reset; printf '#!/bin/bash\nsleep 30\n' > "$t/load.sh"; rm -f "$t/ran"
+check "a check whose load check hangs ends with exit 5 before its command starts" \
+  "$(HEAVY_PROBE_SECONDS=1 crun $$ "touch $t/ran") $(ran)" "5 unstarted"
+
+reset; sleep 300 & holder=$!; holdlock "$t/lock.check" $holder; : > "$t/order"
+HEAVY_WAIT=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "echo first >> $t/order" >/dev/null 2>&1 & first=$!
+until [ "$(checktickets)" = 1 ]; do sleep 0.1; done
+HEAVY_WAIT=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "echo second >> $t/order" >/dev/null 2>&1 & second=$!
+until [ "$(checktickets)" = 2 ]; do sleep 0.1; done
+kill $holder; wait $first $second
+check "check waiters start in the order they arrived" "$(tr '\n' ' ' < "$t/order")" "first second "
+
+reset; rm -f "$t/started"
+HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/started; perl -e 'sleep 300' -- check-run-$$ | cat" >/dev/null 2>&1 & running=$!
+until [ -e "$t/started" ]; do sleep 0.1; done; sleep 0.5
+kill -TERM $running; wait $running; status=$?; sleep 0.5
+check "ending a running check ends its command and frees its lock" \
+  "$status $(pgrep -f "check-run-$$" >/dev/null && echo left || echo gone) $(checklock)" "143 gone free"
+
+reset; load FULL; rm -f "$t/ran"
+HEAVY_WAIT=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/ran" >/dev/null 2>&1 & waiter=$!
+until [ "$(checktickets)" = 1 ]; do sleep 0.1; done
+kill -TERM $waiter; wait $waiter; status=$?; sleep 1.5
+check "ending a waiting check leaves no ticket and never starts its command" "$status $(checktickets) $(ran)" "143 0 unstarted"
+
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
