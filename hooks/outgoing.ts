@@ -108,7 +108,7 @@ export function bashOutgoing(command: string, cwd: string): Outgoing {
   const sent: Outgoing = { commits: [], texts: [] };
   let indexChanged = false;
   // Any mention counts, past quotes and escapes, since bash sets a variable in more ways than NAME= (read, printf -v, for).
-  const pointed = ELSEWHERE_ENVIRONMENT.test(command.replaceAll(/[\\'"]/gu, ''));
+  const pointed = ELSEWHERE_ENVIRONMENT.test(command.replaceAll(/\\\n|[\\'"]/gu, ''));
   for (const [words, folder] of inFolders(command, cwd)) {
     const at = commandIndex(words, new Set(['git', 'gh']));
     const name = path.basename(words[at] ?? '');
