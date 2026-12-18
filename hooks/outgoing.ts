@@ -41,7 +41,7 @@ const READS = new Set(['cd', 'pwd', 'echo', 'printf', 'true', 'test', '[', '[[',
   'date']);
 // git options and environment that point it at a repository other than the folder it runs in.
 const POINTS_ELSEWHERE = /^--(?:git-dir|work-tree)/u;
-const ELSEWHERE_ENVIRONMENT = /(?<!\w)GIT_(?:DIR|WORK_TREE)(?!\w)/u;
+const ELSEWHERE_ENVIRONMENT = /GIT_(?:DIR|WORK_TREE)/u;
 
 /** The folder a git command runs in, after its -C options, the index of its subcommand in words, or -1, and whether
  * --git-dir or --work-tree points it at a repository other than the folder's. */
