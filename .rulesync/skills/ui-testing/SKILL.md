@@ -72,8 +72,8 @@ tester to:
 - Retry a failing step at most twice and never work around a failure to get a pass.
 - Report one line per check, in order:
   `<check> | PASS|FAIL|BLOCKED | expected: <what> | observed: <concrete value or text> | evidence: <selector, request and status, or screenshot path on FAIL>`,
-  then one line of console errors (or `console: none`) and one line of
-  environment notes (or `env: clean`). PASS only when it saw the expected result
+  then one line of console errors (or `console: none`) and one `env:` line of
+  environment notes, each control with no test id among them (or `env: clean`). PASS only when it saw the expected result
   itself.
 
 **Reproducing a reported bug or capturing screenshots:** give the exact steps and
@@ -98,8 +98,9 @@ investigate the cause in code yet. Never fix from a report alone.
 
 Lead with the count. One row per check: check, tester verdict, the fresh tester's retest
 (`not run` for a pass), observed. Under it, one sentence per confirmed failure
-stating expected against actual, with no cause and no fix. All passed: one line,
-then continue the task. Anything confirmed or environment: end the turn and make
+stating expected against actual, with no cause and no fix, and one line naming each
+control an `env:` line gives as having no test id. All passed: the count and any
+such line, then continue the task. Anything confirmed or environment: end the turn and make
 no code change until the user replies.
 
 ---
@@ -177,7 +178,7 @@ If you are reading coordinates off a *displayed/downscaled* image, convert twice
 `idb ui describe-all --udid "$SIM"` lists each element with its frame in points,
 and a React Native `testID` is its `AXUniqueId`. Tap the centre of the frame
 whose `AXUniqueId` is the control's test id. A control with no `testID` is a gap
-in the app: name it in the report's environment line, and take its place from a
+in the app: name it in the report's `env:` line, and take its place from a
 screenshot for that run.
 
 Sanity-check one known target (a tab bar item) before trusting a sequence.
@@ -222,7 +223,7 @@ node's `resource-id` in the dump:
 A control with no `testID` is a gap in the app, not a tooling problem, and so is
 a dump with no matching nodes while the command printed "UI hierchary dumped to"
 (Android's spelling) and a screencap shows the expected screen. Name it in the
-report's environment line and take its pixel coordinates from a screencap for
+report's `env:` line and take its pixel coordinates from a screencap for
 that run. An icon-only control with no `accessibilityLabel` is an accessibility
 bug as well: report it as one.
 
@@ -297,7 +298,7 @@ with `node <script>.ts`:
   `await page.getByTestId(/./).evaluateAll((els) => els.map((el) => el.dataset['testid']))`
   lists the page's test ids, and `locator.ariaSnapshot()` gives the accessibility
   tree, to check what a control says. A control with no test id is a gap: name it
-  in the report's environment line, and take its place on the screen from a
+  in the report's `env:` line, and take its place on the screen from a
   screenshot for that run.
 - Real input is `click`, `keyboard.type`, `keyboard.press` and `dragTo`. A
   `fill`, a `dispatchEvent` or a `page.evaluate` that changes state is not.
