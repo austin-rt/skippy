@@ -58,4 +58,10 @@ Every test runs in a check that must pass before the code ships live: the checks
 
 ## Selectors
 
-Component tests query by ARIA role, then by label, never by test id. Only end-to-end tests select by test id, named `{domain}-{feature}-{action}-{element}` in kebab-case with any dynamic id last. Production code never selects on a test id.
+- Every test, component, play and end to end alike, finds an element by its test id, an attribute made only for that: `data-testid` on the web and `testID` in React Native, which react-native-web writes out as `data-testid`. Playwright, a play and Testing Library read it with `getByTestId`, and a Maestro flow with `id:`. Never by its words, label, role, class, HTML `id`, place in the page or order in a list (`first()`, `nth()`, `index:`), which change while the thing under test still works.
+- A test id is named `{domain}-{feature}-{action}-{element}` in kebab-case with any dynamic id last, so each row of a list has its own. A shared component forwards its `testId` prop to its main interactive element. An element with no test id gets one in the change that writes its test.
+- Words, labels and roles are checked on the element once it is found, where the test is about them, with a matcher such as `toHaveAccessibleName`. That a button has a name at all is proven by Storybook's accessibility check on the shared component, not by how a test finds the button.
+- A style test checks the computed value in a real browser against a value written out by hand (`toHaveCSS` in Playwright, `getComputedStyle` in a play), never that a class is there. A class can be present while the screen looks wrong.
+- An element our code does not draw, such as a field in a payment provider's frame or a phone's permission prompt, cannot carry our id. Find our element around it by test id where there is one, then use the id or name attribute its owner gives it, and its words only when it has neither.
+- A tour step finds its element by a target name of its own, given to the element for the tour, and by nothing in the list above. It never uses the test id either: production code never selects on a test id.
+- A test that finds elements another way, or checks for a class, is converted when its screen's tests are reworked, not inside an unrelated change.

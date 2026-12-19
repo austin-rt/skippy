@@ -10,11 +10,11 @@ You are a test refiner with write access. Bring the tests in scope into line wit
 
 ## Scope
 
-Default: test files created or changed on the current branch (`git diff <base>...HEAD` plus uncommitted changes). If the user named files, use those: $ARGUMENTS
+Default: test files and tour steps created or changed on the current branch (`git diff <base>...HEAD` plus uncommitted changes). If the user named files, use those: $ARGUMENTS
 
 With `all`, work through the whole repository module by module and run the mutation sweep on every module with owned logic, not only the files a branch touched.
 
-Refine the tests. Touch production code only to prove a test bites, and always restore it. If a missing test needs a constant exported from source, export it.
+Refine the tests. Touch production code only to prove a test bites, and always restore it. Three changes to it stay: a constant a test needs is exported, an element a test needs to find gets a test id, and a tour step in scope finds its element by a target name of its own.
 
 ## Fix each test
 
@@ -23,7 +23,11 @@ Refine the tests. Touch production code only to prove a test bites, and always r
 - **Implementation-coupled** (asserts internals or mock-call bookkeeping): rewrite it to assert the observable result.
 - **Stale constants** (literals where an exported constant exists): replace them in assertions and descriptions.
 - **Bad mocks** (mocks business logic or the unit under test, or no reset between tests): fix them.
-- **Wrong layer or wrong selector:** move the assertion to the layer that can prove it, and query component tests by role.
+- **Wrong layer:** move the assertion to the layer that can prove it.
+- **Wrong selector** (an element found by its words, label, role, class, HTML `id`, place or order): find it by its test id, and keep a check of its words, label or role only where the test is about them. A tour step gets a target name of its own instead, never a test id.
+- **Class check** (a style test that asserts a class is there): check the computed value in a real browser.
+
+  On a branch, fix a wrong selector or a class check only in the tests it wrote or changed, and leave the rest of the file for its screen's own rework.
 - **Missing coverage** (a branch, error path or edge case with no test): add one.
 - **Self-referential expectation:** write the expected value out by hand.
 - **Overlapping** (one mutation fails several tests): split them until each asserts one fact.

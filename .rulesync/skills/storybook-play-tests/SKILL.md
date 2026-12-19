@@ -29,6 +29,7 @@ _Does this assertion exercise behavior our component prescribes, or something th
 - **Platform guarantees.** `disabled` blocks interaction, `readOnly` makes a field read-only, `<a href>` navigates.
 - **Library behavior.** That a dialog library opens a dialog, a toast library shows a toast, a form library submits values, a table library sorts. Wrapping a library does not make its behavior ours.
 - **Consumer overrides.** Passing an arbitrary `className` or style and asserting it renders.
+- **That a control has a name.** The accessibility check on the component's individual story fails a button or field with none.
 - **Uncontrolled passthrough.** `defaultValue` landing in the native field.
 - **Redundant cases.** An existing play already fails on the same bug.
 
@@ -65,8 +66,8 @@ cannot reach.
 ## Writing the play
 
 - Wrap each behavior in `step("plain-language description", async () => { ... })`, one step per behavior.
-- Assert observable behavior: rendered text, `aria-*`, computed style for our design tokens.
-- Query by role, then label, then text. Add no test ids. Those are for end-to-end tests.
+- Find each element by its test id (`getByTestId`), never by its role, label, text or class, as Selectors in the `writing-tests` skill says.
+- Assert observable behavior on the element found: rendered text, `aria-*`, and for our design tokens the computed style (`getComputedStyle`), never that a class is there.
 - If nothing is left after removing the non-ours assertions, delete the `play`.
 
 ## Audit checklist
@@ -74,6 +75,7 @@ cannot reach.
 - [ ] Every assertion exercises behavior we prescribe.
 - [ ] It fails when the behavior it covers is broken or removed (watched, not reasoned).
 - [ ] No existing play already covers the same bug.
+- [ ] Every element is found by its test id, and every style check reads the computed value.
 - [ ] Each behavior is wrapped in a labeled `step`.
 - [ ] The story is not better served as render-only.
 

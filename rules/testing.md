@@ -32,6 +32,7 @@ Before writing each case, name the production bug it would catch. If an existing
 The `writing-tests` skill says how. Load it before writing, changing or reviewing a test. These hold everywhere:
 
 - Each test asserts one narrow fact, with its expected value written out by hand, and each mutation fails exactly that one test.
+- Every test finds an element our code draws by its test id, `data-testid` on the web and `testID` in React Native, and every tour step by a target name of its own. Neither finds it by its words, label, role, class, HTML `id`, place in the page or order in a list. Words, labels and roles are checked where the test is about them. A style test checks the computed value in a real browser, never that a class is there.
 - A call, webhook, shared table or shared note shape between services is tested on both sides against one contract, not against two hand-written fakes.
 - Every test runs, offline, in a check that must pass before the code ships live.
 - Each repository's coverage run covers all its owned code and fails below a floor that only rises, toward 100 percent.

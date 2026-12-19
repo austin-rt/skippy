@@ -174,6 +174,12 @@ If you are reading coordinates off a *displayed/downscaled* image, convert twice
     px     = displayed * (orig_width / displayed_width)
     points = px / scale
 
+`idb ui describe-all --udid "$SIM"` lists each element with its frame in points,
+and a React Native `testID` is its `AXUniqueId`. Tap the centre of the frame
+whose `AXUniqueId` is the control's test id. A control with no `testID` is a gap
+in the app: name it in the report's environment line, and take its place from a
+screenshot for that run.
+
 Sanity-check one known target (a tab bar item) before trusting a sequence.
 
     idb ui tap --udid "$SIM" <x_points> <y_points>
@@ -207,19 +213,18 @@ An emulator the run starts (`emulator -avd <name>`) runs as its own Bash call
 with `run_in_background` and stops with TaskStop as soon as the run ends. One
 `adb devices` already listed is left running.
 
-Find elements without guessing pixels — **but only if the app labels them**:
+Find elements by test id without guessing pixels. A React Native `testID` is the
+node's `resource-id` in the dump:
 
     adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml /tmp/
-    # bounds="[x1,y1][x2,y2]" — tap the centre
+    # the node with resource-id="<test id>": bounds="[x1,y1][x2,y2]", tap the centre
 
-React Native exposes NOTHING to uiautomator unless the element carries
-`accessibilityLabel` (and ideally `accessibilityRole`). Icon-only Pressables
-without labels are invisible to it — the dump comes back with no matching
-nodes and it looks like the tool is broken. On an app with no accessibility
-props the dump finds no tabs at all. If the dump is empty while the command
-printed "UI hierchary dumped to" (Android's spelling) and a screencap shows the
-expected screen, that is an accessibility bug in the app, not a tooling problem; fall back to
-pixel coordinates from a screencap, and file the missing labels.
+A control with no `testID` is a gap in the app, not a tooling problem, and so is
+a dump with no matching nodes while the command printed "UI hierchary dumped to"
+(Android's spelling) and a screencap shows the expected screen. Name it in the
+report's environment line and take its pixel coordinates from a screencap for
+that run. An icon-only control with no `accessibilityLabel` is an accessibility
+bug as well: report it as one.
 
 On Apple Silicon this needs an arm64 emulator image. Emulator location:
 
@@ -281,14 +286,19 @@ with `node <script>.ts`:
       page.on('response', (r) => { if (r.status() >= 400) console.log(`${r.status()} ${r.url()}`); });
       await page.goto('<url>');
       console.log(await page.locator('body').ariaSnapshot());
-      await page.getByRole('button', { name: '<name>' }).click();
+      await page.getByTestId('<test id>').click();
       await page.screenshot({ path: '<scratch>/shots/<flow>--01-<step>.png' });
     } finally {
       await browser.close();
     }
 
-- `locator.ariaSnapshot()` gives the accessibility tree. Find controls by role
-  and name (`getByRole`, `getByLabel`), not by coordinates.
+- Find controls by test id (`getByTestId`), as Selectors in the `writing-tests`
+  skill says, not by words, role or coordinates.
+  `await page.getByTestId(/./).evaluateAll((els) => els.map((el) => el.dataset['testid']))`
+  lists the page's test ids, and `locator.ariaSnapshot()` gives the accessibility
+  tree, to check what a control says. A control with no test id is a gap: name it
+  in the report's environment line, and take its place on the screen from a
+  screenshot for that run.
 - Real input is `click`, `keyboard.type`, `keyboard.press` and `dragTo`. A
   `fill`, a `dispatchEvent` or a `page.evaluate` that changes state is not.
   `page.evaluate` only reads a result.
@@ -321,7 +331,7 @@ The Playwright MCP has no supported route to drive Camoufox
 Open a new tab, never disturb the others, and close the browser with
 `browser_close` when done, since every session shares it.
 
-    browser_navigate → browser_snapshot → browser_click(ref) → browser_take_screenshot
+    browser_navigate → browser_snapshot → browser_click(target: '[data-testid="<test id>"]') → browser_take_screenshot
 
 `browser_console_messages` and `browser_network_requests` give the console and
 the requests.

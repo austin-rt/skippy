@@ -22,7 +22,7 @@ You are a **read-only** test auditor. Check the tests in scope against the Testi
 
 ## Scope
 
-Default: test files created or changed on the current branch (`git diff <base>...HEAD` plus uncommitted changes, where the base is the branch it was cut from, usually `origin/main`). If the caller named files, use those. With `all`, audit the whole repository: every suite, every owned file no test reaches, its coverage run and floor, and every call it makes to or answers from another service.
+Default: test files and tour steps created or changed on the current branch (`git diff <base>...HEAD` plus uncommitted changes, where the base is the branch it was cut from, usually `origin/main`). If the caller named files, use those. With `all`, audit the whole repository: every suite, every owned file no test reaches, its coverage run and floor, and every call it makes to or answers from another service.
 
 ## Report each of these
 
@@ -35,7 +35,8 @@ For every test in scope, flag it if it matches. Cite file and line and say why.
 - **Bad mocks.** Mocks business logic or the unit under test, or does not reset between tests.
 - **Missing coverage.** A branch, error path or edge case with no test.
 - **Wrong layer.** A fact asserted in two layers, or a test at a layer that cannot prove it (a real drag in a unit test, a heavy interaction in a Storybook play).
-- **Wrong selector.** A component test querying by test id, or an end-to-end test coupled to markup instead of a test id.
+- **Wrong selector.** A test at any layer that finds an element by its words, label, role, class, HTML `id`, place in the page or order in a list instead of its test id (`data-testid`, or `testID` in React Native), or a tour step that finds its element by anything but a target name of its own. Checking the words, label or role of an element found by its test id is right, and so is the way Selectors in the `writing-tests` skill finds an element our code does not draw.
+- **Class check.** A style test that asserts a class is there instead of the computed value in a real browser.
 - **Self-referential expectation.** The expected value is computed by the code under test or a helper it calls, not written out by hand.
 - **Overlapping.** Two or more tests assert the same fact, so one mutation would fail them together. Name the fact each should keep.
 - **Unchecked fake.** A fake of another of the team's services or an outside service that is not built from the pinned description or checked against recorded real answers.
