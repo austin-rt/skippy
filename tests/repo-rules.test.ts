@@ -197,6 +197,29 @@ void describe('around a compaction and the end of a session', () => {
     assert.equal(decide({ cwd: workspace }), null);
     assert.deepEqual(handle({ hook_event_name: 'Notification' }), {});
   });
+
+  void it('on a locked-down Mac gives an acme checkout outside a workspace its rules, and nothing to another checkout', () => {
+    const clone = (name: string, origin: string): string => {
+      const folder = path.join(outside, name);
+      fs.mkdirSync(path.join(folder, 'src'), { recursive: true });
+      spawnSync('git', ['init', '-q', folder]);
+      spawnSync('git', ['-C', folder, 'remote', 'add', 'origin', origin]);
+      fs.writeFileSync(path.join(folder, 'AGENTS.md'), `${name} own rule`);
+      return folder;
+    };
+    const own = clone('workflows', 'git@github.com:acme/workflows.git');
+    const other = clone('site', 'git@github.com:other/site.git');
+    try {
+      assert.equal(read(path.join(own, 'src', 'a.ts'), { cwd: path.join(own, 'src') }), null);
+      configure({ outside: (data) => data.cwd?.startsWith(own) ?? false, checkout: (data) => (data.cwd?.startsWith(own) === true ? data.cwd : undefined) });
+      const held = read(path.join(own, 'src', 'a.ts'), { cwd: path.join(own, 'src') });
+      assert.equal(decision(held), 'deny');
+      assert.ok(context(held).includes('workflows own rule'));
+      assert.equal(read(path.join(other, 'AGENTS.md'), { cwd: other }), null);
+    } finally {
+      configure({ outside: DEFAULTS.outside, checkout: DEFAULTS.checkout });
+    }
+  });
 });
 
 void describe('through run.ts and the hook command', () => {

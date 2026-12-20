@@ -9,14 +9,15 @@
 // PreCompact: asks the compaction summary to leave out the rules it gave.
 // SessionStart (compact): forgets what it gave, so the next call into a repository gives its rules again.
 // SessionEnd: removes its state.
-// A subagent keeps its own record, since it does not share the rules its parent was given. Outside an acme workspace
-// it gives no decision. Any other exception exits 0 with no decision.
+// A subagent keeps its own record, since it does not share the rules its parent was given. A workspace is a folder that
+// holds the settings' marker file (within) and several clones. Outside one the hook gives no decision, unless the settings
+// name a lone checkout to treat as one (checkout). Any other exception exits 0 with no decision.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commands } from './shell-words.ts';
-import { callFolders, covered, isObject, acmeRepository, output, readState, callRoot, runEvent, settings, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { covered, isObject, output, readState, callRoot, runEvent, settings, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 export const STATE_DIR_NAME = 'skippy-repo-rules';
 export const HOOK = 'skippy/hooks/repo-rules.ts';
@@ -145,12 +146,10 @@ export function scope(data: HookInput): [workspace: string, repos: Set<string>] 
     const workspace = fs.realpathSync(found);
     return [workspace, repositories(workspace)];
   }
-  if (!covered(data, false)) return null;
-  const folder = callFolders(data).find((f) => acmeRepository(f) !== null);
+  const folder = settings.checkout(data);
   if (folder === undefined) return null;
-  const top = spawnSync('git', ['-C', folder, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout.trim();
-  if (top === '') return null;
-  const checkout = fs.realpathSync(top);
+  const top = spawnSync('git', ['-C', folder, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  const checkout = fs.realpathSync(top.stdout.trim());
   return [path.dirname(checkout), new Set([path.basename(checkout)])];
 }
 
