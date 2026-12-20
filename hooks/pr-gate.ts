@@ -11,7 +11,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
-import { MAX_OUTPUT, isObject, output, callRoot, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { MAX_OUTPUT, isObject, named, output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 export const HELD_BASE = 'develop';
 const CREATE_MCP = 'mcp__github__create_pull_request';
@@ -331,7 +331,7 @@ export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): 
 
 export function decide(data: StopInput): PreToolUseOutput | null {
   // Codex, which marks its input with turn_id, has no SubagentStop to record a verdict (plugin/README.md, Hooks).
-  if ('turn_id' in data || data.cwd === undefined || callRoot(data) === null) return null;
+  if ('turn_id' in data || data.cwd === undefined || !covered(data, false)) return null;
   if (data.hook_event_name === 'SubagentStop') {
     record(data, recordsDir());
     return null;
