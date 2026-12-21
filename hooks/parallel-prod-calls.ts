@@ -7,7 +7,7 @@
 // host runs. It is not a sandbox: a script that hides the host or the runner is out of its scope. Any exception exits 0 with no decision.
 import path from 'node:path';
 import { blankQuotes, commandIndex, commands, expanded, HEREDOC_WORD, splitHeredocs, SUBSTITUTION, type Words } from './shell-words.ts';
-import { output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, callRoot, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // The vendor APIs whose account prod shares, and the prod hosts, boxes and scripts the settings name.
 const VENDORS = String.raw`api\.(?:stripe|openai|anthropic)\.com`;
@@ -322,7 +322,7 @@ export function denied(command: string, onProd = false): string | null {
 }
 
 export function decide(data: HookInput): PreToolUseOutput | null {
-  if (!covered(data, true) || data.tool_name !== 'Bash') return null;
+  if (callRoot(data) === null || data.tool_name !== 'Bash') return null;
   const command = text(data.tool_input?.['command']);
   const how = denied(command);
   return how === null ? null : output('deny', REASON(command.slice(0, 200), how));

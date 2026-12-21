@@ -10,11 +10,13 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
-import { isObject, WORK_ORIGIN, output, covered, runHook, statePath, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { isObject, output, callRoot, runHook, statePath, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const HOOK = 'skippy-typescript-only';
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
 const GENERATED = /(?:^|\/)(?:dist|node_modules)\//u;
+// Any host, since a clone for a second GitHub account names an ssh alias such as github.com-work.
+export const WORK_ORIGIN = /[/:]acme\//u;
 // Codex edits files with apply_patch, whose command is the patch text (developers.openai.com/codex/hooks, PreToolUse).
 const PATCH_FILE = /^\*\*\* (?:Add File|Move to): (.+)$/gmu;
 const SERENA = 'mcp__serena__';
@@ -139,7 +141,7 @@ export function decide(data: HookInput): PreToolUseOutput | null {
     fs.rmSync(statePath(HOOK, session), { force: true });
     return null;
   }
-  if (!covered(data, false)) return null;
+  if (callRoot(data) === null) return null;
   const file = targets(data).find(refused);
   return file === undefined ? null : output('deny', REASON(file));
 }

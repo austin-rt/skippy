@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { output, covered, settings, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { fileURLToPath } from 'node:url';
+import { output, callRoot, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const GUIDE = 'Pick the least capable model that fits: haiku for lookups and file:line answers, sonnet for reading, ' +
   'summarizing and routine edits, opus or fable only for hard reasoning or design. Look-up-and-report with no analysis ' +
@@ -117,7 +118,7 @@ export function decide(data: HookInput): PreToolUseOutput | null {
   const tool = data.tool_name ?? '';
   const input = data.tool_input ?? {};
   const cwd = data.cwd ?? process.cwd();
-  if (!covered(data, false)) return null;
+  if (callRoot(data) === null) return null;
   if (tool === 'Agent') {
     const type = text(input['subagent_type']);
     if (text(input['model']) !== '' || type === 'fork' || (type !== '' && definitionHasModel(type, cwd))) return null;

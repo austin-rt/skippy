@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BODY_FILE, MESSAGE_FILE, strings } from './outgoing.ts';
 import { commandIndex, COMMIT_ATTACHED_LETTERS, COMMIT_VALUE_LETTERS, fullPath, GIT_VALUE_OPTIONS, inFolders, SPACE, type Words } from './shell-words.ts';
-import { output, covered, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, callRoot, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // The i of with and anthropic also matches the dotted İ and the dotless ı, which the u flag's case folding leaves apart.
 const ATTRIBUTION = new RegExp(String.raw`co-authored-by${SPACE}*:|generated w[i\u{130}\u{131}]th \[?claude|noreply@anthrop[i\u{130}\u{131}]c\.com`, 'iu');
@@ -163,7 +163,7 @@ export function bashTexts(line: string, start: string): string[] {
 export function decide(data: HookInput): PreToolUseOutput | null {
   const tool = data.tool_name ?? '';
   const cwd = data.cwd ?? process.cwd();
-  if (!covered(data, true)) return null;
+  if (callRoot(data) === null) return null;
   let texts: string[];
   if (tool === 'Bash') texts = bashTexts(text(data.tool_input?.['command']), cwd);
   else if (tool.startsWith('mcp__github__') && !GITHUB_READS.test(tool)) texts = strings(data.tool_input ?? {});

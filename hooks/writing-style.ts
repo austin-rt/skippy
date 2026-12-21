@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BODY_FILE, chatPost, MESSAGE_FILE } from './outgoing.ts';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
-import { output, covered, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, callRoot, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const HEDGES = /\b(?:genuinely|honestly|worth noting)\b/iu;
 const CODE_BLOCK = /^```.*?^```/gmsu;
@@ -137,7 +137,7 @@ export function prose(data: HookInput): Prose[] {
 }
 
 export function decide(data: HookInput): PreToolUseOutput | null {
-  if (!covered(data, false)) return null;
+  if (callRoot(data) === null) return null;
   for (const piece of prose(data)) {
     const found = banned(piece);
     if (found !== null) return output('deny', REASON(found, piece.where));
