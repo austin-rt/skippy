@@ -16,7 +16,17 @@ reads it exactly as the hook does), runs. A pid is the session's own when either
    session's Claude process.
 
 Services a Bash call started (VS Code, the tmux server, Colima, adb) carry a session's id too, but each detached into
-its own group and away from the call that started it, so neither test lets them in. A kill whose pids are all the session's own but some have exited is
+its own group and away from the call that started it, so neither test lets them in.
+
+A pid that is not the session's own also runs when it is a stray another session's work left: a process of this user
+that every session marking it has left, or, with no mark, one whose working folder no longer exists. A mark is the
+session id in the environment, a session's task file on stdout or stderr, or a working folder in a session's
+scratchpad, read from the process and each of its parents up to launchd. A session runs while the pid its
+sessions/<pid>.json names is live. A stray is held whenever its parents include a live Claude process, or it or any
+parent is a Claude process, VS Code, tmux, iTerm, Colima, Lima, QEMU, Docker, an MCP server, a phone run, adb, idb,
+an emulator or a binary of macOS's own.
+
+A kill whose pids are all the session's own or strays but some have exited is
 refused with that answer, since a free pid can be reused before the kill runs. Processes are read straight from the
 kernel, never through ps or lsof, which can take longer than a hook may wait on a loaded Mac. Everything else, pkill and killall included, is held at a prompt,
 since a port-based kill once took VS Code's own processes down with every session in them. kill -0 only checks a
@@ -27,6 +37,7 @@ Fails open: any exception exits 0 with no decision.
 import ctypes
 import ctypes.util
 import errno
+import glob
 import json
 import os
 import re
@@ -44,8 +55,13 @@ SIGNAL_NAMES = {s.name[3:] for s in signal.Signals}
 # left out: zsh passes the digits before it to kill as a pid, and the shared parser keeps it inside a word.
 PLAIN = re.compile(r"[A-Za-z0-9 \t\n_\-./:,+@=~;&|]*")
 CTL_KERN, KERN_PROCARGS2 = 1, 49
-PROC_PIDFDVNODEPATHINFO, PROC_PIDT_SHORTBSDINFO = 2, 13
+PROC_PIDFDVNODEPATHINFO, PROC_PIDVNODEPATHINFO, PROC_PIDT_SHORTBSDINFO = 2, 9, 13
 GONE = "gone"
+SESSION_FILES = [os.path.expanduser("~/.claude/sessions/*.json"),
+                 os.path.expanduser("~/.claude-accounts/*/sessions/*.json")]
+MACOS = ("/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/")
+SERVICES = ("tmux", "iterm", "colima", "lima", "qemu", "docker", "com.docker", "containerd", "adb", "idb", "emulator")
+PHONE_RUN = {"phone-run.sh", "phone_run.py"}
 LIBC = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
 LIBC.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
 LIBC.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
@@ -61,6 +77,17 @@ class ShortInfo(ctypes.Structure):
 class VnodePath(ctypes.Structure):
     """struct vnode_fdinfowithpath from <sys/proc_info.h>: the file's path follows 176 bytes of file and vnode info."""
     _fields_ = [("info", ctypes.c_byte * 176), ("path", ctypes.c_char * 1024)]
+
+
+class VnodeInfoPath(ctypes.Structure):
+    """struct vnode_info_path from <sys/proc_info.h>: vinfo_stat opens with a uint32 device and, at byte 8, the inode."""
+    _fields_ = [("dev", ctypes.c_uint32), ("mode_nlink", ctypes.c_uint32), ("ino", ctypes.c_uint64),
+                ("rest", ctypes.c_byte * 136), ("path", ctypes.c_char * 1024)]
+
+
+class ProcVnodePathInfo(ctypes.Structure):
+    """struct proc_vnodepathinfo from <sys/proc_info.h>: the process's working folder, then its root folder."""
+    _fields_ = [("cdir", VnodeInfoPath), ("rdir", VnodeInfoPath)]
 
 
 def signal_word(word):
@@ -127,19 +154,26 @@ def plain(command):
     return None
 
 
-def process(pid):
-    """The process's (parent pid, process group id), or None when no process has the pid."""
+def short_info(pid):
+    """The kernel's short record of the process, or None when no process has the pid."""
     info = ShortInfo()
     if LIBC.proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, ctypes.byref(info), ctypes.sizeof(info)) == ctypes.sizeof(info):
-        return info.ppid, info.pgid
+        return info
     error = ctypes.get_errno()
     if error == errno.ESRCH:
         return None
     raise OSError(error, "pid %d: %s" % (pid, os.strerror(error)))
 
 
+def process(pid):
+    """The process's (parent pid, process group id), or None when no process has the pid."""
+    info = short_info(pid)
+    return None if info is None else (info.ppid, info.pgid)
+
+
 def procargs(pid):
-    """The process's arguments and environment, read through sysctl KERN_PROCARGS2, or None when they cannot be read.
+    """The process's arguments, environment and executable path, read through sysctl KERN_PROCARGS2, or None when they
+    cannot be read.
     macOS hides the environment of Apple's own binaries, and for those it is empty."""
     mib = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
     size = ctypes.c_size_t(0)
@@ -163,7 +197,7 @@ def procargs(pid):
         key, sep, value = part.partition(b"=")
         if sep:
             env[key.decode(errors="replace")] = value.decode(errors="replace")
-    return argv, env
+    return argv, env, parts[0].decode(errors="replace")
 
 
 def output_files(pid):
@@ -195,6 +229,106 @@ def session_marks(pid):
     """The ids of the sessions whose task files the process's stdout and stderr are open on."""
     tasks = re.compile(r"/private/tmp/claude-%d/.+/([0-9a-f-]{36})/tasks/" % os.getuid())
     return {m.group(1) for m in map(tasks.match, output_files(pid)) if m}
+
+
+def working_folder(pid):
+    """The process's working folder as (path, device, inode), or None when it cannot be read."""
+    info = ProcVnodePathInfo()
+    if LIBC.proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, ctypes.byref(info), ctypes.sizeof(info)) != ctypes.sizeof(info):
+        return None
+    return info.cdir.path.decode(errors="replace"), info.cdir.dev, info.cdir.ino
+
+
+def folder_gone(pid):
+    """Whether the process's working folder was deleted. The kernel keeps a deleted folder's last path, so the folder
+    at that path now must be the same one."""
+    folder = working_folder(pid)
+    if not folder or not folder[0]:
+        return False
+    try:
+        now = os.stat(folder[0])
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return (now.st_dev & 0xFFFFFFFF, now.st_ino) != folder[1:]
+
+
+def scratchpad_mark(pid):
+    """The id of the session whose scratchpad the process works in, or None."""
+    folder = working_folder(pid)
+    found = folder and re.match(r"/private/tmp/claude-%d/[^/]+/([0-9a-f-]{36})(/|$)" % os.getuid(), folder[0])
+    return found.group(1) if found else None
+
+
+def running_sessions():
+    """{session id: Claude pid} for each session whose sessions/<pid>.json names a live process."""
+    running = {}
+    for path in {os.path.realpath(p) for pattern in SESSION_FILES for p in glob.glob(pattern)}:
+        try:
+            with open(path) as f:
+                record = json.load(f)
+            pid, session = int(record["pid"]), record["sessionId"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if pid > 1 and short_info(pid) is not None:
+            running[session] = pid
+    return running
+
+
+def service(exe, argv, comm):
+    """What the process is when it is one nobody ends as a stray, or None."""
+    names = [os.path.basename(w).lower() for w in (exe, argv[0] if argv else "", comm)]
+    if exe.startswith(MACOS):
+        return "macOS's own %s" % os.path.basename(exe)
+    if "claude" in names:
+        return "a Claude session"
+    if any("visual studio code" in w.lower() or "/.vscode/" in w for w in (exe, *argv[:1])) or \
+            any(n.startswith("code helper") for n in names):
+        return "VS Code"
+    found = next((s for s in SERVICES for n in names if n.startswith(s)), None)
+    if found:
+        return found
+    if any(os.path.basename(w) in PHONE_RUN for w in argv):
+        return "a phone run"
+    if any("mcp" in os.path.basename(w).lower() for w in argv):
+        return "an MCP server"
+    return None
+
+
+def not_stray(pid, session_id, claude_pid):
+    """Why the pid is not a stray another session's work left, or None when it is one: a process of this user that no
+    running session or service holds, marked only by sessions that have ended, or with no mark and a deleted working
+    folder."""
+    running = running_sessions()
+    running[session_id] = claude_pid
+    sessions = {claude: session for session, claude in running.items()}
+    marks, seen, at = set(), set(), pid
+    while at > 1 and at not in seen:
+        seen.add(at)
+        info = short_info(at)
+        if info is None:
+            break
+        if at == pid and info.uid != os.getuid():
+            return "pid %d runs as another user" % pid
+        if at in sessions:
+            return "pid %d runs below session %s, which is still running" % (pid, sessions[at])
+        args = procargs(at)
+        if args is None:
+            return "pid %d is not a process the hook can read" % at
+        argv, env, exe = args
+        what = service(exe, argv, info.comm.decode(errors="replace"))
+        if what:
+            return "pid %d %s %s, which nobody ends as a stray" % (pid, "is" if at == pid else "runs below", what)
+        marks |= session_marks(at) | {env.get("CLAUDE_CODE_SESSION_ID"), scratchpad_mark(at)}
+        at = info.ppid
+    marks.discard(None)
+    live = sorted(marks & running.keys())
+    if live:
+        return "pid %d belongs to session %s, which is still running" % (pid, live[0])
+    if marks or folder_gone(pid):
+        return None
+    return "pid %d carries no mark of an ended session and its working folder still exists" % pid
 
 
 def not_owned(pid, session_id, claude_pid):
@@ -236,7 +370,8 @@ def claude_process():
 
 
 def reason(command, session_id, claude_pid=None, gone=None):
-    """Why the command's kills need the user's go, or None when it runs no kill or ends only this session's processes.
+    """Why the command's kills need the user's go, or None when it runs no kill or ends only this session's processes
+    and strays.
     Each pid no process has is added to gone, when given."""
     found = list(kills(command))
     if not found:
@@ -258,7 +393,9 @@ def reason(command, session_id, claude_pid=None, gone=None):
                     if gone is not None:
                         gone.append(pid)
                 elif why:
-                    return why
+                    stray = not_stray(pid, session_id, claude_pid)
+                    if stray:
+                        return "%s, and %s" % (why, stray)
     except OSError as error:
         return "the hook could not read the processes it names (%s)" % error
     return None
@@ -271,7 +408,7 @@ def main():
     gone = []
     why = reason((data.get("tool_input") or {}).get("command", ""), data.get("session_id", ""), gone=gone)
     if why:
-        hold(data, "%s, and only a kill by pid of this session's own processes runs without the user's go" % why)
+        hold(data, "%s. Only a kill by pid of this session's own processes or of a stray an ended session left runs without the user's go" % why)
     elif gone:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",

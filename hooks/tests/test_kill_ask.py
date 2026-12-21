@@ -18,7 +18,31 @@ spec.loader.exec_module(hook)
 
 SESSION = str(uuid.uuid4())
 OTHER = str(uuid.uuid4())
+ENDED = str(uuid.uuid4())
 SLEEPER = "import time; time.sleep(60)"
+SESSIONS = Path("/private/tmp/claude-%d/test-kill-ask-sessions-%s" % (os.getuid(), uuid.uuid4()))
+
+
+def setUpModule():
+    """OTHER runs: its sessions/<pid>.json names a live process. ENDED's names a pid no process has. The test
+    processes work in /, since a test run from a session's scratchpad would mark them as that session's."""
+    global other_claude, start_folder
+    start_folder = os.getcwd()
+    os.chdir("/")
+    other_claude = subprocess.Popen([sys.executable, "-c", SLEEPER])
+    ended = subprocess.Popen(["/usr/bin/true"])
+    ended.wait()
+    SESSIONS.mkdir(parents=True)
+    for session, pid in ((OTHER, other_claude.pid), (ENDED, ended.pid)):
+        (SESSIONS / ("%d.json" % pid)).write_text(json.dumps({"pid": pid, "sessionId": session}))
+    hook.SESSION_FILES = [str(SESSIONS / "*.json")]
+
+
+def tearDownModule():
+    other_claude.kill()
+    other_claude.wait()
+    shutil.rmtree(SESSIONS)
+    os.chdir(start_folder)
 
 
 def parsed(command):
@@ -99,15 +123,16 @@ class Ownership(unittest.TestCase):
         if self.tasks:
             shutil.rmtree(self.tasks.parent.parent)
 
-    def start(self, code=SLEEPER, session=SESSION, stdout="/dev/null", leader_waits=False):
+    def start(self, code=SLEEPER, session=SESSION, stdout="/dev/null", leader_waits=False, cwd=None, name=""):
         """The pid of a python process started in the background by a shell that leads its own group. The shell
         exits at once, leaving the process an orphan, unless leader_waits."""
         env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
         if session:
             env["CLAUDE_CODE_SESSION_ID"] = session
-        script = "%s -c '%s' >%s 2>&1 & echo $!; %s" % (sys.executable, code, stdout, "wait" if leader_waits else "")
+        script = "%s -c '%s' %s >%s 2>&1 & echo $!; %s" % (sys.executable, code, name, stdout,
+                                                           "wait" if leader_waits else "")
         shell = subprocess.Popen(["/bin/sh", "-c", script], env=env, stdout=subprocess.PIPE, text=True,
-                                 process_group=0)
+                                 process_group=0, cwd=cwd)
         pid = int(shell.stdout.readline())
         shell.stdout.close()
         self.pids.append(pid)
@@ -313,3 +338,99 @@ class Ownership(unittest.TestCase):
             (hanging / tool).chmod(0o755)
         path = "%s:%s" % (hanging, os.environ["PATH"])
         self.assertIsNone(self.run_hook("kill %d %d" % (marked_by_file, marked_by_env), path))
+
+    def folder(self, session=None):
+        """A new working folder: in that session's scratchpad when given, else one with no session in its path."""
+        root = Path("/private/tmp/claude-%d/test-kill-ask-%s" % (os.getuid(), uuid.uuid4()))
+        self.tasks = root / "x" / "tasks"
+        folder = root / session / "scratchpad" if session else root / "scratch"
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_an_orphan_of_an_ended_session_is_a_stray(self):
+        self.assertIsNone(self.why(self.start(session=ENDED)))
+
+    def test_an_orphan_of_a_session_with_no_sessions_file_is_a_stray(self):
+        missing = str(uuid.uuid4())
+        self.assertIsNone(self.why(self.start(session=missing)))
+
+    def test_an_orphan_writing_to_an_ended_sessions_task_file_is_a_stray(self):
+        self.assertIsNone(self.why(self.start(session=None, stdout=self.task_file(ENDED))))
+
+    def test_an_orphan_working_in_an_ended_sessions_scratchpad_is_a_stray(self):
+        self.assertIsNone(self.why(self.start(session=None, cwd=self.folder(ENDED))))
+
+    def test_an_orphan_working_in_a_running_sessions_scratchpad_is_held_and_named(self):
+        self.assertIn("%s, which is still running" % OTHER, self.why(self.start(session=None, cwd=self.folder(OTHER))))
+
+    def test_an_orphan_with_no_mark_whose_working_folder_was_deleted_is_a_stray(self):
+        folder = self.folder()
+        pid = self.start(session=None, cwd=folder)
+        folder.rmdir()
+        self.assertIsNone(self.why(pid))
+
+    def test_an_orphan_whose_working_folder_was_replaced_by_a_new_one_is_a_stray(self):
+        folder = self.folder()
+        pid = self.start(session=None, cwd=folder)
+        folder.rmdir()
+        folder.mkdir()
+        self.assertIsNone(self.why(pid))
+
+    def test_a_running_sessions_orphan_with_a_deleted_working_folder_is_held(self):
+        folder = self.folder()
+        pid = self.start(session=OTHER, cwd=folder)
+        folder.rmdir()
+        self.assertIn("%s, which is still running" % OTHER, self.why(pid))
+
+    def test_an_ended_sessions_process_below_a_live_claude_process_is_held(self):
+        _, _, sleep = self.pipeline(self.task_file(ENDED))
+        self.assertIn("below session %s, which is still running" % SESSION, self.why(sleep))
+
+    def test_an_ended_sessions_orphan_that_is_a_service_is_held(self):
+        self.assertIn("an MCP server, which nobody ends", self.why(self.start(session=ENDED, name="serena-mcp")))
+
+    def test_a_process_of_another_user_is_held(self):
+        logd = int(subprocess.run(["pgrep", "-u", "0", "-x", "logd"], capture_output=True, text=True).stdout.split()[0])
+        self.assertIn("pid %d runs as another user" % logd, self.why(logd))
+
+    def test_the_hook_lets_a_stray_kill_run(self):
+        self.assertIsNone(self.run_hook("kill %d" % self.start(session=ENDED)))
+
+
+class Services(unittest.TestCase):
+    def test_each_service_nobody_ends_is_named(self):
+        for exe, argv, comm in (
+                ("/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", ["Finder"], "Finder"),
+                ("/usr/libexec/trustd", ["trustd"], "trustd"),
+                ("/usr/sbin/cfprefsd", ["cfprefsd"], "cfprefsd"),
+                ("/sbin/launchd", ["launchd"], "launchd"),
+                ("/Library/Apple/System/Library/x", ["x"], "x"),
+                ("/Users/a/.local/share/claude/versions/2.1.332", ["claude"], "claude"),
+                ("/Applications/Visual Studio Code.app/Contents/MacOS/Electron", ["Electron"], "Electron"),
+                ("/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+                 ["Code Helper"], "Code Helper"),
+                ("/Users/a/.vscode/extensions/x/server", ["server"], "server"),
+                ("/opt/homebrew/bin/tmux", ["tmux"], "tmux"),
+                ("/Applications/iTerm.app/Contents/MacOS/iTerm2", ["iTerm2"], "iTerm2"),
+                ("/opt/homebrew/bin/colima", ["colima", "start"], "colima"),
+                ("/opt/homebrew/bin/limactl", ["limactl", "hostagent"], "limactl"),
+                ("/opt/homebrew/bin/qemu-system-aarch64", ["qemu-system-aarch64"], "qemu-system-aarc"),
+                ("/usr/local/bin/docker", ["docker", "compose", "up"], "docker"),
+                ("/Applications/Docker.app/Contents/MacOS/com.docker.backend", ["com.docker.backend"], "com.docker.backe"),
+                ("/opt/homebrew/bin/containerd", ["containerd"], "containerd"),
+                ("/opt/homebrew/bin/adb", ["adb", "-L", "tcp:5037", "fork-server"], "adb"),
+                ("/opt/homebrew/bin/idb_companion", ["idb_companion"], "idb_companion"),
+                ("/Users/a/Library/Android/sdk/emulator/emulator", ["emulator", "-avd", "x"], "emulator"),
+                ("/bin/bash", ["bash", "/Users/a/.claude/skills/team-system/scripts/phone-run.sh", "android"], "bash"),
+                ("/usr/local/bin/python3", ["python3", "/Users/a/.claude/skills/team-system/scripts/phone_run.py"], "Python"),
+                ("/usr/local/bin/node", ["node", "/Users/a/.npm/_npx/x/node_modules/.bin/mcp-server-playwright"], "node"),
+                ("/Users/a/.local/bin/uv", ["uv", "run", "serena", "start-mcp-server"], "uv")):
+            self.assertIsNotNone(hook.service(exe, argv, comm), exe)
+
+    def test_a_server_a_session_left_is_no_service(self):
+        for exe, argv, comm in (
+                ("/Users/a/.nvm/versions/node/v24/bin/node", ["node", "/w/node_modules/.bin/vite", "preview"], "node"),
+                ("/bin/sleep", ["sleep", "600"], "sleep"),
+                ("/usr/local/bin/python3", ["python3", "-m", "http.server"], "Python"),
+                ("/Users/a/Library/Caches/camoufox/Camoufox.app/Contents/MacOS/camoufox", ["camoufox"], "camoufox")):
+            self.assertIsNone(hook.service(exe, argv, comm), exe)
