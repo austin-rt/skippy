@@ -4,7 +4,7 @@
 // and a commit message that mentions one is not.
 import path from 'node:path';
 import { commandIndex, commands, commitOptions, GIT_VALUE_OPTIONS, type Words } from './shell-words.ts';
-import { output, callRoot, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, covered, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // [^\n] where a regex elsewhere has `.`: a word can hold a carriage return, and only a newline ends it.
 const FORCE = /^(?:--force(?:=[^\n]*)?|-[a-zA-Z]*f[a-zA-Z]*|\+[^\n]+)$/u;
@@ -60,7 +60,7 @@ export function refusal(line: string): string | null {
 }
 
 export function decide(data: HookInput): PreToolUseOutput | null {
-  if (data.tool_name !== 'Bash' || callRoot(data) === null) return null;
+  if (data.tool_name !== 'Bash' || !covered(data, true)) return null;
   const reason = refusal(text(data.tool_input?.['command']));
   return reason === null ? null : output('deny', reason);
 }
