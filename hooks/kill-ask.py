@@ -23,8 +23,9 @@ that every session marking it has left, or, with no mark, one whose working fold
 session id in the environment, a session's task file on stdout or stderr, or a working folder in a session's
 scratchpad, read from the process and each of its parents up to launchd. A session runs while the pid its
 sessions/<pid>.json names is live. A stray is held whenever its parents include a live Claude process, or it or any
-parent is a Claude process, VS Code, tmux, iTerm, Colima, Lima, QEMU, Docker, an MCP server, a phone run, adb, idb,
-an emulator or a binary of macOS's own.
+parent is a Claude process, VS Code, tmux, iTerm, Colima or Lima (QEMU and the ssh connection included), Docker,
+an MCP server, a phone run, the adb server, a build daemon sessions share (Gradle, Kotlin, watchman) or a binary of
+macOS's own.
 
 A kill whose pids are all the session's own or strays but some have exited is
 refused with that answer, since a free pid can be reused before the kill runs. Processes are read straight from the
@@ -60,8 +61,12 @@ GONE = "gone"
 SESSION_FILES = [os.path.expanduser("~/.claude/sessions/*.json"),
                  os.path.expanduser("~/.claude-accounts/*/sessions/*.json")]
 MACOS = ("/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/")
-SERVICES = ("tmux", "iterm", "colima", "lima", "qemu", "docker", "com.docker", "containerd", "adb", "idb", "emulator")
+SERVICES = ("tmux", "iterm", "colima", "lima", "docker", "com.docker", "containerd", "adb", "watchman")
 PHONE_RUN = {"phone-run.sh", "phone_run.py"}
+# Colima's ssh control connection and QEMU are plain binaries, known only by the instance folder in their arguments.
+COLIMA = ("/.colima/", "/.lima/", "/_lima/")
+# Build daemons any session's build reuses, whichever session started them.
+SHARED_DAEMONS = ("GradleDaemon", "KotlinCompileDaemon")
 LIBC = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
 LIBC.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
 LIBC.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
@@ -289,6 +294,10 @@ def service(exe, argv, comm):
     found = next((s for s in SERVICES for n in names if n.startswith(s)), None)
     if found:
         return found
+    if any(marker in w for w in argv for marker in COLIMA):
+        return "Colima"
+    if any(daemon in w for w in argv for daemon in SHARED_DAEMONS):
+        return "a build daemon every session's build shares"
     if any(os.path.basename(w) in PHONE_RUN for w in argv):
         return "a phone run"
     if any("mcp" in os.path.basename(w).lower() for w in argv):
