@@ -246,16 +246,21 @@ function apiCall(args: Words, cwd: string, earlier: InFolder[]): ApiCall {
   let method: string | undefined;
   let endpoint = '';
   let input: string | undefined;
-  for (let i = 0; i < args.length; i += 1) {
-    let word = args[i] ?? '';
+  let pending: string | undefined;
+  for (const arg of args) {
+    let word = arg;
     let value: string;
     const eq = word.indexOf('=');
-    if (word.startsWith('--') && eq > 0) {
+    if (pending !== undefined) {
+      word = pending;
+      value = arg;
+      pending = undefined;
+    } else if (word.startsWith('--') && eq > 0) {
       value = word.slice(eq + 1);
       word = word.slice(0, eq);
     } else if (API_VALUE_OPTIONS.has(word)) {
-      i += 1;
-      value = args[i] ?? '';
+      pending = word;
+      continue;
     } else if (/^-[A-Za-z]./u.test(word) && API_VALUE_OPTIONS.has(word.slice(0, 2))) {
       value = word.slice(2);
       word = word.slice(0, 2);
