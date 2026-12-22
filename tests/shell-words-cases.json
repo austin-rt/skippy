@@ -3,6 +3,8 @@
   {"line":"echo 'a;b' \"c|d\"","commands":[["echo","a;b","c|d"]]},
   {"line":"echo \"a\\\"b\"","commands":[["echo","a\"b"]]},
   {"line":"echo \"a\\nb\"","commands":[["echo","a\\nb"]]},
+  {"line":"echo \"a\\$b\" 'a\\$b'","commands":[["echo","a$b","a\\$b"]]},
+  {"line":"echo \"a\\`b\"","commands":[["echo","a`b"]]},
   {"line":"touch a\\ b.py","commands":[["touch","a b.py"]]},
   {"line":"echo '' x","commands":[["echo","","x"]]},
   {"line":"echo \"a b; c","commands":[["echo","\"a","b"],["c"]]},

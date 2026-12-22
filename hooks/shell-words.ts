@@ -59,8 +59,11 @@ interface Walked {
 }
 
 const OPERATOR_TOKEN = /^[;&|()\n]+$/u;
+// The characters a backslash escapes inside double quotes, as bash reads them.
+const ESCAPED_IN_DOUBLE = new Set(['"', '\\', '$', '`']);
 
-/** The tokens of a line as POSIX shlex reads it with the operators as punctuation: quotes and backslashes removed, a run
+/** The tokens of a line as POSIX shlex reads it with the operators as punctuation, and a backslash inside double quotes as bash
+ * reads it: quotes and backslashes removed, a run
  * of operator characters one token. Throws on an unclosed quote or a trailing backslash. */
 function tokens(line: string): string[] {
   const out: string[] = [];
@@ -80,7 +83,7 @@ function tokens(line: string): string[] {
       else word += c;
     } else if (quote === '"') {
       if (c === '"') quote = null;
-      else if (c === '\\' && (line[i + 1] === '"' || line[i + 1] === '\\')) word += line.charAt(++i);
+      else if (c === '\\' && ESCAPED_IN_DOUBLE.has(line.charAt(i + 1))) word += line.charAt(++i);
       else word += c;
     } else if (WHITESPACE.has(c)) {
       close();
