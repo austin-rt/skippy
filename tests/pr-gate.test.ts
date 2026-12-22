@@ -340,6 +340,15 @@ void describe('a pull request opened or marked ready through gh api', () => {
     assert.match(reason(bash(line)) ?? '', /cannot be read from a branch/u);
   });
 
+  void it('holds a body file the line writes from another folder', () => {
+    const sub = path.join(base, 'sub');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, 'body.json'), JSON.stringify({ head: 'feat/x', base: 'main' }));
+    passQa(FIRST);
+    const line = `(cd ${sub} && cat > body.json <<'EOF'\n{"head": "feat/x", "base": "develop"}\nEOF\n) && gh api repos/acme/app/pulls --input ${sub}/body.json`;
+    assert.match(reason(bash(line)) ?? '', /cannot be read from a branch/u);
+  });
+
   void it('holds a body from standard input, whose base cannot be read', () => {
     passQa(FIRST);
     assert.match(reason(bash('gh api repos/acme/app/pulls --input -')) ?? '', /cannot be read from a branch/u);
