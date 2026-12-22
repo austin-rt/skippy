@@ -298,6 +298,55 @@ void describe('a pull request opened through the GitHub MCP tool', () => {
   });
 });
 
+void describe('a pull request opened or marked ready through gh api', () => {
+  const ready = (pr: PullRequest): Lookups => ({ ...NO_LOOKUPS, pullRequest: () => pr });
+  const OPEN = 'gh api repos/acme/app/pulls -f head=feat/x -f base=develop -F draft=true -f title=t';
+
+  void it('opens into develop only once qa-tester passed on the head branch', () => {
+    const refused = reason(bash(OPEN));
+    passQa(FIRST);
+    assert.deepEqual([refused !== null, reason(bash(OPEN))], [true, null]);
+  });
+
+  void it('reads the method and fields however gh api takes them', () => {
+    const calls = [bash('gh api -XPOST /repos/{owner}/{repo}/pulls --raw-field=head=feat/x --field base=develop'),
+      bash('gh api --method=POST repos/acme/app/pulls/ -f head=feat/x -f base=develop')];
+    const refused = calls.map((call) => reason(call) !== null);
+    passQa(FIRST);
+    assert.deepEqual([...refused, ...calls.map((call) => reason(call))], [true, true, null, null]);
+  });
+
+  void it('reads the base and head from the JSON file --input names', () => {
+    const body = path.join(base, 'body.json');
+    fs.writeFileSync(body, JSON.stringify({ head: 'feat/x', base: 'develop', draft: true }));
+    assert.notEqual(reason(bash(`gh api repos/acme/app/pulls --input ${body}`)), null);
+  });
+
+  void it('holds a body from standard input, whose base cannot be read', () => {
+    passQa(FIRST);
+    assert.match(reason(bash('gh api repos/acme/app/pulls --input -')) ?? '', /cannot be read from a branch/u);
+  });
+
+  void it('into main, and reads of pull requests, are not held', () => {
+    assert.deepEqual([reason(bash('gh api repos/acme/app/pulls -f head=feat/x -f base=main')),
+      reason(bash('gh api repos/acme/app/pulls')), reason(bash('gh api repos/acme/app/pulls/5')),
+      reason(bash('gh api repos/acme/app/pulls/5/files'))], [null, null, null, null]);
+  });
+
+  void it("marks a draft ready through the cloud proxy's route only once qa-tester passed on its head commit", () => {
+    const call = bash('gh api -X POST repos/acme/app/pulls/5/ccr/ready_for_review');
+    const refused = reason(call, ready({ base: 'develop', sha: FIRST }));
+    passQa(FIRST);
+    assert.deepEqual([refused !== null, reason(call, ready({ base: 'develop', sha: FIRST }))], [true, null]);
+  });
+
+  void it('holds a PATCH that sets draft to false, and not one that keeps it a draft', () => {
+    const pr = ready({ base: 'develop', sha: FIRST });
+    assert.deepEqual([reason(bash('gh api -X PATCH repos/acme/app/pulls/5 -F draft=false'), pr) !== null,
+      reason(bash('gh api -X PATCH repos/acme/app/pulls/5 -F draft=true'), pr)], [true, null]);
+  });
+});
+
 void describe("the checks only a person's machine runs", () => {
   const runs: string[] = [];
   const machine = (makefile: string, answers: Record<string, Partial<MakeRun>> = {}): Lookups => ({ ...NO_LOOKUPS,

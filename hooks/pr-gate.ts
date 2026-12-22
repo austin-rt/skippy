@@ -2,8 +2,10 @@
 //
 // SubagentStop, for qa-tester: reads the report's last `tested: <checkout> <sha>` and
 // `verdict: <...>` lines and records the verdict for that commit, only when the checkout's HEAD is that commit and git
-// shows no change in it, so a record names exactly what was tested.
-// PreToolUse: refuses gh pr create and gh pr ready, and the GitHub MCP tools that open a pull request or mark one ready,
+// shows no change in it, so a record names exactly what was tested. When git cannot read the checkout, its HEAD is another commit or it holds a
+// change, the refusal for that commit says which.
+// PreToolUse: refuses gh pr create and gh pr ready, the gh api calls that do the same over REST, and the GitHub MCP tools
+// that open a pull request or mark one ready,
 // unless it passed on the pull request's head commit. Then it runs each of the checks only a person's machine can run that
 // the commit's Makefile names (LOCAL_CHECKS) in the checkout at that commit, and refuses with the output of one that fails.
 // Only a pull request into develop is held, so a release into main needs neither. Any exception exits 0 with no decision.
@@ -219,6 +221,77 @@ function ghPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: Wor
   return { base: opts.get('--base') ?? 'main', heads: () => createdHeads(cwd, opts, lookups, earlier), cwd };
 }
 
+// gh api options that take a value, and those that add a field to the request's body.
+const API_VALUE_OPTIONS = new Set(['-X', '--method', '-f', '--raw-field', '-F', '--field', '-H', '--header', '--input', '-q',
+  '--jq', '-t', '--template', '--hostname', '--cache', '-p', '--preview']);
+const API_FIELD_OPTIONS = new Set(['-f', '--raw-field', '-F', '--field']);
+// repos/<owner>/<repo>/pulls[/<number>[/ccr/ready_for_review]]. The ccr route, which marks a draft ready, is one only a cloud
+// session's GitHub proxy serves, since GitHub's own REST API cannot.
+const API_PULLS = /^\/?repos\/([^/]+\/[^/]+)\/pulls(?:\/(\d+)(\/ccr\/ready_for_review)?)?\/?$/u;
+// gh api fills these in from the checkout it runs in, as gh pr does with no --repo.
+const CHECKOUT_REPO = '{owner}/{repo}';
+
+interface ApiCall {
+  method: string;
+  endpoint: string;
+  fields: Map<string, string>;
+}
+
+/** A gh api call's method, endpoint and body fields: its -f and -F fields, or the JSON object --input names. */
+function apiCall(args: Words, cwd: string): ApiCall {
+  const fields = new Map<string, string>();
+  let method: string | undefined;
+  let endpoint = '';
+  let input: string | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    let word = args[i] ?? '';
+    let value: string;
+    const eq = word.indexOf('=');
+    if (word.startsWith('--') && eq > 0) {
+      value = word.slice(eq + 1);
+      word = word.slice(0, eq);
+    } else if (API_VALUE_OPTIONS.has(word)) {
+      i += 1;
+      value = args[i] ?? '';
+    } else if (/^-[A-Za-z]./u.test(word) && API_VALUE_OPTIONS.has(word.slice(0, 2))) {
+      value = word.slice(2);
+      word = word.slice(0, 2);
+    } else {
+      if (!word.startsWith('-') && endpoint === '') endpoint = word;
+      continue;
+    }
+    if (word === '-X' || word === '--method') method = value.toUpperCase();
+    else if (word === '--input') input = value;
+    else if (API_FIELD_OPTIONS.has(word) && value.includes('=')) fields.set(value.slice(0, value.indexOf('=')), value.slice(value.indexOf('=') + 1));
+  }
+  if (input !== undefined) {
+    // A body read from standard input cannot be seen here, so its base and head stay unknown and the call is held.
+    const body: unknown = input === '-' ? {} : JSON.parse(fs.readFileSync(path.resolve(cwd, input), 'utf8'));
+    if (isObject(body)) for (const [key, value] of Object.entries(body)) fields.set(key, String(value));
+  }
+  // gh api sends GET unless the call names a method or carries a body.
+  return { method: method ?? (fields.size > 0 || input !== undefined ? 'POST' : 'GET'), endpoint, fields };
+}
+
+/** The pull request one gh api call opens or marks ready, as gh pr create and gh pr ready do, or null for any other call. */
+function ghApiPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: Words[]): Opening | null {
+  const at = words.findIndex((w) => path.basename(w) === 'gh');
+  if (at < 0 || words[at + 1] !== 'api') return null;
+  const { method, endpoint, fields } = apiCall(words.slice(at + 2), cwd);
+  const [, named = '', number, ready] = API_PULLS.exec(endpoint) ?? [];
+  if (named === '') return null;
+  const repo = named === CHECKOUT_REPO ? undefined : named;
+  if (number === undefined) {
+    if (method !== 'POST') return null;
+    const opts = new Map<string, string>([['--head', fields.get('head') ?? '']]);
+    if (repo !== undefined) opts.set('--repo', repo);
+    // A body whose base cannot be read is held as one into develop.
+    return { base: fields.get('base') ?? HELD_BASE, heads: () => createdHeads(cwd, opts, lookups, earlier), cwd };
+  }
+  const marksReady = ready === undefined ? method === 'PATCH' && fields.get('draft') === 'false' : method === 'POST';
+  return marksReady ? existing(lookups.pullRequest(cwd, number, repo), cwd) : null;
+}
+
 /** The commits a gh pr create may open with: the checkout's branch of that name and GitHub's, where each has it. After a
  * git push of that branch earlier in the same line, only the checkout's, since that push sends it to GitHub before gh
  * reads it there. */
@@ -301,12 +374,15 @@ const localRefusal = (quoted: string, sha: string, problem: string): PreToolUseO
   + `runs on a person's machine pass on its head commit ${sha.slice(0, 12)}, and ${problem}\nFix what it names and make the `
   + 'call again. A change to the code goes in a new commit, which the QA agent then tests again.');
 
+const openedBy = (words: Words, cwd: string, lookups: Lookups, earlier: Words[]): Opening | null =>
+  ghPullRequest(words, cwd, lookups, earlier) ?? ghApiPullRequest(words, cwd, lookups, earlier);
+
 export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): PreToolUseOutput | null {
   const tool = data.tool_name ?? '';
   const input = data.tool_input ?? {};
   const line = tool === 'Bash' ? inFolders(text(input['command']), data.cwd ?? process.cwd()) : [];
   const opened: [string, Opening | null][] = tool === 'Bash'
-    ? line.map(([words, cwd], i) => [words.join(' '), ghPullRequest(words, cwd, lookups, line.slice(0, i).map(([earlier]) => earlier))])
+    ? line.map(([words, cwd], i) => [words.join(' '), openedBy(words, cwd, lookups, line.slice(0, i).map(([earlier]) => earlier))])
     : [[`${tool} ${text(input['owner'])}/${text(input['repo'])}`, mcpPullRequest(tool, input, lookups, data.cwd ?? process.cwd())]];
   for (const [quoted, pr] of opened) {
     if (pr?.base !== HELD_BASE) continue;
