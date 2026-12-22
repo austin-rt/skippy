@@ -225,6 +225,23 @@ def expanded(line, depth=0, values=None):
         yield words
 
 
+SSH_VALUE_OPTIONS = {"-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q",
+                     "-R", "-S", "-W", "-w"}
+
+
+def ssh_options(args):
+    """The number of ssh's own options and their values at the start of its arguments, before the host."""
+    k = 0
+    while k < len(args) and args[k].startswith("-"):
+        k += 2 if args[k] in SSH_VALUE_OPTIONS else 1
+    return k
+
+
+def ssh_remote(args) -> list:
+    """The words of the command an ssh call runs on the other host: past ssh's options, their values and the host."""
+    return args[ssh_options(args) + 1:]
+
+
 def inline_code(args):
     """The code an interpreter runs from its -c or -e options or from a heredoc (the word after <<, from expanded)."""
     return " ".join(args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-c", "-e", "<<"))
