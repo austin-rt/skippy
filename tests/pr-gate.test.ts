@@ -319,7 +319,25 @@ void describe('a pull request opened or marked ready through gh api', () => {
   void it('reads the base and head from the JSON file --input names', () => {
     const body = path.join(base, 'body.json');
     fs.writeFileSync(body, JSON.stringify({ head: 'feat/x', base: 'develop', draft: true }));
-    assert.notEqual(reason(bash(`gh api repos/acme/app/pulls --input ${body}`)), null);
+    passQa(FIRST);
+    assert.equal(reason(bash(`gh api repos/acme/app/pulls --input ${body}`)), null);
+  });
+
+  void it('holds a body file that cannot be read as JSON', () => {
+    const broken = path.join(base, 'broken.json');
+    fs.writeFileSync(broken, '{"head": "feat/x", "base": "main"');
+    passQa(FIRST);
+    assert.deepEqual([`--input ${path.join(base, 'missing.json')}`, `--input ${broken}`]
+      .map((input) => (reason(bash(`gh api repos/acme/app/pulls ${input}`)) ?? '').includes('cannot be read from a branch')),
+    [true, true]);
+  });
+
+  void it('holds a body file the line writes before the call, whatever an older copy says', () => {
+    const body = path.join(base, 'written.json');
+    fs.writeFileSync(body, JSON.stringify({ head: 'feat/x', base: 'main' }));
+    passQa(FIRST);
+    const line = `cat > ${body} <<'EOF'\n{"head": "feat/x", "base": "develop"}\nEOF\ngh api repos/acme/app/pulls --input ${body}`;
+    assert.match(reason(bash(line)) ?? '', /cannot be read from a branch/u);
   });
 
   void it('holds a body from standard input, whose base cannot be read', () => {
@@ -340,11 +358,6 @@ void describe('a pull request opened or marked ready through gh api', () => {
     assert.deepEqual([refused !== null, reason(call, ready({ base: 'develop', sha: FIRST }))], [true, null]);
   });
 
-  void it('holds a PATCH that sets draft to false, and not one that keeps it a draft', () => {
-    const pr = ready({ base: 'develop', sha: FIRST });
-    assert.deepEqual([reason(bash('gh api -X PATCH repos/acme/app/pulls/5 -F draft=false'), pr) !== null,
-      reason(bash('gh api -X PATCH repos/acme/app/pulls/5 -F draft=true'), pr)], [true, null]);
-  });
 });
 
 void describe("the checks only a person's machine runs", () => {

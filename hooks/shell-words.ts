@@ -410,6 +410,14 @@ export function fullPath(name: string, cwd: string): string {
   return path.resolve(cwd, name.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u, () => os.homedir()));
 }
 
+/** The files a command writes: the targets of its > and >> redirections, and the files tee is given. */
+export function writtenFiles(command: Words): string[] {
+  const files = command.slice(1).filter((_, i) => command[i] === '>' || command[i] === '>>');
+  files.push(...command.filter((w) => w.startsWith('>')).map((w) => w.replace(/^>+/u, '')).filter((w) => w !== ''));
+  if (path.basename(String(command[0])) === 'tee') files.push(...command.slice(1).filter((w) => !w.startsWith('-')));
+  return files;
+}
+
 /** Each command of a line but its cds, as expanded() reads them, with the folder it runs in from start. A cd moves the
  * commands after it in its own ( ), substitution, shell string or heredoc fed to a shell, and none after that closes. */
 export const inFolders = (line: string, start: string): [Words, string][] =>

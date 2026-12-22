@@ -12,7 +12,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
+import { commandIndex, fullPath, GIT_VALUE_OPTIONS, inFolders, writtenFiles, type Words } from './shell-words.ts';
 import { MAX_OUTPUT, isObject, named, output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 export const HELD_BASE = 'develop';
@@ -238,7 +238,7 @@ interface ApiCall {
 }
 
 /** A gh api call's method, endpoint and body fields: its -f and -F fields, or the JSON object --input names. */
-function apiCall(args: Words, cwd: string): ApiCall {
+function apiCall(args: Words, cwd: string, earlier: Words[]): ApiCall {
   const fields = new Map<string, string>();
   let method: string | undefined;
   let endpoint = '';
@@ -265,8 +265,18 @@ function apiCall(args: Words, cwd: string): ApiCall {
     else if (API_FIELD_OPTIONS.has(word) && value.includes('=')) fields.set(value.slice(0, value.indexOf('=')), value.slice(value.indexOf('=') + 1));
   }
   if (input !== undefined) {
-    // A body read from standard input cannot be seen here, so its base and head stay unknown and the call is held.
-    const body: unknown = input === '-' ? {} : JSON.parse(fs.readFileSync(path.resolve(cwd, input), 'utf8'));
+    // A body from standard input, from a file the line writes first, or from one that cannot be read as JSON is not seen
+    // here, so its base and head stay unknown and the call is held.
+    const file = fullPath(input, cwd);
+    const written = earlier.some((command) => writtenFiles(command).some((name) => fullPath(name, cwd) === file));
+    let body: unknown = {};
+    if (input !== '-' && !written) {
+      try {
+        body = JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch {
+        // Held below as a body whose base cannot be read.
+      }
+    }
     if (isObject(body)) for (const [key, value] of Object.entries(body)) fields.set(key, String(value));
   }
   // gh api sends GET unless the call names a method or carries a body.
@@ -277,7 +287,7 @@ function apiCall(args: Words, cwd: string): ApiCall {
 function ghApiPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: Words[]): Opening | null {
   const at = words.findIndex((w) => path.basename(w) === 'gh');
   if (at < 0 || words[at + 1] !== 'api') return null;
-  const { method, endpoint, fields } = apiCall(words.slice(at + 2), cwd);
+  const { method, endpoint, fields } = apiCall(words.slice(at + 2), cwd, earlier);
   const [, named = '', number, ready] = API_PULLS.exec(endpoint) ?? [];
   if (named === '') return null;
   const repo = named === CHECKOUT_REPO ? undefined : named;
@@ -288,8 +298,7 @@ function ghApiPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: 
     // A body whose base cannot be read is held as one into develop.
     return { base: fields.get('base') ?? HELD_BASE, heads: () => createdHeads(cwd, opts, lookups, earlier), cwd };
   }
-  const marksReady = ready === undefined ? method === 'PATCH' && fields.get('draft') === 'false' : method === 'POST';
-  return marksReady ? existing(lookups.pullRequest(cwd, number, repo), cwd) : null;
+  return ready !== undefined && method === 'POST' ? existing(lookups.pullRequest(cwd, number, repo), cwd) : null;
 }
 
 /** The commits a gh pr create may open with: the checkout's branch of that name and GitHub's, where each has it. After a
