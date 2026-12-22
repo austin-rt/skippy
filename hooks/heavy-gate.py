@@ -12,7 +12,7 @@ Everything else (lint, tsc, git, gh) runs at once.
 This hook alone decides what is heavy and what is a check, command by command: a bare heavy command goes through
 heavy-run.sh, a bare check through heavy-run.sh --check, and a heavy-run.sh call is never taken away, only given --check
 when its command is not heavy, or that flag taken off when it is. A command, or a script, that runs phone-run.sh stays as
-it is: phone-run.sh gives a phone to one run at a time, and a run waiting for room would leave the phone idle. Only a
+it is: phone-run.sh routes its command through routed() itself once the phone is its turn's. Only a
 command the shell runs counts, found the way kill-ask.py finds one, so the same words inside a quoted argument (a commit
 message, a sed replacement) do not.
 
@@ -240,7 +240,7 @@ def rerunnable(text, masked):
 
 def script_kind(name, args, cwd, depth):
     """What the code an interpreter runs, from its -c or -e option, a heredoc or a script file, does: PHONE when it
-    runs phone-run.sh, CHECKED when it runs a check or drives a browser. Only the script the line runs is read, not the
+    runs phone-run.sh, HEAVY when it runs a heavy command, CHECKED when it runs a check or drives a browser. Only the script the line runs is read, not the
     scripts it runs in turn, and `bash -n` only reads its script."""
     if name in SHELLS and "-n" in args:
         return None
@@ -276,14 +276,17 @@ def code_kind(code, name, cwd, depth):
     """Shell code is read command by command. Python or JavaScript code is a check when it imports Camoufox or
     Playwright, or starts a test runner or browser-python, and a phone run when it names phone-run.sh."""
     if name in SHELLS:
-        return checks(code, cwd, depth + 1)
+        found = checks(code, cwd, depth + 1)
+        return found if found == PHONE else HEAVY if heavy(code) else found
     if not name:
         return None
     if PHONE_RUN.search(code):
         return PHONE
+    texts = [" ".join(s.group(2) for s in STRING.finditer(m.group(1) + " " + (m.group(3) or ""))) for m in RUN_CALL.finditer(code)]
+    if any(heavy(t) for t in texts):
+        return HEAVY
     if (PYTHON_CHECK if name.startswith("python") else JS_CHECK).search(code):
         return CHECKED
-    texts = [" ".join(s.group(2) for s in STRING.finditer(m.group(1) + " " + (m.group(3) or ""))) for m in RUN_CALL.finditer(code)]
     return CHECKED if any(TOOL_WORD.search(t) and checks(t, cwd, depth + 1) == CHECKED for t in texts) else None
 
 
@@ -308,8 +311,8 @@ def moved(words, cwd):
 
 
 def checks(command, cwd, depth=0):
-    """PHONE when a command of the line, or a script it runs, runs phone-run.sh, else CHECKED when one is a check
-    run, else None."""
+    """PHONE when a command of the line, or a script it runs, runs phone-run.sh, else HEAVY when a script it runs runs
+    a heavy command, else CHECKED when one is a check run, else None."""
     found = None
     for words in expanded(command):
         j = command_word(words)
@@ -330,7 +333,7 @@ def checks(command, cwd, depth=0):
                 kind = is_check(name, words[j + 1:], cwd, depth)
             if kind == PHONE:
                 return PHONE
-            found = found or kind
+            found = HEAVY if HEAVY in (found, kind) else found or kind
         cwd = moved(words, cwd)
     return found
 

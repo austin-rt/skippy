@@ -26,6 +26,12 @@
 # stack, so a shared stack or simulator is never taken down under the session using it.
 # An emulator launch (`emulator -avd <name>`) runs until the emulator exits, so start it with the Bash tool's
 # run_in_background and end it with TaskStop or `adb -s <serial> emu kill`.
+# Past the load check, each run needs room for its kind (budget.sh): a native build, an emulator, a simulator, a browser,
+# a test run, a site build, an install or Docker, named by its command or the script it runs. It reads that room and,
+# finding it, writes its claim under one lock, so two runs never start on the same room, and its claim stays in
+# $lock.claims until it ends: what a running run may still grow into counts against the next one, so two native builds
+# never start together. A heavy-run.sh inside a run that has its room, such as a script that calls it again, runs its
+# command at once.
 # Each probe (docker, xcrun simctl, adb, the load check) runs under time-limit.sh. One that runs past HEAVY_PROBE_SECONDS
 # is named on stderr, and the run ends with exit 5 before its command starts.
 check=; rerun=
@@ -51,6 +57,35 @@ seen_dir=$held.devices                         # when each running emulator or s
 waiting=$lock.waiting                          # one ticket per waiter: <arrival time>.<waiter pid>
 mkdir -p "$(dirname "$lock")" "$held" "$since_dir" "$waiting" "$seen_dir"
 cmd="$*"
+[ -n "${HEAVY_RUN_HELD:-}" ] && { bash -c "$cmd"; exit $?; }
+export HEAVY_RUN_HELD=1
+budget=${HEAVY_BUDGET:-$(dirname "$0")/budget.sh}  # HEAVY_BUDGET is for heavy-run.test.sh
+claims=${HEAVY_LOCK:-~/.cache/heavy-run.lock}.claims  # budget.sh reads them from the same path
+claim=
+# What the run is, for its room (budget.sh): the costliest kind its command, or the script it runs, names.
+run_kind() {
+  local text=$cmd w f
+  read -ra w <<<"$cmd"
+  for f in "${w[@]:0:2}"; do
+    f=${f%%[;&|]*}; f=${f/#\~/$HOME}; [ -f "$f" ] && grep -Iq . "$f" 2>/dev/null && text+=$'\n'$(head -c 200000 "$f")
+  done
+  local native='gradlew|xcodebuild|expo[[:space:]]+run:|fastlane|eas[[:space:]]+build'
+  local emulator='(^|[[:space:]/])emulator[[:space:]]+(.*[[:space:]])?(-avd[[:space:]]|@)'
+  local test='vitest|jest|c8[[:space:]]|node[[:space:]]+--test|(^|[[:space:]:])(test|e2e|coverage)([[:space:]:]|$)'
+  local site='(astro|next|vite|storybook)[[:space:]]+build|run[[:space:]]+build|(make|expo)[[:space:]]+export|export-web'
+  local install='(npm|pnpm|yarn|bun)[[:space:]]+(ci|install|i|add)([[:space:]]|$)|pod[[:space:]]+install|prebuild'
+  if [[ $text =~ $native ]]; then echo native
+  elif [[ $text =~ $emulator ]]; then echo emulator
+  elif [[ $text =~ simctl[[:space:]]+boot ]]; then echo simulator
+  elif [[ $text =~ browser-python|camoufox|playwright ]]; then echo browser
+  elif [[ $text =~ $test ]]; then echo test
+  elif [[ $text =~ $site ]]; then echo site
+  elif [[ $text =~ $install ]]; then echo install
+  elif [[ $text =~ docker|colima|compose ]]; then echo docker
+  elif [ -n "$check" ]; then echo test
+  else echo install; fi
+}
+rkind=$(run_kind)
 
 # The Claude session this runs under: the nearest `claude` process above this one, or this script when there is none.
 session_pid() {
@@ -109,6 +144,10 @@ clear_queue() {
     [ -f "$f" ] || continue
     p=$(started "${f##*.}"); [ -n "$p" ] && [ "$p" = "$(sed -n 3p "$f")" ] || rm -f "$f"
   done
+  for f in "$claims"/*; do
+    [ -f "$f" ] || continue
+    p=$(started "${f##*-}"); [ -n "$p" ] && [ "$p" = "$(sed -n 2p "$f")" ] || rm -f "$f"
+  done
   [ -d "$lock" ] || return
   guard; [ -d "$lock" ] && ! holder_alive && free_lock; unguard
 }
@@ -117,13 +156,30 @@ clear_queue() {
 enqueue() {
   ticket=$waiting/$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
   printf '%s %s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" > "$ticket"
-  trap 'rm -f "$ticket"; [ -n "${record:-}" ] && rm -f "$record" "$record.handle"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
+  trap 'rm -f "$ticket"; drop_claim; [ -n "${record:-}" ] && rm -f "$record" "$record.handle"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
 }
 take_lock() {
   local rc=1; guard
   mkdir "$lock" 2>/dev/null && { started $$ > "$lock/start"; echo $$ > "$lock/run"; echo "$me" > "$lock/pid"; echo "$cmd" > "$lock/what"; rc=0; }
   unguard; return $rc
 }
+# Reads the room for this run's kind from the load line $1 and, finding it, writes this run's claim, both under the claims
+# lock, with budget.sh's line in $room. With $2 set, the run skips the room check, as the oldest holder does.
+claim_room() {
+  local rc=1; room=
+  exec 8>>"$claims.guard"; perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or exit 1; flock($f, LOCK_EX) or exit 1'
+  if [ -z "${2:-}" ]; then
+    room=$(limited bash "$budget" --kind "$rkind" --load "$1"); [ $? = 124 ] && room="NO ROOM: the room check hung"
+    room=${room%%$'\n'*}
+  fi
+  if [ -n "${2:-}" ] || [ "${room%%:*}" = ROOM ]; then
+    mkdir -p "$claims"; claim=$claims/$(perl -MTime::HiRes=time -e 'printf "%.6f", time')-$$
+    # Written whole and then moved in, so a reader never takes it half written for a dead run's.
+    printf '%s\n%s\n' "$rkind" "$(started $$)" > "$claims/.new-$$" && mv "$claims/.new-$$" "$claim" && rc=0
+  fi
+  exec 8>&-; return $rc
+}
+drop_claim() { [ -n "$claim" ] && rm -f "$claim"; claim=; }
 
 tree() { local c; for c in $(pgrep -P "$1"); do tree "$c"; done; echo "$1"; }
 # The newest --rerun run still going, once the records of runs whose heavy-run.sh ended are cleared.
@@ -184,11 +240,15 @@ await_check() {
       i=$((i + 1))
       verdict=$(limited bash "$load" --top 0); [ $? = 124 ] && { echo "heavy-run: not run. The load check hung"; exit 5; }
       verdict=${verdict%%$'\n'*}
-      if [ "${verdict%%:*}" = OK ] && take_lock; then
-        rm -f "$ticket"
-        echo "heavy-run: go ($verdict)"
-        return
+      if [ "${verdict%%:*}" = OK ] && claim_room "$verdict"; then
+        if take_lock; then
+          rm -f "$ticket"
+          echo "heavy-run: go ($verdict)"
+          return
+        fi
+        drop_claim
       fi
+      [ "${verdict%%:*}" = OK ] && verdict=${room:-$verdict}
       [ $((i % 20)) = 1 ] && echo "heavy-run: waiting. $verdict"
       pause=$wait_s
     else
@@ -207,6 +267,7 @@ if [ -n "$check" ]; then
     await_check
     [ "$stops" -gt 0 ] && note restarted "$verdict"
     run_check; rc=$?
+    drop_claim
     [ -n "$stopped" ] || exit $rc
     stops=$((stops + 1)); note stopped "$stopped"
     echo "heavy-run: stopped at OVER ($stopped). It starts again from the beginning once there is room."
@@ -515,10 +576,17 @@ while :; do
   fi
   verdict=$(verdict_for "$me" "${device:-0}")
   [ "${verdict%%:*}" = OK ] && first=$(ahead) && verdict="WAIT: an earlier waiter goes first: $first"
-  if [ "${verdict%%:*}" = OK ] && take_lock; then
-    rm -f "$ticket"
-    echo "heavy-run: go ($verdict)"
-    run_cmd; exit $?
+  if [ "${verdict%%:*}" = OK ]; then
+    skip=; [[ $verdict == "OK: this session holds the oldest run"* ]] && skip=1
+    if claim_room "$load_verdict" "$skip"; then
+      if take_lock; then
+        rm -f "$ticket"
+        echo "heavy-run: go ($verdict)"
+        run_cmd; exit $?
+      fi
+      drop_claim
+    fi
+    verdict=${room:-$verdict}
   fi
   [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. ${verdict}${in_use}; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
   [ "$wait_s" = 0 ] && break

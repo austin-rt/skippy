@@ -464,6 +464,33 @@ class ScriptsThatRunAChecks(unittest.TestCase):
         self.assertEqual(reaches("bash run.sh", folder), checked("bash run.sh"))
 
 
+class ScriptsThatBuild(unittest.TestCase):
+    """A script that runs a heavy command takes the build slot, a check in it included, so two builds never run as
+    checks side by side."""
+    BUILD = '#!/bin/bash\nT=/tmp/app\n"$T/android/gradlew" -p "$T/android" assembleRelease -q > build.log 2>&1\nls build\n'
+
+    def test_a_shell_script_that_runs_a_native_build(self):
+        folder, _ = script(self.BUILD)
+        self.assertEqual(reaches("bash run.sh", folder), through_heavy_run("bash run.sh"))
+
+    def test_a_script_handed_to_heavy_run_keeps_the_build_slot(self):
+        folder, _ = script(self.BUILD)
+        call = "~/.claude/skills/team-system/scripts/heavy-run.sh bash run.sh"
+        self.assertEqual(answer(call, folder), {})
+
+    def test_a_build_beside_a_check_takes_the_build_slot(self):
+        folder, _ = script("npx vitest run\nxcodebuild -scheme App build\n")
+        self.assertEqual(reaches("bash run.sh", folder), through_heavy_run("bash run.sh"))
+
+    def test_a_python_script_that_runs_a_build(self):
+        folder, _ = script('import subprocess\nsubprocess.run(["npm", "ci"])\n', "build.py")
+        self.assertEqual(reaches("python3 build.py", folder), through_heavy_run("python3 build.py"))
+
+    def test_a_script_that_runs_a_phone_run_stays_as_it_is(self):
+        folder, _ = script("npm ci\n~/.claude/skills/team-system/scripts/phone-run.sh android 'npx expo run:android'\n")
+        self.assertEqual(answer("bash run.sh", folder), {})
+
+
 class PhoneRunsStayAsTheyAre(unittest.TestCase):
     def test_a_phone_run(self):
         self.assertEqual(answer("~/.claude/skills/team-system/scripts/phone-run.sh iphone-14 npx playwright test"), {})

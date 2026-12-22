@@ -1,44 +1,118 @@
 #!/bin/bash
-# budget.sh [--except <session id>]
-# Whether this Mac's session memory budget has room for one more engineer, as one line: "ROOM: ..." or "NO ROOM: ...".
-# --except leaves out a session that the new one replaces, as a reopen of a running session does.
-# A session starts light and grows as it works, so each engineer on this Mac's roster counts at its footprint or
-# ENGINEER_MB, whichever is larger, and every other Claude session counts at its footprint. A footprint is the resident
-# memory of the session's process tree, leaving out what runs under heavy-run.sh or phone-run.sh, which heavy-run.sh
-# budgets on its own. Another engineer fits while the total plus ENGINEER_MB stays within the Mac's budget.
-# BUDGET_MAC, BUDGET_MB (the Mac's budget), BUDGET_ROSTER, BUDGET_SESSIONS and BUDGET_PS (a `ps -axo pid=,ppid=,rss=,command=`
-# listing) are for the tests.
+# budget.sh [--kind <kind>] [--except <session id>] [--load <load.sh line>]
+# Whether this Mac has room for one more engineer, or with --kind for one more heavy run of that kind, as one line:
+# "ROOM: ..." or "NO ROOM: ...". --except leaves out a session that the new one replaces, as a reopen of a running session
+# does. --load takes a load.sh line already read, and load.sh is read otherwise.
+# Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory or Docker's VM) or memory pressure is above
+# normal, nor on the small Mac during a call (call.py). Past those gates, work starts light and grows, so several starts on one
+# good reading would grow together: each running engineer still owes the room it may grow into, up to 2 GB, and each
+# heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A newcomer starts
+# when macOS's free memory, less the 20% load.sh keeps free and less what is owed, holds its memory, and the CPU left
+# under load.sh's OVER line, less what is owed, holds its CPU. A heavy run with no other heavy run going needs only the
+# gates, so one always moves.
+# BUDGET_MAC, BUDGET_ROSTER, BUDGET_SESSIONS, BUDGET_CLAIMS, BUDGET_PS (a `ps -axo pid=,ppid=,rss=,%cpu=,command=`
+# listing), BUDGET_LOAD and BUDGET_CALL (1 on a call) are for the tests.
 set -u
-except=""; [ "${1:-}" = --except ] && except=${2:-}
+kind=engineer except="" load=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --kind) kind=${2:-}; shift 2;;
+    --except) except=${2:-}; shift 2;;
+    --load) load=${2:-}; shift 2;;
+    *) echo "usage: budget.sh [--kind <kind>] [--except <session id>] [--load <load.sh line>]"; exit 1;;
+  esac
+done
+load=${BUDGET_LOAD:-$load}
+here=$(dirname "$0")
 roster=${BUDGET_ROSTER:-~/.claude/team-roster/roster.json}
 sessions=${BUDGET_SESSIONS:-~/.claude/sessions}
+claims=${BUDGET_CLAIMS:-${HEAVY_LOCK:-~/.cache/heavy-run.lock}.claims}
 mac=pro; hostname | grep -qi air && mac=air
 mac=${BUDGET_MAC:-$mac}
-# First values, from the readings of 2026-12-22: an engineer's session tree used 0.2 to 1.8 GB.
-# The small Mac's budget is the smaller, leaving room for the developer's own apps and calls.
-engineer_mb=2048
-case "$mac" in air) budget_mb=12288;; *) budget_mb=18432;; esac
-budget_mb=${BUDGET_MB:-$budget_mb}
+
+# What each kind needs at its peak: memory in MB by physical footprint, and CPU in hundredths of a core, measured on the large Mac.
+# A test run takes the four workers VITEST_MAX_WORKERS allows. A native build takes
+# about 8 GB (measured on the runners) and every core it is given. Docker runs in colima's VM, whose memory and
+# CPU load.sh reads, so it costs nothing here.
+cost() {
+  case $1 in
+    engineer)  echo "2048 0";;
+    test)      echo "1200 400";;
+    site)      echo "1000 200";;
+    browser)   echo "2800 300";;
+    install)   echo "1000 210";;
+    simulator) echo "2700 220";;
+    emulator)  echo "3600 560";;
+    native)    echo "8192 all";;
+    docker)    echo "0 0";;
+    *) return 1;;
+  esac
+}
+costs=$(cost "$kind") || { echo "budget.sh: no kind $kind"; exit 1; }
+
+[ -n "$load" ] || load=$(bash "$here/load.sh" --top 0 2>/dev/null)
+load=${load%%$'\n'*}
+verdict=${load%%:*}
+if [ "$verdict" != OK ]; then echo "NO ROOM: the $mac's load reads ${load:-nothing}"; exit 0; fi
+pressure=$(sed -n 's/.*(pressure \([^)]*\)).*/\1/p' <<<"$load")
+[ "$pressure" = normal ] || { echo "NO ROOM: the $mac's memory pressure is ${pressure:-unread}: $load"; exit 0; }
+if [ "$mac" = air ]; then
+  call=${BUDGET_CALL:-$(/usr/bin/python3 "$here/call.py" 2>/dev/null)}
+  [ "$call" = 1 ] && { echo "NO ROOM: this Mac is on a call (a microphone is in use), so nothing new starts there"; exit 0; }
+fi
+busy=$(sed -n 's/^[A-Z]*: CPU \([0-9]*\)% busy.*/\1/p' <<<"$load")
+free_pct=$(sed -n 's/.* \([0-9]*\)% memory free.*/\1/p' <<<"$load")
+cores=$(sed -n 's/.* on \([0-9]*\) cores.*/\1/p' <<<"$load")
+ram_gb=$(sed -n 's/.* \([0-9]*\) GB RAM.*/\1/p' <<<"$load")
+[ -n "$busy" ] && [ -n "$free_pct" ] && [ -n "$cores" ] && [ -n "$ram_gb" ] ||
+  { echo "NO ROOM: the $mac's load line could not be read: $load"; exit 0; }
+cores_cost() { echo "${1/all/$((cores * 100))}"; }
+read -r need_mb need_cpu <<<"$(cores_cost "$costs")"
 
 snap=$(mktemp); trap 'rm -f "$snap"' EXIT
-if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS" > "$snap"; else ps -axo pid=,ppid=,rss=,command= > "$snap"; fi
+if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS" > "$snap"; else ps -axo pid=,ppid=,rss=,%cpu=,command= > "$snap"; fi
+# The memory (MB) and CPU (hundredths of a core) of a process and everything under it. With $2 set to 1, the subtrees of
+# heavy-run.sh and phone-run.sh are left out, since a heavy run counts on its own.
+usage() {
+  awk -v root="$1" -v cut_heavy="$2" '
+    {pp[$1] = $2; r[$1] = $3; c[$1] = $4; if (cut_heavy && $1 != root && $0 ~ /heavy-run\.sh|phone-run\.sh|phone_run\.py/) cut[$1] = 1}
+    END {for (q in r) {x = q; while (x != "" && x != root && x != 1 && x != 0 && !(x in cut)) x = pp[x]
+                       if (x == root) {m += r[q]; u += c[q]}}
+         printf "%d %d", m / 1024, u}' "$snap"
+}
+running() { awk -v p="$1" '$1 == p {found = 1} END {exit !found}' "$snap"; }
+
 engineers=$(jq -r '.engineers[]?.sessionId // empty' "$roster" 2>/dev/null)
-total=0; n=0
+owed_mb=0 owed_cpu=0 n=0 runs=0
 for f in "$sessions"/*.json; do
   [ -f "$f" ] || continue
   p=$(jq -r '.pid // empty' "$f"); sid=$(jq -r '.sessionId // empty' "$f")
-  [ -n "$except" ] && [ "$sid" = "$except" ] && continue
-  [ -n "$p" ] && awk -v p="$p" '$1 == p {found = 1} END {exit !found}' "$snap" || continue
-  mb=$(awk -v root="$p" '
-    {pp[$1] = $2; r[$1] = $3; if ($0 ~ /heavy-run\.sh|phone-run\.sh|phone_run\.py/) cut[$1] = 1}
-    END {for (q in r) {x = q; while (x != "" && x != root && x != 1 && x != 0 && !(x in cut)) x = pp[x]
-                       if (x == root) s += r[q]}
-         printf "%d", s / 1024}' "$snap")
-  if [ -n "$sid" ] && grep -qxF "$sid" <<<"$engineers"; then
-    n=$((n + 1)); [ "$mb" -lt "$engineer_mb" ] && mb=$engineer_mb
-  fi
-  total=$((total + mb))
+  [ -n "$sid" ] && grep -qxF "$sid" <<<"$engineers" && [ "$sid" != "$except" ] && [ -n "$p" ] && running "$p" || continue
+  read -r mb _ <<<"$(usage "$p" 1)"
+  n=$((n + 1)); [ "$mb" -lt 2048 ] && owed_mb=$((owed_mb + 2048 - mb))
 done
+# A claim is a file named <arrival>-<heavy-run.sh pid>, its first line the run's kind.
+for f in "$claims"/*; do
+  [ -f "$f" ] || continue
+  p=${f##*-}; running "$p" || continue
+  c=$(cost "$(head -1 "$f")") || continue
+  read -r c_mb c_cpu <<<"$(cores_cost "$c")"
+  read -r mb cpu <<<"$(usage "$p" 0)"
+  runs=$((runs + 1))
+  [ "$mb" -lt "$c_mb" ] && owed_mb=$((owed_mb + c_mb - mb))
+  [ "$cpu" -lt "$c_cpu" ] && owed_cpu=$((owed_cpu + c_cpu - cpu))
+done
+
+ram_mb=$((ram_gb * 1024))
+free_mb=$((free_pct * ram_mb / 100)) floor_mb=$((ram_mb / 5))
+room_mb=$((free_mb - floor_mb - owed_mb))
+# load.sh's FULL line keeps four cores free for one more check run, so a run never needs more than that to start.
+cpu_need=$need_cpu; [ "$cpu_need" -gt 400 ] && cpu_need=400
+room_cpu=$((cores * (95 - busy) - owed_cpu))
 gb() { awk -v m="$1" 'BEGIN {printf "%.1f", m / 1024}'; }
-line="sessions hold $(gb "$total") of the $mac's $(gb "$budget_mb") GB, with $n engineers counted at $(gb "$engineer_mb") GB or more each, and another engineer takes $(gb "$engineer_mb") GB"
-if [ $((total + engineer_mb)) -le "$budget_mb" ]; then echo "ROOM: $line"; else echo "NO ROOM: $line"; fi
+co() { awk -v c="$1" 'BEGIN {printf "%.1f", c / 100}'; }
+what="an engineer"; [ "$kind" = engineer ] || what="a $kind run"
+line="$what needs $(gb "$need_mb") GB and $(co "$cpu_need") cores. The $mac has $(gb "$free_mb") GB free, keeps $(gb "$floor_mb") GB free and owes $(gb "$owed_mb") GB to $n engineers and $runs heavy runs, leaving $(gb "$room_mb") GB, and has $(co "$room_cpu") cores under 95% busy once $(co "$owed_cpu") owed are taken off"
+if [ "$kind" != engineer ] && [ "$runs" = 0 ]; then echo "ROOM: no other heavy run is going and the load reads OK. $line"
+elif [ "$room_mb" -ge "$need_mb" ] && [ "$room_cpu" -ge "$cpu_need" ]; then echo "ROOM: $line"
+else echo "NO ROOM: $line"; fi

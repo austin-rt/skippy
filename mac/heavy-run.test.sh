@@ -4,9 +4,12 @@
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 fails=0
-export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held HEAVY_LOAD=$t/load.sh HEAVY_STACKS=$t/stacks HEAVY_WAIT=0
+export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held HEAVY_LOAD=$t/load.sh HEAVY_STACKS=$t/stacks HEAVY_WAIT=0 HEAVY_BUDGET=$t/budget.sh
 load() { printf '#!/bin/bash\necho "%s: test"\n' "$1" > "$t/load.sh"; }
+# The room check logs its arguments and answers "$1: test".
+budget() { printf '#!/bin/bash\necho "$*" >> %s/budget.log\necho "%s: test"\n' "$t" "$1" > "$t/budget.sh"; }
 reset() { rm -rf "$t/lock" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
+budget ROOM
 # A live pid that is not this shell, standing in for another session.
 sleep 300 & other=$!; trap 'kill $other 2>/dev/null; rm -rf "$t"' EXIT
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
@@ -541,5 +544,31 @@ check "ending a stopped --rerun check while it waits again leaves no process, ti
 reset; sequence "OK OVER OVER OK"
 check "the log carries the command's first word past its variables, never its other words" \
   "$(rrun $$ "TOKEN=secret-$$ sleep 3" >/dev/null 2>&1; echo $?) $(grep -c "stopped sleep (session $$)" "$t/log") $(grep -c "secret-$$" "$t/log")" "0 1 0"
+
+reset() { rm -rf "$t/lock" "$t/lock.claims" "$t/budget.log" "$t/lock.check" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; budget ROOM; }
+reset
+check "a run's claim names its kind while it runs, and goes when it ends" \
+  "$(run $$ ": ./gradlew assembleDebug; head -1 $t/lock.claims/*-* > $t/kind")$(cat "$t/kind") $(ls "$t/lock.claims" | wc -l | tr -d ' ')" "0native 0"
+printf '#!/bin/bash\n"$T/android/gradlew" -p "$T/android" assembleRelease\n' > "$t/build.sh"
+reset
+check "a script's native build is named from the script" "$(run $$ "bash $t/build.sh; head -1 $t/lock.claims/*-* > $t/kind")$(cat "$t/kind")" "0native"
+# Each command starts with ":", so its words are read for the kind and never run.
+for case in "browser:--check : ~/.local/bin/browser-python shots.py" "test:--check : npx vitest run" "emulator:: emulator -avd Pixel -no-window" \
+  "site:--check : npx astro build" "install:: npm ci" "docker:: docker compose build" "test:--check : make lint-all" "install:: make image"; do
+  reset; HEAVY_SESSION=$$ bash "$here/heavy-run.sh" ${case#*:} >/dev/null 2>&1
+  check "a ${case%%:*} run asks for a ${case%%:*} room" "$(cut -d' ' -f2 "$t/budget.log")" "${case%%:*}"
+done
+reset; budget "NO ROOM"
+check "a heavy command waits while its kind has no room" "$(run $$ true) $(ls "$t/lock.claims" 2>/dev/null | wc -l | tr -d ' ')" "3 0"
+reset; budget "NO ROOM"
+check "a check waits while its kind has no room" "$(run $$ --check true) $(lockstate)" "3 free"
+reset; budget "NO ROOM"; echo "simulator A" > "$t/stacks"; mkdir -p "$t/held"; echo "simulator A" > "$t/held/$$"
+check "the session holding the oldest run skips the room check too" "$(run $$ true) $([ -e "$t/budget.log" ] && echo read || echo unread)" "0 unread"
+reset; load "OK: CPU 10% busy"
+check "the room check gets the load line the run read" "$(run $$ true; cat "$t/budget.log")" "0--kind install --load OK: CPU 10% busy: test"
+reset; mkdir -p "$t/lock.claims"; printf 'native\nThu Jan  1 00:00:00 1970\n' > "$t/lock.claims/1.000000-$other"
+check "a claim whose run ended is cleared" "$(run $$ true) $(ls "$t/lock.claims" | wc -l | tr -d ' ')" "0 0"
+reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"; LC_ALL=C TZ=UTC ps -o lstart= -p $other > "$t/lock/start"; budget "NO ROOM"
+check "a heavy-run.sh inside a run that has its room runs at once" "$(HEAVY_RUN_HELD=1 run $$ "exit 6") $([ -e "$t/budget.log" ] && echo read || echo unread)" "6 unread"
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
