@@ -14,6 +14,7 @@
   {"line":"touch $G","commands":[["touch","$G"]]},
   {"line":"echo \"$(touch a.py)\"","commands":[["touch","a.py"],["echo","$(touch a.py)"]]},
   {"line":"echo '$(touch a.py)'","commands":[["echo","$(touch a.py)"]]},
+  {"line":"echo \"\\$(touch a.py) \\`touch b.py\\` \\\\`touch c.py`\"","commands":[["touch","c.py"],["echo","$(touch a.py) `touch b.py` \\`touch c.py`"]]},
   {"line":"echo `touch a.py`","commands":[["touch","a.py"],["echo","`touch","a.py`"]]},
   {"line":"eval 'touch a.py'","commands":[["touch","a.py"]]},
   {"line":"bash -lc 'touch a.py'","commands":[["touch","a.py"]]},

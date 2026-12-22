@@ -328,7 +328,8 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
   const out: [Words, string][] = [];
   const [kept, bodies] = splitHeredocs(line);
   if (depth < MAX_DEPTH) {
-    const [blanked] = blankQuotes(kept);
+    // An escaped ` or $( opens no substitution.
+    const blanked = blankQuotes(kept)[0].replaceAll(/\\[\s\S]/gu, (pair) => ' '.repeat(pair.length));
     for (const found of blanked.matchAll(SUBSTITUTION)) {
       // Found on the blanked copy, which keeps the length, and read from kept so its quoted words stay.
       const [match, dollar] = found;
