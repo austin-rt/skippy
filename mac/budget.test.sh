@@ -16,7 +16,7 @@ check() { # name, Mac, engineers' session ids, process listing, expected line st
   done <<<"$4"
   [ -n "${7:-}" ] && session ${7}
   local out; out=$(BUDGET_MAC=$2 BUDGET_ROSTER="$dir/roster.json" BUDGET_SESSIONS="$dir/sessions" BUDGET_PS="$dir/ps" \
-    bash "$here/budget.sh")
+    bash "$here/budget.sh" $EXCEPT)
   if [[ $out == "$5"* && $out == *"$6"* ]]; then echo "ok   $1"; else echo "FAIL $1: $out"; fails=$((fails + 1)); fi
 }
 # Each claude line is a session, named by its session id. rss is in kB.
@@ -41,4 +41,6 @@ check "one megabyte past the budget has no room" pro "e1 e2 e3 e4 e5 e6 e7 e8" \
 9 1 1024 claude d1" "NO ROOM:" "sessions hold 16.0 of"
 check "the small Mac's budget is smaller" air "e1 e2 e3 e4 e5 e6" \
 "$(for i in 1 2 3 4 5 6; do echo "$i 1 1000 claude e$i"; done)" "NO ROOM:" "sessions hold 12.0 of the Mac's 12.0 GB"
+EXCEPT="--except e6" check "a session the new one replaces is left out" air "e1 e2 e3 e4 e5 e6" \
+"$(for i in 1 2 3 4 5 6; do echo "$i 1 1000 claude e$i"; done)" "ROOM:" "sessions hold 10.0 of the Mac's 12.0 GB"
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
