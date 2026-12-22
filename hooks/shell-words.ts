@@ -420,5 +420,8 @@ export function writtenFiles(command: Words): string[] {
 
 /** Each command of a line but its cds, as expanded() reads them, with the folder it runs in from start. A cd moves the
  * commands after it in its own ( ), substitution, shell string or heredoc fed to a shell, and none after that closes. */
-export const inFolders = (line: string, start: string): [Words, string][] =>
+export const inFolders = (line: string, start: string): Placed[] =>
   walk(line, 0, new Map(), { cwd: start, previous: start }).commands.filter(([words]) => cdIndex(words) < 0);
+
+/** A command of the line, with the folder it runs in. */
+export type Placed = [words: Words, folder: string];

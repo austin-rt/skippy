@@ -12,7 +12,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, fullPath, GIT_VALUE_OPTIONS, inFolders, writtenFiles, type Words } from './shell-words.ts';
+import { commandIndex, fullPath, GIT_VALUE_OPTIONS, inFolders, writtenFiles, type Placed, type Words } from './shell-words.ts';
 import { MAX_OUTPUT, isObject, named, output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 export const HELD_BASE = 'develop';
@@ -231,9 +231,6 @@ const API_PULLS = /^\/?repos\/([^/]+\/[^/]+)\/pulls(?:\/(\d+)(\/ccr\/ready_for_r
 // gh api fills these in from the checkout it runs in, as gh pr does with no --repo.
 const CHECKOUT_REPO = '{owner}/{repo}';
 
-// A command of the line and the folder it runs in, as inFolders reads them.
-type InFolder = [words: Words, folder: string];
-
 interface ApiCall {
   method: string;
   endpoint: string;
@@ -241,7 +238,7 @@ interface ApiCall {
 }
 
 /** A gh api call's method, endpoint and body fields: its -f and -F fields, or the JSON object --input names. */
-function apiCall(args: Words, cwd: string, earlier: InFolder[]): ApiCall {
+function apiCall(args: Words, cwd: string, earlier: Placed[]): ApiCall {
   const fields = new Map<string, string>();
   let method: string | undefined;
   let endpoint = '';
@@ -292,7 +289,7 @@ function apiCall(args: Words, cwd: string, earlier: InFolder[]): ApiCall {
 }
 
 /** The pull request one gh api call opens or marks ready, as gh pr create and gh pr ready do, or null for any other call. */
-function ghApiPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: InFolder[]): Opening | null {
+function ghApiPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: Placed[]): Opening | null {
   const at = words.findIndex((w) => path.basename(w) === 'gh');
   if (at < 0 || words[at + 1] !== 'api') return null;
   const { method, endpoint, fields } = apiCall(words.slice(at + 2), cwd, earlier);
@@ -391,7 +388,7 @@ const localRefusal = (quoted: string, sha: string, problem: string): PreToolUseO
   + `runs on a person's machine pass on its head commit ${sha.slice(0, 12)}, and ${problem}\nFix what it names and make the `
   + 'call again. A change to the code goes in a new commit, which the QA agent then tests again.');
 
-const openedBy = (words: Words, cwd: string, lookups: Lookups, earlier: InFolder[]): Opening | null =>
+const openedBy = (words: Words, cwd: string, lookups: Lookups, earlier: Placed[]): Opening | null =>
   ghPullRequest(words, cwd, lookups, earlier.map(([command]) => command)) ?? ghApiPullRequest(words, cwd, lookups, earlier);
 
 export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): PreToolUseOutput | null {
