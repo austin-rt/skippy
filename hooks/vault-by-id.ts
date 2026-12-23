@@ -39,7 +39,7 @@ const REDIRECT = /^(?:\d*|&)[<>]/u;
 const REDIRECT_ALONE = /^(?:\d*|&)(?:[<>]|>>|<<<?)&?$/u;
 const ESCAPED = /\\[\s\S]/gu;
 // A file descriptor copied or closed, as in 2>&1, <& 0, >&"2" or 2>&-, which the word reader would split at its &.
-const DUPLICATE = /(\d*[<>])&[ \t]*"?(\d+|-)"?-?/gu;
+const DUPLICATE = /(\d*[<>])&[ \t]*(?:"(\d+)"|(\d+|-))-?/gu;
 // Any other < & or > &, as in >&$fd, which ends no command.
 const COPY = /([<>])&/gu;
 // Words that open a command before its name.
@@ -194,7 +194,8 @@ function toolRefused(tool: string, input: Record<string, unknown>, cwd: string):
   if (tool === 'Bash') {
     const line = text(input['command']);
     return [false, true].some((quoted) => {
-      const joined = joinContinuations(line, quoted).replaceAll(DUPLICATE, '$1/dev/fd/$2');
+      const joined = joinContinuations(line, quoted).replaceAll(DUPLICATE,
+        (_m: string, to: string, inQuotes: string | undefined, bare: string | undefined) => `${to}/dev/fd/${inQuotes ?? String(bare)}`);
       return expanded(withoutListings(joined)).some(commandRefused);
     });
   }
