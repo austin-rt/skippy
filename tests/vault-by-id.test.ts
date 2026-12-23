@@ -71,6 +71,13 @@ void describe('a search in Bash', () => {
       [bash('# a note \\\nbw list items'), true],
       [bash('echo a\\\\\nbw list items'), true],
       [bash('\\\nbw list items'), true],
+      [bash('bw \\\n  list items --search a \\\n  | head -1'), true],
+      [bash('b\\\nw list items'), true],
+      [bash(`>all.json \\\n${LISTING}`), true],
+      [bash(`>then ${LISTING}`), true],
+      [bash(`${LISTING} &> ids.tsv`), true],
+      [bash(`for i in 1; do ${LISTING}; done \\\n| head -1`), true],
+      [bash(`while read s; do ${LISTING}; done <&0 < a\\;b | head -1`), true],
       [bash('bw --session abc list items --search x'), true],
       [bash(`bash -c "${SEARCH}"`), true],
       [bash(`eval '${SEARCH}'`), true],
@@ -89,6 +96,8 @@ void describe('a search in Bash', () => {
       [bash(`for s in a; do ${LISTING}; done >&2`), false],
       [bash(`echo \${HOME} | wc -c; ${LISTING}`), false],
       [bash(`x=$(date) | cat; ${LISTING}`), false],
+      [bash(`echo done {a,b} | wc -c; find . -exec ls {} + | wc -l; ${LISTING}`), false],
+      [bash(`${LISTING} && echo ok`), false],
       [bash('bw \\\n  list items --search a \\\n  | jq -r \'.[]|[.id,.name]|@tsv\''), false],
       [bash(`# it's a listing\n${LISTING}`), false],
       [bash(`echo '\`'; ${LISTING}`), false],
@@ -106,6 +115,10 @@ void describe('a read by name in Bash', () => {
       [bash('N="a name"; bw get item "$N"'), true],
       [bash('bw get notes -- "a name"'), true],
       [bash('echo hi # a note \\\nbw get password "a name"'), true],
+      [bash('T=$(bw get \\\n  password "a name")'), true],
+      [bash('echo a\\\n#; bw get password "a name"'), true],
+      [bash('cat > notes.md <<\'EOF\'\nfoo \\\nEOF\nbw get password "a name"'), true],
+      [bash('> out.txt bw get password "a name"'), true],
     ]);
   });
 
@@ -116,6 +129,7 @@ void describe('a read by name in Bash', () => {
       [bash('bw get template item'), false],
       [bash(`bw get attachment x --itemid ${ID}`), false],
       [bash('bw get item'), false],
+      [bash(`2>/dev/null bw get item \\\n  ${ID}`), false],
       [bash('bw status'), false],
       [bash('bw sync'), false],
       [bash('bw list folders'), false],
@@ -132,6 +146,12 @@ void describe('a search in code', () => {
       [bash(`tee probe.ts <<'EOF'\nexecSync('${SEARCH}')\nEOF`), true],
       [bash(`echo 'T=$(${SEARCH} | jq -r .[0].login.password)' > probe.sh`), true],
       [bash(`printf '%s' '${SEARCH}' > probe.sh`), true],
+      [bash(`printf 'set -e\\n${SEARCH}\\n' 1> probe.sh`), true],
+      [bash(`echo '${SEARCH}' 1>probe.sh`), true],
+      [bash(`cat > probe.sh <<< '${SEARCH}'`), true],
+      [bash(`echo '${SEARCH}' > /dev/shm/probe.sh`), true],
+      [bash(`cat <<'EOF' \\\n  > probe.sh\nbw \\\n  list items\nEOF`), true],
+      [bash(`python3 -c 'import os; os.system("bw list \\\n items")'`), true],
     ]);
   });
 
@@ -140,6 +160,7 @@ void describe('a search in code', () => {
       [bash(`gh issue comment 5 --body "${SEARCH}"`), false],
       [bash(`git commit -m "Stop running ${SEARCH}"`), false],
       [bash(`cat > notes.md <<'EOF'\n${SEARCH}\nEOF`), false],
+      [bash(`cat > notes.md <<'EOF'\nfoo \\\nEOF\necho 'bw list items' 2> err.log`), false],
       [bash(`grep -rn "${SEARCH}" . > hits.json`), false],
       [bash(`echo '${SEARCH}' > /dev/null`), false],
       [bash(`echo '${SEARCH}' > notes.txt`), false],
