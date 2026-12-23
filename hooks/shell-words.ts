@@ -23,7 +23,7 @@ const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', 
 const opensCommand = (word: string): boolean => word === '!' || KEYWORDS.has(word);
 // Words that run the command after them, with options of their own.
 const RUNNERS = new Set<string | undefined>(['sudo', 'env', 'time', 'command', 'exec', 'nohup', 'timeout', 'xargs', 'nice']);
-const SHELLS = new Set(['bash', 'sh', 'zsh']);
+export const SHELLS = new Set(['bash', 'sh', 'zsh']);
 export const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl']);
 // Command-line HTTP clients: curl, wget, and httpie's http and https and xh.
 export const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'https', 'xh']);
@@ -151,11 +151,33 @@ export function commandIndex(words: Words, names: Set<string>, start = 0): numbe
  * takes the rest of the word or the next one. The word after << is a heredoc's body, never an option. */
 export const commitOptions = (args: Words): [name: string, value: string][] => commitWords(args)[0];
 
+/** A redirect word, and one written apart from its target or heredoc body, which takes the next word with it. */
+export const REDIRECT = /^\d*(?:&>|[<>])/u;
+export const REDIRECT_ALONE = /^\d*(?:&>>?|>>?|>\||<>?|>&|<&|<<<?)$/u;
+
+/** bw's options that take the next word as their value (bw --help, bw list --help, bw get --help). */
+export const BW_VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '--collectionid', '--organizationid',
+  '--itemid', '--output']);
+
+/** The words with each redirect left out, a redirect written apart from its target taking the target with it. */
+export const withoutRedirects = (words: Words): Words =>
+  words.filter((word, k) => !REDIRECT.test(word) && !REDIRECT_ALONE.test(words[k - 1] ?? ''));
+
+/** The positional words of a command, options and the value of each option in valued left out, and every word after --. */
+export function positionals(args: Words, valued = new Set<string>()): Words {
+  const found: Words = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const word = String(args[i]);
+    if (word === '--') return [...found, ...args.slice(i + 1)];
+    if (word.startsWith('-')) {
+      if (valued.has(word)) i += 1;
+    } else found.push(word);
+  }
+  return found;
+}
+
 /** A git commit's options, as commitOptions gives them, and its paths: every word that is neither an option nor an
  * option's value, and every word after --. */
-const REDIRECT = /^\d*(?:&>|[<>])/u;
-const REDIRECT_ALONE = /^\d*(?:&>>?|>>?|>\||<>?|>&|<&|<<<?)$/u;
-
 export function commitWords(args: Words): [options: [name: string, value: string][], paths: Words] {
   const found: [string, string][] = [];
   const paths: Words = [];

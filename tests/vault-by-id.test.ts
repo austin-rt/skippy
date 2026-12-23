@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { decide as runAll } from '../hooks/run.ts';
 import { decide, reason } from '../hooks/vault-by-id.ts';
-import type { HookInput } from '../hooks/lib.ts';
+import { serenaState, type HookInput } from '../hooks/lib.ts';
 
 const REASON = reason();
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-vault-')));
@@ -26,11 +26,25 @@ const bash = (command: string, cwd = base): HookInput => ({ tool_name: 'Bash', t
 const tool = (name: string, input: Record<string, unknown>, cwd = base): HookInput => ({ tool_name: name, tool_input: input, cwd });
 const decision = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecision;
 
-/** A git checkout whose origin is the acme repository named. */
-function checkout(repository: string): string {
+// A reviewed script that reads the vault, and the search it holds.
+const TRACKED_SCRIPT = 'scripts/set-secrets.sh';
+const SCRIPT_SEARCH = 'bw list items --search "$1"';
+const SECOND_CASE = 'T=$(bw list items --search "Desk API access token" | jq -r \'.[0].login.password\')';
+
+/** A git checkout whose origin is the repository named, with each file given committed. */
+function checkout(owner: string, repository: string, tracked: string[] = []): string {
   const folder = fs.mkdtempSync(path.join(base, 'checkout-'));
-  spawnSync('git', ['-C', folder, 'init', '-q']);
-  spawnSync('git', ['-C', folder, 'remote', 'add', 'origin', `git@github.com:acme/${repository}.git`]);
+  const git = (...args: string[]): void => {
+    spawnSync('git', ['-C', folder, '-c', 'user.email=t@example.com', '-c', 'user.name=T', ...args]);
+  };
+  git('init', '-q');
+  git('remote', 'add', 'origin', `git@github.com:${owner}/${repository}.git`);
+  for (const file of tracked) {
+    fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+    fs.writeFileSync(path.join(folder, file), 'a\n');
+  }
+  git('add', '-A');
+  git('commit', '-q', '--allow-empty', '-m', 'start');
   return folder;
 }
 
@@ -41,14 +55,21 @@ function expect(cases: [HookInput, boolean][]): void {
 }
 
 void describe('the two searches that read the wrong item, through run.ts', () => {
-  void it('refuses a script written by heredoc that takes the first search result', () => {
-    const script = `cat > common.py <<'EOF'\nimport json, subprocess\n${FIRST_CASE}\nEOF`;
-    assert.equal(runAll(bash(script))?.hookSpecificOutput.permissionDecisionReason, REASON);
+  void it("refuses a search whose first result's password is taken", () => {
+    assert.equal(runAll(bash(SECOND_CASE))?.hookSpecificOutput.permissionDecisionReason, REASON);
   });
 
-  void it("refuses a search whose first result's password is taken", () => {
-    const line = 'T=$(bw list items --search "Desk API access token" | jq -r \'.[0].login.password\')';
-    assert.equal(runAll(bash(line))?.hookSpecificOutput.permissionDecisionReason, REASON);
+  void it('refuses each case as a script written by a heredoc, Write, a Codex patch and Serena', () => {
+    const scripts: [file: string, code: string][] = [['common.py', `import json, subprocess\n${FIRST_CASE}`], ['probe.sh', SECOND_CASE]];
+    for (const [file, code] of scripts) {
+      const calls: HookInput[] = [
+        bash(`cat > ${file} <<'EOF'\n${code}\nEOF`),
+        tool('Write', { file_path: path.join(outside, file), content: code }),
+        tool('apply_patch', { command: `*** Begin Patch\n*** Add File: ${file}\n${code.split('\n').map((line) => `+${line}`).join('\n')}\n*** End Patch` }),
+        { ...tool('mcp__serena__create_text_file', { relative_path: file, content: code }), session_id: 'vault-by-id-unset' },
+      ];
+      for (const call of calls) assert.equal(runAll(call)?.hookSpecificOutput.permissionDecisionReason, REASON, JSON.stringify(call.tool_input));
+    }
   });
 });
 
@@ -68,6 +89,8 @@ void describe('a search in Bash', () => {
       [bash('bw list items --search "$(bw list items >&2)" | jq -r \'.[]|[.id,.name]|@tsv\''), true],
       [bash('bw \\\n  list items --search a'), true],
       [bash('bw --session abc list items --search x'), true],
+      [bash('2> /dev/null bw list items'), true],
+      [bash('bw < /dev/null list items'), true],
       [bash(`bash -c "${SEARCH}"`), true],
       [bash(`eval '${SEARCH}'`), true],
     ]);
@@ -82,8 +105,37 @@ void describe('a search in Bash', () => {
       [bash(`for s in a b; do bw list items --search "$s" | jq -r '.[]|[.id,.name]|@tsv'; done`), false],
       [bash(`if true; then ${LISTING}; fi`), false],
       [bash(`case "$x" in a|b) ${LISTING} ;; esac`), false],
+      [bash(`echo "$(date)" | tee log.txt; ${LISTING}`), false],
       [bash('bw list items --search a \\\n  | jq -r \'.[]|[.id,.name]|@tsv\''), false],
+      [bash(`bash <<'EOF'\n${LISTING}\nEOF`), false],
     ]);
+  });
+
+  void it('runs in the listing form when a comment ends its line, or a comment line above it holds a quote', () => {
+    expect([
+      [bash(`${LISTING} # ids`), false],
+      [bash(`# find Stripe's items\n${LISTING}`), false],
+    ]);
+  });
+
+  void it('is refused where a backslash joins the next line, in a heredoc opener, a heredoc body or after a comment', () => {
+    expect([
+      [bash('echo a\\\n# ; bw list items --search x'), true],
+      [bash("bash <<'EOF'\nbw \\\nlist items --search x\nEOF"), true],
+      [bash('cat <<EOF \\\n; bw list items --search x\nbody\nEOF'), true],
+    ]);
+  });
+
+  void it('runs a listing split with a backslash inside a heredoc fed to a shell', () => {
+    expect([[bash("bash <<'EOF'\nbw list items --search x \\\n| jq -r '.[]|[.id,.name]|@tsv'\nEOF"), false]]);
+  });
+
+  void it('runs a listing in a heredoc fed to a shell, with a comment that holds a quote above it', () => {
+    expect([[bash(`bash <<'EOF'\n# find Stripe's items\n${LISTING}\nEOF`), false]]);
+  });
+
+  void it('is refused in a heredoc fed to a shell, with a comment that holds a quote above it', () => {
+    expect([[bash(`bash <<'EOF'\n# find Stripe's items\n${SEARCH} | jq '.[0].id'\nEOF`), true]]);
   });
 });
 
@@ -95,7 +147,7 @@ void describe('a read by name in Bash', () => {
       [bash('N="a name"; bw get item "$N"'), true],
       [bash('bw get notes -- "a name"'), true],
       [bash('bw 2>/dev/null get password "a name"'), true],
-      [bash('2> /dev/null bw list items'), true],
+      [bash('bw < /dev/null get password "a name"'), true],
     ]);
   });
 
@@ -103,6 +155,7 @@ void describe('a read by name in Bash', () => {
     expect([
       [bash(`bw get item ${ID}`), false],
       [bash(`bw get item ${ID} 2>/dev/null`), false],
+      [bash(`bw get item < /dev/null ${ID}`), false],
       [bash('bw get item "$ID"'), false],
       [bash('bw get template item'), false],
       [bash(`bw get attachment x --itemid ${ID}`), false],
@@ -131,6 +184,16 @@ void describe('a search in code', () => {
     ]);
   });
 
+  void it('is refused up to each reach limit between bw, list and items, and not past it', () => {
+    const code = (words: string): HookInput => bash(`python3 -c 'run("${words}")'`);
+    expect([
+      [code('bw a b c d e f g list items'), true],
+      [code('bw a b c d e f g h list items'), false],
+      [code('bw list a b c items'), true],
+      [code('bw list a b c d items'), false],
+    ]);
+  });
+
   void it('runs where the words only mention it: a comment, a commit, prose, a grep, or code that does not search', () => {
     expect([
       [bash(`gh issue comment 5 --body "${SEARCH}"`), false],
@@ -150,40 +213,187 @@ void describe('a search in code', () => {
   });
 });
 
-void describe('a script a file tool writes', () => {
-  const other = checkout('tools');
-  const workspace = checkout('workspace');
-  // A worktree of the workspace checkout, as an engineer's session works in.
-  spawnSync('git', ['-C', workspace, '-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'start']);
-  const worktree = path.join(base, `worktree-${String(Math.random()).slice(2, 8)}`);
-  spawnSync('git', ['-C', workspace, 'worktree', 'add', '-q', worktree]);
-  const content = `import json, subprocess\n${FIRST_CASE}`;
+void describe('a script a command writes or runs, read over the whole line', () => {
+  const devTools = checkout('acme', 'tools', [TRACKED_SCRIPT]);
+  const body = `<<'EOF'\n${SEARCH}\nEOF`;
 
-  void it('is refused anywhere but plugin/ of the workspace checkout, through Write, Edit and MultiEdit', () => {
+  void it('is refused when another command on the line writes the text to a file', () => {
+    expect([[bash(`cat ${body.replace('\n', ' | tee common.py\n')}`), true]]);
+  });
+
+  void it('is refused when a group around the command writes it to a file', () => {
+    expect([[bash(`{ cat ${body}\n} > common.py`), true]]);
+  });
+
+  void it('is refused when a shell or a code runner is on the line, whatever it is given', () => {
     expect([
-      [tool('Write', { file_path: path.join(workspace, 'common.py'), content }), true],
-      [tool('Write', { file_path: path.join(workspace, 'scratch', 'common.py'), content }), true],
-      [tool('Write', { file_path: path.join(workspace, 'plugin-copy', 'common.py'), content }), true],
-      [tool('Write', { file_path: path.join(worktree, 'common.py'), content }), true],
-      [tool('Write', { file_path: path.join(outside, 'common.py'), content }), true],
-      [tool('Write', { file_path: path.join(outside, 'new', 'common.py'), content }), true],
-      [tool('Write', { file_path: path.join(other, 'common.py'), content }), true],
-      [tool('Write', { file_path: path.join(other, 'plugin', 'common.py'), content }), true],
-      [tool('Edit', { file_path: path.join(other, 'common.py'), old_string: 'pass', new_string: FIRST_CASE }), true],
-      [tool('MultiEdit', { file_path: path.join(other, 'common.py'), edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'pass', new_string: FIRST_CASE }, 'x'] }), true],
+      [bash(`cat ${body.replace('\n', ' | bash\n')}`), true],
+      [bash(`cat ${body.replace('\n', ' | python3\n')}`), true],
+      [bash(`cat ${body.replace('\n', ' | python3.12\n')}`), true],
+      [bash(`cat ${body.replace('\n', ' | node\n')}`), true],
+      [bash(`echo '${SEARCH}' | bash`), true],
+      [bash(`echo '${SEARCH}' && python3 build.py`), true],
     ]);
   });
 
-  void it('runs in plugin/ of the workspace checkout or a worktree of it, as prose, or without the search', () => {
+  void it('is refused when the command writes to a target behind a descriptor or after sudo', () => {
     expect([
-      [tool('Write', { file_path: path.join(workspace, 'plugin', 'tests', 'x.test.ts'), content }), false],
-      [tool('Edit', { file_path: path.join(workspace, 'plugin', 'hooks', 'probe.ts'), old_string: 'a', new_string: FIRST_CASE }), false],
-      [tool('MultiEdit', { file_path: path.join(workspace, 'plugin', 'probe.ts'), edits: [{ old_string: 'a', new_string: FIRST_CASE }] }), false],
+      [bash(`cat 1> probe.sh ${body}`), true],
+      [bash(`sudo tee probe.sh ${body}`), true],
+    ]);
+  });
+
+  void it('runs when the file it writes is one git tracks in an acme checkout', () => {
+    expect([[bash(`cat > ${TRACKED_SCRIPT} ${body}`, devTools), false]]);
+  });
+
+  void it('runs when the text goes to the terminal, to prose, or to a command that writes no file of its own', () => {
+    expect([
+      [bash(`cat ${body}`), false],
+      [bash(`gh issue comment 5 --body-file - ${body}`), false],
+      [bash(`cat ${body.replace('\n', ' | tee notes.md\n')}`), false],
+      [bash(`cat ${body.replace('\n', ' | sudo tee notes.md\n')}`), false],
+      [bash(`tee notes.md ${body}`), false],
+      [bash(`cat > notes.md ${body}\npython3 build.py`), false],
+      [bash(`cat > notes.md ${body}\necho ok > run.sh`), false],
+      [bash(`gh issue comment 5 --body-file - ${body.replace('\n', ' | tee response.json\n')}`), false],
+      [bash('echo ok | bash'), false],
+    ]);
+  });
+});
+
+void describe('a script a file tool writes', () => {
+  const content = `import json, subprocess\n${FIRST_CASE}`;
+  const devTools = checkout('acme', 'tools', [TRACKED_SCRIPT]);
+  const unlisted = checkout('someone', 'tools', [TRACKED_SCRIPT]);
+  const workspace = checkout('acme', 'workspace', ['plugin/tests/x.test.ts']);
+  // A worktree of the workspace checkout, as an engineer's session works in.
+  const worktree = path.join(base, `worktree-${String(Math.random()).slice(2, 8)}`);
+  spawnSync('git', ['-C', workspace, 'worktree', 'add', '-q', worktree]);
+
+  void it('runs on a file git tracks in an acme checkout or a worktree of one, through Write, Edit and MultiEdit', () => {
+    expect([
+      [tool('Edit', { file_path: path.join(devTools, TRACKED_SCRIPT), old_string: 'a', new_string: SCRIPT_SEARCH }), false],
+      [tool('Write', { file_path: path.join(devTools, TRACKED_SCRIPT), content: SCRIPT_SEARCH }), false],
+      [tool('MultiEdit', { file_path: path.join(devTools, TRACKED_SCRIPT), edits: [{ old_string: 'a', new_string: SCRIPT_SEARCH }] }), false],
+      [tool('Edit', { file_path: path.join(worktree, 'plugin', 'tests', 'x.test.ts'), old_string: 'a', new_string: FIRST_CASE }), false],
       [tool('Write', { file_path: path.join(worktree, 'plugin', 'tests', 'x.test.ts'), content }), false],
-      [tool('Write', { file_path: path.join(other, 'notes.md'), content }), false],
-      [tool('Edit', { file_path: path.join(other, 'notes.md'), old_string: 'a', new_string: FIRST_CASE }), false],
-      [tool('MultiEdit', { file_path: path.join(other, 'notes.md'), edits: [{ old_string: 'a', new_string: FIRST_CASE }] }), false],
+    ]);
+  });
+
+  void it('is refused on a new or untracked file, in an acme checkout or out of one, and on a tracked file of another owner', () => {
+    expect([
+      [tool('Write', { file_path: path.join(devTools, 'dev-box', 'probe.sh'), content: SCRIPT_SEARCH }), true],
+      [tool('Edit', { file_path: path.join(devTools, 'dev-box', 'probe.sh'), old_string: 'a', new_string: SCRIPT_SEARCH }), true],
+      [tool('MultiEdit', { file_path: path.join(devTools, 'probe.py'), edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'pass', new_string: FIRST_CASE }, 'x'] }), true],
+      [tool('Write', { file_path: path.join(devTools, 'new', 'probe.py'), content }), true],
+      [tool('Write', { file_path: path.join(worktree, 'plugin', 'hooks', 'probe.ts'), content }), true],
+      [tool('Write', { file_path: path.join(worktree, 'common.py'), content }), true],
+      [tool('Write', { file_path: path.join(outside, 'common.py'), content }), true],
+      [tool('Write', { file_path: path.join(outside, 'new', 'common.py'), content }), true],
+      [tool('Write', { file_path: path.join(unlisted, TRACKED_SCRIPT), content: SCRIPT_SEARCH }), true],
+    ]);
+  });
+
+  void it('runs as prose, or without the search', () => {
+    expect([
+      [tool('Write', { file_path: path.join(devTools, 'notes.md'), content }), false],
+      [tool('Edit', { file_path: path.join(devTools, 'notes.md'), old_string: 'a', new_string: FIRST_CASE }), false],
       [tool('Write', { file_path: path.join(outside, 'probe.py'), content: 'print(1)' }), false],
+    ]);
+  });
+});
+
+void describe('a new script that holds the listing form', () => {
+  const file = path.join(outside, 'list.sh');
+  const patch = (code: string): HookInput =>
+    tool('apply_patch', { command: `*** Begin Patch\n*** Add File: ${file}\n${code.replace(/^/gmu, '+')}\n*** End Patch` });
+  const heredoc = (code: string): HookInput => bash(`cat > ${file} <<'EOF'\n${code}\nEOF`);
+  const QUOTED_COMMENT = "# it doesn't print a secret";
+
+  void it('runs through Write and a Codex patch', () => {
+    expect([
+      [tool('Write', { file_path: file, content: LISTING }), false],
+      [patch(LISTING), false],
+    ]);
+  });
+
+  void it('is refused through Write and a Codex patch when the listing is captured', () => {
+    expect([
+      [tool('Write', { file_path: file, content: `ID=$(${LISTING})` }), true],
+      [patch(`ID=$(${LISTING})`), true],
+    ]);
+  });
+
+  void it('runs through Write, a Codex patch and a heredoc below a comment that holds a quote', () => {
+    const code = `${QUOTED_COMMENT}\n${LISTING}`;
+    expect([
+      [tool('Write', { file_path: file, content: code }), false],
+      [patch(code), false],
+      [heredoc(code), false],
+    ]);
+  });
+
+  void it('is refused below a comment that holds a quote when the listing is captured or the search is no listing', () => {
+    const captured = `${QUOTED_COMMENT}\nID=$(${LISTING})`;
+    const search = `${QUOTED_COMMENT}\nbw list items --search a`;
+    expect([
+      [tool('Write', { file_path: file, content: captured }), true],
+      [patch(captured), true],
+      [heredoc(captured), true],
+      [tool('Write', { file_path: file, content: search }), true],
+      [patch(search), true],
+      [heredoc(search), true],
+    ]);
+  });
+});
+
+void describe('a Codex patch', () => {
+  const devTools = checkout('acme', 'tools', [TRACKED_SCRIPT]);
+  const patch = (...sections: string[]): HookInput =>
+    tool('apply_patch', { command: ['*** Begin Patch', ...sections, '*** End Patch'].join('\n') });
+  const added = (code: string): string => code.split('\n').map((line) => `+${line}`).join('\n');
+
+  void it('is refused when it adds the search to a new file, or moves a file it adds the search to', () => {
+    expect([
+      [patch(`*** Add File: ${path.join(outside, 'probe.py')}`, added(FIRST_CASE)), true],
+      [patch('*** Add File: probe.sh', added(SCRIPT_SEARCH)), true],
+      [patch(`*** Update File: ${path.join(devTools, TRACKED_SCRIPT)}`, `*** Move to: ${path.join(devTools, 'probe.sh')}`, '@@', added(SCRIPT_SEARCH)), true],
+      [patch('*** Add File: notes.md', '+x', `*** Add File: ${path.join(outside, 'probe.py')}`, added(FIRST_CASE)), true],
+    ]);
+  });
+
+  void it('runs on a tracked file, as prose, and where only a removed line holds the search', () => {
+    expect([
+      [patch(`*** Update File: ${path.join(devTools, TRACKED_SCRIPT)}`, '@@', '-echo', added(SCRIPT_SEARCH)), false],
+      [patch(`*** Add File: ${path.join(outside, 'notes.md')}`, added(FIRST_CASE)), false],
+      [patch(`*** Update File: ${path.join(outside, 'probe.sh')}`, '@@', `-${SCRIPT_SEARCH}`, '+echo'), false],
+      [patch(`*** Delete File: ${path.join(outside, 'probe.sh')}`), false],
+    ]);
+  });
+});
+
+void describe("Serena's create_text_file", () => {
+  const devTools = checkout('acme', 'tools', [TRACKED_SCRIPT]);
+  const SESSION = 'vault-by-id-test';
+  after(() => {
+    fs.rmSync(serenaState(SESSION), { force: true });
+  });
+  const create = (relative: string, content: string, session = 'vault-by-id-unset'): HookInput =>
+    ({ ...tool('mcp__serena__create_text_file', { relative_path: relative, content }), session_id: session });
+
+  void it('is refused when it writes the search to a new file, read from the session folder with no project', () => {
+    expect([
+      [create('probe.py', FIRST_CASE), true],
+      [tool('mcp__serena__create_text_file', { relative_path: TRACKED_SCRIPT, content: SCRIPT_SEARCH }), true],
+    ]);
+  });
+
+  void it("runs on a tracked file of Serena's active project, and as prose", () => {
+    runAll({ ...tool('mcp__serena__activate_project', { project: devTools }), session_id: SESSION });
+    expect([
+      [create(TRACKED_SCRIPT, SCRIPT_SEARCH, SESSION), false],
+      [create('notes.md', FIRST_CASE), false],
     ]);
   });
 });

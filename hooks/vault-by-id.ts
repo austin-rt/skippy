@@ -1,24 +1,28 @@
 // PreToolUse guard: a credential comes out of the Bitwarden vault by the id the team's credentials file gives for its use. A vault search also
 // matches an item's notes, addresses and username, and does not put the exact name first, so its first result is often
-// another service's credential. This hook refuses a search and a read by name in Bash, in the code an interpreter runs,
-// in a script a command or a file tool writes, and through the vault MCP servers. The one search it lets run prints only
-// ids and names, for a use credentials.md has no row for. It guards against that mistake and is not a sandbox: a
-// spelling the shared word reader (shell-words.ts) does not follow is out of its scope.
+// another service's credential. This hook refuses a search and a read by name in a shell command and through the vault
+// MCP servers. It refuses a search too in the code an interpreter runs, in a script a command, a file tool, a Codex
+// patch or Serena's create_text_file writes to a file git does not track in an acme checkout, and in text cat, tee,
+// echo or printf sends with a shell or code runner on its line. The one search it lets run prints only ids and names,
+// for a use credentials.md has no row for. It guards against that mistake and is not a sandbox: Serena's edits to
+// existing files, replace_content among them, are not covered, nor a spelling the shared word reader (shell-words.ts)
+// does not follow.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { blankQuotes, commandIndex, expanded, INTERPRETERS, writtenFiles, type Words } from './shell-words.ts';
-import { covered, isObject, acmeRepository, output, text, UUID, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { blankQuotes, BW_VALUE_OPTIONS, commandIndex, expanded, fullPath, inFolders, INTERPRETERS, positionals,
+  restoreHeredocs, SHELLS, splitHeredocs, withoutRedirects, type Words } from './shell-words.ts';
+import { commandTargets } from './typescript-only.ts';
+import { covered, isObject, ITEM_OBJECTS, listed, output, patchFiles, serenaProject, text, UUID, type HookInput,
+  type PreToolUseOutput } from './workspace.ts';
 
-// The bw get objects that hand out an item's secret or what it is for.
-export const ITEM_OBJECTS = new Set(['item', 'username', 'password', 'uri', 'totp', 'notes', 'exposed']);
-// bw's options that take the next word as their value (bw --help, bw list --help, bw get --help).
-const VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '--collectionid', '--organizationid', '--itemid',
-  '--output']);
 // Files whose words are prose, never run.
 const PROSE = /\.(?:md|txt)$|^\/dev\/null$/iu;
 // Commands that write their own words.
 const WORD_WRITERS = new Set(['echo', 'printf']);
+// Commands whose text goes on to another command on the line when they have no target of their own.
+const TEXT_WRITERS = new Set(['cat', 'tee', ...WORD_WRITERS]);
+const BODY = new Set(['<<', '<<<']);
 // A search in code, read word by word, so quotes, brackets, commas, options and line breaks between the words do not
 // hide it: bw, then list within LIST_REACH words, then items within ITEMS_REACH words. A written \n or \t is a break.
 const CODE_WORD = /[\w.$-]+/gu;
@@ -31,17 +35,14 @@ const VERSIONED = /^(?:python|node|ruby|perl|php)[\d.]+$/u;
 const VALUE = String.raw`(?:"(?:[^"\\$\x60]|\$(?!\())*"|'[^']*'|[^\s;&|'"<>()]+)`;
 const FILTER = String.raw`\s*\.\[\]\s*\|\s*\[\s*\.id\s*,\s*\.name\s*\]\s*\|\s*@tsv\s*`;
 // The one listing form, as a whole command: after the line's start, ; & && || a newline, a case pattern's ), do, then
-// or else, and before the end, ; & && || or a newline. More piping, or a $( ) around it, is not the listing form.
+// or else, and before the end, ; & && || or a newline. More piping, a redirect, or a $( ) around it, is not the listing
+// form.
 const LISTING = new RegExp(String.raw`(?<=^|[;&\n)]|\|\||(?:^|[\s;&|])(?:do|then|else)\s)[ \t]*bw[ \t]+list[ \t]+items[ \t]+`
   + String.raw`--(?:search|url)(?:[ \t]+|=)${VALUE}(?:[ \t]+2>\/dev\/null)?[ \t]*\|\s*jq[ \t]+-r[ \t]+(?:'${FILTER}'|"${FILTER}")[ \t]*`
   + String.raw`(?=$|[;\n]|&(?!>)|\|\|)`, 'gu');
-const REDIRECT = /^\d*[<>]/u;
-const REDIRECT_ALONE = /^\d*>>?$/u;
 const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit']);
+const SERENA_CREATE = 'mcp__serena__create_text_file';
 const VAULT_TOOL = /^mcp__(?:bitwarden(?:-\d+)?__|[\w-]+__bitwarden-)(list|get)$/u;
-// The hook's own source and tests, under plugin/ of this repository, hold the words it refuses.
-const OWN_REPOSITORY = 'acme/workspace';
-const OWN_FOLDER = 'plugin';
 
 export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this call: it takes a credential from a vault search or by name. '
   + "A vault search also matches an item's notes, addresses and username, so its first result is often another service's "
@@ -50,7 +51,7 @@ export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this ca
   + 'what an item is for with `bw get notes <id>`, and add its row to credentials.md in a pull request.';
 
 /** The line with each listing form blanked to a no-op, where no substitution or quote holds it. */
-export const withoutListings = (line: string): string =>
+const withoutListings = (line: string): string =>
   line.replaceAll(LISTING, (match, at: number) => {
     const [before, open] = blankQuotes(line.slice(0, at));
     return open.length > 0 || before.split('`').length % 2 === 0 ? match : ' :';
@@ -58,23 +59,14 @@ export const withoutListings = (line: string): string =>
 
 /** The positional words after bw, its options, their values and its redirects left out. */
 function bwWords(command: Words): Words | null {
-  const words = command.filter((word, k) => !REDIRECT.test(word) && !REDIRECT_ALONE.test(command[k - 1] ?? ''));
+  const words = withoutRedirects(command);
   const at = commandIndex(words, new Set(['bw']));
   if (path.basename(words[at] ?? '') !== 'bw') return null;
-  const found: Words = [];
-  const args = words.slice(at + 1);
-  for (let i = 0; i < args.length; i += 1) {
-    const word = String(args[i]);
-    if (word === '--') return [...found, ...args.slice(i + 1)];
-    if (word.startsWith('-')) {
-      if (VALUE_OPTIONS.has(word)) i += 1;
-    } else found.push(word);
-  }
-  return found;
+  return positionals(words.slice(at + 1), BW_VALUE_OPTIONS);
 }
 
 /** Whether code holds a vault search, as CODE_WORD reads it. */
-export function codeSearch(code: string): boolean {
+function codeSearch(code: string): boolean {
   const words = code.replaceAll(/\\[nt]/gu, ' ').match(CODE_WORD) ?? [];
   const within = (from: number, reach: number, word: string): number =>
     words.slice(from + 1, from + 1 + reach).indexOf(word) + from + 1;
@@ -87,13 +79,13 @@ export function codeSearch(code: string): boolean {
 
 /** What a command writes from its own line: each heredoc's or here-string's body, and the words echo or printf print. */
 function writtenText(words: Words): string {
-  const bodies = words.flatMap((word, k) => (word === '<<' || word === '<<<' ? [String(words[k + 1])] : []));
+  const bodies = words.flatMap((word, k) => (BODY.has(word) ? [String(words[k + 1])] : []));
   const at = commandIndex(words, WORD_WRITERS);
   if (WORD_WRITERS.has(path.basename(words[at] ?? ''))) bodies.push(words.slice(at + 1).join(' '));
   return bodies.join('\n');
 }
 
-/** Whether one command searches the vault or reads an item by name, itself, in code it runs, or in what it writes. */
+/** Whether one command searches the vault or reads an item by name, itself or in code it runs. */
 function commandRefused(words: Words): boolean {
   const [verb, object, term] = bwWords(words) ?? [];
   if (verb === 'list' && object === 'items') return true;
@@ -101,25 +93,49 @@ function commandRefused(words: Words): boolean {
   if (verb === 'get' && ITEM_OBJECTS.has(String(object)) && term !== undefined && !UUID.test(term) && !term.includes('$')) return true;
   const at = commandIndex(words, CODE_RUNNERS);
   const runner = path.basename(words[at] ?? '');
-  if ((CODE_RUNNERS.has(runner) || VERSIONED.test(runner)) && codeSearch(words.slice(at + 1).join(' '))) return true;
-  return writtenFiles(words).some((file) => !PROSE.test(file)) && codeSearch(writtenText(words));
+  return (CODE_RUNNERS.has(runner) || VERSIONED.test(runner)) && codeSearch(words.slice(at + 1).join(' '));
 }
 
-/** The nearest folder of a path that exists, which git can run in. */
-function existingFolder(file: string): string {
-  let folder = path.dirname(file);
-  while (!fs.existsSync(folder)) folder = path.dirname(folder);
-  return folder;
+/** Whether a command is a shell or a code runner, which may run text another command on the line gives it. */
+function runsCode(words: Words): boolean {
+  const name = path.basename(words[commandIndex(words, new Set([...SHELLS, ...CODE_RUNNERS]))] ?? '');
+  return SHELLS.has(name) || CODE_RUNNERS.has(name) || VERSIONED.test(name);
 }
 
-/** Whether a file is under plugin/ of an acme/workspace checkout or a worktree of one, read through its real path. */
-function ownPluginFile(file: string): boolean {
-  const folder = existingFolder(file);
-  if (acmeRepository(folder) !== OWN_REPOSITORY) return false;
-  const top = spawnSync('git', ['-C', folder, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout.trim();
-  const real = path.join(fs.realpathSync(folder), path.relative(folder, file));
-  return real.startsWith(path.join(top, OWN_FOLDER) + path.sep);
+interface Written {
+  words: Words;
+  targets: string[];
+  text: string;
 }
+
+/** Whether a command on the line writes a search to a script or to a program that may run it. A command with targets of
+ * its own is judged by them. The text of cat, tee, echo or printf with none is judged by the line's other targets, and
+ * refused when any shell or code runner is on the line, whatever script or options it is given. A shell given code with
+ * -c or a heredoc comes from the word reader as the commands in that code. A heredoc's body is text, never a file. */
+function lineWritesSearch(line: string, cwd: string): boolean {
+  const commands: Written[] = inFolders(line, cwd).map(([words, folder]) => ({
+    words,
+    targets: commandTargets(words.filter((word, k) => !BODY.has(word) && !BODY.has(String(words[k - 1]))), folder),
+    text: writtenText(words),
+  }));
+  return commands.some(({ words, targets, text: written }) => {
+    if (targets.length > 0) return targets.some((file) => scriptRefused(file, written));
+    if (!TEXT_WRITERS.has(path.basename(words[commandIndex(words, TEXT_WRITERS)] ?? '')) || !codeSearch(written)) return false;
+    return commands.some((other) => other.targets.some((file) => scriptRefused(file, written)) || runsCode(other.words));
+  });
+}
+
+/** Whether git tracks the file in a listed repository: a repository's reviewed scripts, and this hook's own source and tests, hold the words it refuses. */
+function tracked(file: string): boolean {
+  const folder = path.dirname(file);
+  if (!fs.existsSync(folder)) return false;
+  const listed = spawnSync('git', ['-C', folder, 'ls-files', '--error-unmatch', '--', path.basename(file)], { stdio: 'ignore' });
+  return listed.status === 0 && listed(folder);
+}
+
+/** Whether writing code to a file is refused: it holds a search, and the file is neither prose nor tracked. */
+const scriptRefused = (file: string, code: string): boolean =>
+  !PROSE.test(file) && codeSearch(withoutListingsOrComments(code)) && !tracked(file);
 
 /** The text a file tool writes: Write's content, Edit's new_string, or each MultiEdit edit's new_string. */
 function newText(input: Record<string, unknown>): string {
@@ -127,11 +143,26 @@ function newText(input: Record<string, unknown>): string {
   return [text(input['content']), ...edits.map((edit) => text(edit['new_string']))].join('\n');
 }
 
-function toolRefused(tool: string, input: Record<string, unknown>, cwd: string): boolean {
-  if (tool === 'Bash') return expanded(withoutListings(text(input['command']).replaceAll('\\\n', ''))).some(commandRefused);
-  if (FILE_TOOLS.has(tool)) {
-    const file = path.resolve(cwd, text(input['file_path']));
-    return !PROSE.test(file) && codeSearch(newText(input)) && !ownPluginFile(file);
+/** A command, script or heredoc body with each listing form blanked, read past its comments, which can end a listing's line
+ * or hold a quote. */
+function withoutListingsOrComments(command: string): string {
+  const [kept, bodies] = splitHeredocs(command.replaceAll('\\\n', ''));
+  return restoreHeredocs(withoutListings(kept), bodies.map(withoutListingsOrComments));
+}
+
+function toolRefused(data: HookInput): boolean {
+  const tool = data.tool_name ?? '';
+  const input = data.tool_input ?? {};
+  const cwd = data.cwd ?? process.cwd();
+  if (tool === 'Bash') {
+    const line = withoutListingsOrComments(text(input['command']));
+    return expanded(line).some(commandRefused) || lineWritesSearch(line, cwd);
+  }
+  if (FILE_TOOLS.has(tool)) return scriptRefused(path.resolve(cwd, text(input['file_path'])), newText(input));
+  if (tool === 'apply_patch') return patchFiles(text(input['command']), cwd).some(({ file, added }) => scriptRefused(file, added));
+  if (tool === SERENA_CREATE) {
+    const project = serenaProject(data.session_id ?? '') ?? cwd;
+    return scriptRefused(fullPath(text(input['relative_path']), project), text(input['content']));
   }
   const verb = VAULT_TOOL.exec(tool)?.[1];
   if (verb === 'list') return text(input['type']) === 'items';
@@ -140,6 +171,5 @@ function toolRefused(tool: string, input: Record<string, unknown>, cwd: string):
 
 export function decide(data: HookInput): PreToolUseOutput | null {
   if (!covered(data, false)) return null;
-  const refused = toolRefused(data.tool_name ?? '', data.tool_input ?? {}, data.cwd ?? process.cwd());
-  return refused ? output('deny', reason()) : null;
+  return toolRefused(data) ? output('deny', reason()) : null;
 }

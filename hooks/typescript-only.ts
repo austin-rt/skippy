@@ -10,13 +10,11 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
-import { isObject, WORK_ORIGIN, output, covered, runHook, statePath, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, covered, listed, patchFiles, runHook, serenaProject, serenaState, text, writeState, type HookInput,
+  type PreToolUseOutput } from './workspace.ts';
 
-const HOOK = 'skippy-typescript-only';
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
 const GENERATED = /(?:^|\/)(?:dist|node_modules)\//u;
-// Codex edits files with apply_patch, whose command is the patch text (developers.openai.com/codex/hooks, PreToolUse).
-const PATCH_FILE = /^\*\*\* (?:Add File|Move to): (.+)$/gmu;
 const SERENA = 'mcp__serena__';
 // A redirect word: an optional file descriptor, then > or >>, then the file when no space follows. The words split at
 // & and |, so >&1 and >| leave no file in the word.
@@ -28,11 +26,6 @@ const REASON = (file: string): string =>
   + 'from the .ts with the bundler the project has. Generated output under dist/ or node_modules/, or in a path git '
   + 'ignores, passes. Where the runtime that runs the file has nothing but JavaScript or Python, ask the person to '
   + 'create the file: once it exists, writing to it passes.';
-
-interface SerenaState {
-  project: string;
-}
-
 
 /** The files a Bash command writes: its redirect targets, the files tee and touch name, and where cp and mv put theirs,
  * each from the folder a cd earlier in the line moved to. */
@@ -72,15 +65,7 @@ export function commandTargets(words: Words, cwd: string): string[] {
 
 /** The files a Codex patch adds or moves a file to. */
 export const patchTargets = (patch: string, cwd: string): string[] =>
-  [...patch.matchAll(PATCH_FILE)].map(([line]) => fullPath(line.slice(line.indexOf(': ') + 2).trim(), cwd));
-
-
-function readSerena(session: string): string | null {
-  const file = statePath(HOOK, session);
-  if (!fs.existsSync(file)) return null;
-  const state: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-  return isObject(state) && typeof state['project'] === 'string' ? state['project'] : null;
-}
+  patchFiles(patch, cwd).filter(({ created }) => created).map(({ file }) => file);
 
 /** The files a tool call creates, as full paths. Records the folder Serena works in when the call activates one. */
 export function targets(data: HookInput): string[] {
@@ -101,15 +86,11 @@ export function targets(data: HookInput): string[] {
       const project = text(input['project']);
       // shortcut: a project activated by name, not path, leaves create_text_file resolving against the session's folder;
       // revisit if agents start activating Serena projects by name.
-      if (project.includes('/')) {
-        const state: SerenaState = { project: fullPath(project, cwd) };
-        fs.mkdirSync(path.dirname(statePath(HOOK, session)), { recursive: true });
-        fs.writeFileSync(statePath(HOOK, session), JSON.stringify(state));
-      }
+      if (project.includes('/')) writeState(serenaState(session), { project: fullPath(project, cwd) });
       return [];
     }
     case `${SERENA}create_text_file`:
-      return [fullPath(text(input['relative_path']), readSerena(session) ?? cwd)];
+      return [fullPath(text(input['relative_path']), serenaProject(session) ?? cwd)];
     default:
       return [];
   }
@@ -136,7 +117,7 @@ export function refused(file: string): boolean {
 export function decide(data: HookInput): PreToolUseOutput | null {
   const session = data.session_id ?? '';
   if (data.hook_event_name === 'SessionEnd') {
-    fs.rmSync(statePath(HOOK, session), { force: true });
+    fs.rmSync(serenaState(session), { force: true });
     return null;
   }
   if (!covered(data, false)) return null;
