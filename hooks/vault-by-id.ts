@@ -8,9 +8,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { blankQuotes, commandIndex, expanded, INTERPRETERS, writtenFiles, type Words } from './shell-words.ts';
-import { covered, isObject, acmeRepository, output, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { covered, isObject, acmeRepository, output, text, UUID, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
-const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
 // The bw get objects that hand out an item's secret or what it is for.
 export const ITEM_OBJECTS = new Set(['item', 'username', 'password', 'uri', 'totp', 'notes', 'exposed']);
 // bw's options that take the next word as their value (bw --help, bw list --help, bw get --help).
