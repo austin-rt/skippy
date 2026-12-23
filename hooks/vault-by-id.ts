@@ -2,17 +2,16 @@
 // matches an item's notes, addresses and username, and does not put the exact name first, so its first result is often
 // another service's credential. This hook refuses a search and a read by name in a shell command and through the vault
 // MCP servers. It refuses a search too in the code an interpreter runs, in a script a command, a file tool, a Codex
-// patch or Serena's create_text_file writes to a file git does not track in an acme checkout, and in text cat, tee,
-// echo or printf sends with a shell or code runner on its line. The one search it lets run prints only ids and names,
+// patch or Serena's create_text_file writes, unless the file is prose or git tracks it in a listed repository and the
+// text replaced already held a search, and in text cat, tee, echo or printf sends with a shell or code runner on its line. The one search it lets run prints only ids and names,
 // for a use credentials.md has no row for. It guards against that mistake and is not a sandbox: Serena's edits to
 // existing files, replace_content among them, are not covered, nor a spelling the shared word reader (shell-words.ts)
 // does not follow.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { blankQuotes, BW_VALUE_OPTIONS, commandIndex, expanded, fullPath, inFolders, INTERPRETERS, positionals,
   restoreHeredocs, SHELLS, splitHeredocs, withoutRedirects, type Words } from './shell-words.ts';
-import { commandTargets } from './typescript-only.ts';
+import { commandTargets, git } from './typescript-only.ts';
 import { covered, isObject, ITEM_OBJECTS, listed, output, patchFiles, serenaProject, text, UUID, type HookInput,
   type PreToolUseOutput } from './workspace.ts';
 
@@ -47,8 +46,9 @@ const VAULT_TOOL = /^mcp__(?:bitwarden(?:-\d+)?__|[\w-]+__bitwarden-)(list|get)$
 export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this call: it takes a credential from a vault search or by name. '
   + "A vault search also matches an item's notes, addresses and username, so its first result is often another service's "
   + 'credential. Take the item ' + settings.credentials + ' names for the use and environment, by its id: `bw get item <id>`. When no '
-  + "row covers the use, list ids and names with `bw list items --search <service> | jq -r '.[]|[.id,.name]|@tsv'`, read "
-  + 'what an item is for with `bw get notes <id>`, and add its row to credentials.md in a pull request.';
+  + "row covers the use, list ids and names with `bw list items --search <service> | jq -r '.[]|[.id,.name]|@tsv'` as a whole "
+  + 'command, with the session exported first (`export BW_SESSION=...` on its own line, not set on the listing\'s line or '
+  + 'given with --session), read what an item is for with `bw get notes <id>`, and add its row to credentials.md in a pull request.';
 
 /** The line with each listing form blanked to a no-op, where no substitution or quote holds it. */
 const withoutListings = (line: string): string =>
@@ -128,19 +128,26 @@ function lineWritesSearch(line: string, cwd: string): boolean {
 /** Whether git tracks the file in a listed repository: a repository's reviewed scripts, and this hook's own source and tests, hold the words it refuses. */
 function tracked(file: string): boolean {
   const folder = path.dirname(file);
-  if (!fs.existsSync(folder)) return false;
-  const listed = spawnSync('git', ['-C', folder, 'ls-files', '--error-unmatch', '--', path.basename(file)], { stdio: 'ignore' });
-  return listed.status === 0 && listed(folder);
+  return git(folder, 'ls-files', '--error-unmatch', '--', path.basename(file)).status === 0 && listed(folder);
 }
 
-/** Whether writing code to a file is refused: it holds a search, and the file is neither prose nor tracked. */
-const scriptRefused = (file: string, code: string): boolean =>
-  !PROSE.test(file) && codeSearch(withoutListingsOrComments(code)) && !tracked(file);
+/** The file's whole content, which a write replaces, or nothing for a file not there yet. */
+const currentContent = (file: string): string => (fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(file, 'utf8') : '');
 
-/** The text a file tool writes: Write's content, Edit's new_string, or each MultiEdit edit's new_string. */
-function newText(input: Record<string, unknown>): string {
+const holdsSearch = (code: string): boolean => codeSearch(withoutListingsOrComments(code));
+
+/** Whether writing code over the text it replaces is refused: the code holds a search, the file is not prose, and it is
+ * not a file git tracks in an acme checkout whose replaced text already held a search. A tracked script was
+ * reviewed, the text a tool writes into it was not. */
+const scriptRefused = (file: string, code: string, replaced = currentContent(file)): boolean =>
+  !PROSE.test(file) && holdsSearch(code) && !(holdsSearch(replaced) && trackedAtWork(file));
+
+/** Whether a Write, Edit or MultiEdit is refused. Write replaces the file's content, each edit its old_string. */
+function fileToolRefused(tool: string, file: string, input: Record<string, unknown>): boolean {
+  if (tool === 'Write') return scriptRefused(file, text(input['content']));
   const edits = Array.isArray(input['edits']) ? input['edits'].filter(isObject) : [input];
-  return [text(input['content']), ...edits.map((edit) => text(edit['new_string']))].join('\n');
+  const joined = (key: string): string => edits.map((edit) => text(edit[key])).join('\n');
+  return scriptRefused(file, joined('new_string'), joined('old_string'));
 }
 
 /** A command, script or heredoc body with each listing form blanked, read past its comments, which can end a listing's line
@@ -158,8 +165,8 @@ function toolRefused(data: HookInput): boolean {
     const line = withoutListingsOrComments(text(input['command']));
     return expanded(line).some(commandRefused) || lineWritesSearch(line, cwd);
   }
-  if (FILE_TOOLS.has(tool)) return scriptRefused(path.resolve(cwd, text(input['file_path'])), newText(input));
-  if (tool === 'apply_patch') return patchFiles(text(input['command']), cwd).some(({ file, added }) => scriptRefused(file, added));
+  if (FILE_TOOLS.has(tool)) return fileToolRefused(tool, path.resolve(cwd, text(input['file_path'])), input);
+  if (tool === 'apply_patch') return patchFiles(text(input['command']), cwd).some(({ file, added, removed }) => scriptRefused(file, added, removed));
   if (tool === SERENA_CREATE) {
     const project = serenaProject(data.session_id ?? '') ?? cwd;
     return scriptRefused(fullPath(text(input['relative_path']), project), text(input['content']));

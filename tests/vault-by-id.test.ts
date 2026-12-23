@@ -26,13 +26,14 @@ const bash = (command: string, cwd = base): HookInput => ({ tool_name: 'Bash', t
 const tool = (name: string, input: Record<string, unknown>, cwd = base): HookInput => ({ tool_name: name, tool_input: input, cwd });
 const decision = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecision;
 
-// A reviewed script that reads the vault, and the search it holds.
+// A reviewed script that reads the vault, the search it holds, and that search changed.
 const TRACKED_SCRIPT = 'scripts/set-secrets.sh';
 const SCRIPT_SEARCH = 'bw list items --search "$1"';
+const CHANGED_SEARCH = 'bw list items --search "$2"';
 const SECOND_CASE = 'T=$(bw list items --search "Desk API access token" | jq -r \'.[0].login.password\')';
 
-/** A git checkout whose origin is the repository named, with each file given committed. */
-function checkout(owner: string, repository: string, tracked: string[] = []): string {
+/** A git checkout whose origin is the repository named, with each file given committed holding the content given. */
+function checkout(owner: string, repository: string, tracked: string[] = [], content = 'a\n'): string {
   const folder = fs.mkdtempSync(path.join(base, 'checkout-'));
   const git = (...args: string[]): void => {
     spawnSync('git', ['-C', folder, '-c', 'user.email=t@example.com', '-c', 'user.name=T', ...args]);
@@ -41,7 +42,7 @@ function checkout(owner: string, repository: string, tracked: string[] = []): st
   git('remote', 'add', 'origin', `git@github.com:${owner}/${repository}.git`);
   for (const file of tracked) {
     fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
-    fs.writeFileSync(path.join(folder, file), 'a\n');
+    fs.writeFileSync(path.join(folder, file), content);
   }
   git('add', '-A');
   git('commit', '-q', '--allow-empty', '-m', 'start');
@@ -215,6 +216,7 @@ void describe('a search in code', () => {
 
 void describe('a script a command writes or runs, read over the whole line', () => {
   const devTools = checkout('acme', 'tools', [TRACKED_SCRIPT]);
+  const reviewed = checkout('acme', 'tools', [TRACKED_SCRIPT], SCRIPT_SEARCH);
   const body = `<<'EOF'\n${SEARCH}\nEOF`;
 
   void it('is refused when another command on the line writes the text to a file', () => {
@@ -243,8 +245,12 @@ void describe('a script a command writes or runs, read over the whole line', () 
     ]);
   });
 
-  void it('runs when the file it writes is one git tracks in an acme checkout', () => {
-    expect([[bash(`cat > ${TRACKED_SCRIPT} ${body}`, devTools), false]]);
+  void it('runs when the file it writes is one git tracks in an acme checkout that already holds a search', () => {
+    expect([[bash(`cat > ${TRACKED_SCRIPT} ${body}`, reviewed), false]]);
+  });
+
+  void it('is refused when the file it writes is one git tracks in an acme checkout that holds no search', () => {
+    expect([[bash(`cat > ${TRACKED_SCRIPT} ${body}`, devTools), true]]);
   });
 
   void it('runs when the text goes to the terminal, to prose, or to a command that writes no file of its own', () => {
@@ -265,19 +271,37 @@ void describe('a script a command writes or runs, read over the whole line', () 
 void describe('a script a file tool writes', () => {
   const content = `import json, subprocess\n${FIRST_CASE}`;
   const devTools = checkout('acme', 'tools', [TRACKED_SCRIPT]);
-  const unlisted = checkout('someone', 'tools', [TRACKED_SCRIPT]);
-  const workspace = checkout('acme', 'workspace', ['plugin/tests/x.test.ts']);
+  const reviewed = checkout('acme', 'tools', [TRACKED_SCRIPT], SCRIPT_SEARCH);
+  const unlisted = checkout('someone', 'tools', [TRACKED_SCRIPT], SCRIPT_SEARCH);
+  const workspace = checkout('acme', 'workspace', ['plugin/tests/x.test.ts'], FIRST_CASE);
   // A worktree of the workspace checkout, as an engineer's session works in.
   const worktree = path.join(base, `worktree-${String(Math.random()).slice(2, 8)}`);
   spawnSync('git', ['-C', workspace, 'worktree', 'add', '-q', worktree]);
 
-  void it('runs on a file git tracks in an acme checkout or a worktree of one, through Write, Edit and MultiEdit', () => {
+  void it('runs on a file git tracks in an acme checkout or a worktree of one where the text replaced held a search', () => {
     expect([
-      [tool('Edit', { file_path: path.join(devTools, TRACKED_SCRIPT), old_string: 'a', new_string: SCRIPT_SEARCH }), false],
-      [tool('Write', { file_path: path.join(devTools, TRACKED_SCRIPT), content: SCRIPT_SEARCH }), false],
-      [tool('MultiEdit', { file_path: path.join(devTools, TRACKED_SCRIPT), edits: [{ old_string: 'a', new_string: SCRIPT_SEARCH }] }), false],
-      [tool('Edit', { file_path: path.join(worktree, 'plugin', 'tests', 'x.test.ts'), old_string: 'a', new_string: FIRST_CASE }), false],
+      [tool('Edit', { file_path: path.join(devTools, TRACKED_SCRIPT), old_string: SCRIPT_SEARCH, new_string: CHANGED_SEARCH }), false],
+      [tool('Write', { file_path: path.join(reviewed, TRACKED_SCRIPT), content: CHANGED_SEARCH }), false],
+      [tool('MultiEdit', { file_path: path.join(devTools, TRACKED_SCRIPT), edits: [{ old_string: 'a', new_string: 'b' }, { old_string: SCRIPT_SEARCH, new_string: CHANGED_SEARCH }] }), false],
+      [tool('Edit', { file_path: path.join(worktree, 'plugin', 'tests', 'x.test.ts'), old_string: FIRST_CASE, new_string: `${FIRST_CASE}\n` }), false],
       [tool('Write', { file_path: path.join(worktree, 'plugin', 'tests', 'x.test.ts'), content }), false],
+    ]);
+  });
+
+  void it('is refused on a file in an acme checkout that git does not track, where the text replaced held a search', () => {
+    const untracked = path.join(devTools, 'scripts', 'untracked.sh');
+    fs.writeFileSync(untracked, SCRIPT_SEARCH);
+    expect([
+      [tool('Write', { file_path: untracked, content: CHANGED_SEARCH }), true],
+      [tool('Edit', { file_path: untracked, old_string: SCRIPT_SEARCH, new_string: CHANGED_SEARCH }), true],
+    ]);
+  });
+
+  void it('is refused on a file git tracks in an acme checkout where the text replaced held no search', () => {
+    expect([
+      [tool('Edit', { file_path: path.join(reviewed, TRACKED_SCRIPT), old_string: 'a', new_string: SCRIPT_SEARCH }), true],
+      [tool('Write', { file_path: path.join(devTools, TRACKED_SCRIPT), content: SCRIPT_SEARCH }), true],
+      [tool('MultiEdit', { file_path: path.join(reviewed, TRACKED_SCRIPT), edits: [{ old_string: 'a', new_string: SCRIPT_SEARCH }] }), true],
     ]);
   });
 
@@ -291,7 +315,8 @@ void describe('a script a file tool writes', () => {
       [tool('Write', { file_path: path.join(worktree, 'common.py'), content }), true],
       [tool('Write', { file_path: path.join(outside, 'common.py'), content }), true],
       [tool('Write', { file_path: path.join(outside, 'new', 'common.py'), content }), true],
-      [tool('Write', { file_path: path.join(unlisted, TRACKED_SCRIPT), content: SCRIPT_SEARCH }), true],
+      [tool('Edit', { file_path: path.join(outside, 'new', 'common.sh'), old_string: SCRIPT_SEARCH, new_string: CHANGED_SEARCH }), true],
+      [tool('Write', { file_path: path.join(unlisted, TRACKED_SCRIPT), content: CHANGED_SEARCH }), true],
     ]);
   });
 
@@ -350,6 +375,7 @@ void describe('a new script that holds the listing form', () => {
 
 void describe('a Codex patch', () => {
   const devTools = checkout('acme', 'tools', [TRACKED_SCRIPT]);
+  const tracked = path.join(devTools, TRACKED_SCRIPT);
   const patch = (...sections: string[]): HookInput =>
     tool('apply_patch', { command: ['*** Begin Patch', ...sections, '*** End Patch'].join('\n') });
   const added = (code: string): string => code.split('\n').map((line) => `+${line}`).join('\n');
@@ -363,9 +389,13 @@ void describe('a Codex patch', () => {
     ]);
   });
 
-  void it('runs on a tracked file, as prose, and where only a removed line holds the search', () => {
+  void it('is refused when it adds the search to a tracked file in place of lines that held none', () => {
+    expect([[patch(`*** Update File: ${tracked}`, '@@', '-echo', added(SCRIPT_SEARCH)), true]]);
+  });
+
+  void it('runs on a tracked file in place of lines that held a search, as prose, and where only a removed line holds the search', () => {
     expect([
-      [patch(`*** Update File: ${path.join(devTools, TRACKED_SCRIPT)}`, '@@', '-echo', added(SCRIPT_SEARCH)), false],
+      [patch(`*** Update File: ${tracked}`, '@@', `-${SCRIPT_SEARCH}`, added(CHANGED_SEARCH)), false],
       [patch(`*** Add File: ${path.join(outside, 'notes.md')}`, added(FIRST_CASE)), false],
       [patch(`*** Update File: ${path.join(outside, 'probe.sh')}`, '@@', `-${SCRIPT_SEARCH}`, '+echo'), false],
       [patch(`*** Delete File: ${path.join(outside, 'probe.sh')}`), false],
@@ -375,6 +405,7 @@ void describe('a Codex patch', () => {
 
 void describe("Serena's create_text_file", () => {
   const devTools = checkout('acme', 'tools', [TRACKED_SCRIPT]);
+  const reviewed = checkout('acme', 'tools', [TRACKED_SCRIPT], SCRIPT_SEARCH);
   const SESSION = 'vault-by-id-test';
   after(() => {
     fs.rmSync(serenaState(SESSION), { force: true });
@@ -389,12 +420,17 @@ void describe("Serena's create_text_file", () => {
     ]);
   });
 
-  void it("runs on a tracked file of Serena's active project, and as prose", () => {
-    runAll({ ...tool('mcp__serena__activate_project', { project: devTools }), session_id: SESSION });
+  void it("runs on a tracked file of Serena's active project that held a search, and as prose", () => {
+    runAll({ ...tool('mcp__serena__activate_project', { project: reviewed }), session_id: SESSION });
     expect([
-      [create(TRACKED_SCRIPT, SCRIPT_SEARCH, SESSION), false],
+      [create(TRACKED_SCRIPT, CHANGED_SEARCH, SESSION), false],
       [create('notes.md', FIRST_CASE), false],
     ]);
+  });
+
+  void it("is refused on a tracked file of Serena's active project that held no search", () => {
+    runAll({ ...tool('mcp__serena__activate_project', { project: devTools }), session_id: SESSION });
+    expect([[create(TRACKED_SCRIPT, SCRIPT_SEARCH, SESSION), true]]);
   });
 });
 
@@ -409,6 +445,12 @@ void describe('the vault servers', () => {
         [tool(`${server}get`, { object: 'folder', id: 'x' }), false],
       ]);
     }
+  });
+});
+
+void describe('the refusal', () => {
+  void it('says the listing form runs with the session exported first, not set on its line or given with --session', () => {
+    assert.match(REASON, /`export BW_SESSION=\.\.\.` on its own line, not set on the listing's line or given with --session/u);
   });
 });
 
