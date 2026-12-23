@@ -123,6 +123,7 @@ void describe('a read by name in Bash', () => {
       [bash('cat > notes.md <<\'EOF\'\nfoo \\\nEOF\nbw get password "a name"'), true],
       [bash('> out.txt bw get password "a name"'), true],
       [bash('sh -c \'bw \\\n get password "a name"\''), true],
+      [bash('bw 2>&1 get password "a name"'), true],
     ]);
   });
 
@@ -152,6 +153,9 @@ void describe('a search in code', () => {
       [bash(`printf '%s' '${SEARCH}' > probe.sh`), true],
       [bash(`>probe.sh echo '${SEARCH}'`), true],
       [bash(`cat <<<'${SEARCH}' > probe.sh`), true],
+      [bash(`echo '${SEARCH}' 1>&2 > probe.sh`), true],
+      [bash(`echo '> ${SEARCH}' > probe.sh`), true],
+      [bash(`echo '<<<x' '${SEARCH}' > probe.sh`), true],
       [bash(`printf 'set -e\\n${SEARCH}\\n' 1> probe.sh`), true],
       [bash(`echo '${SEARCH}' 1>probe.sh`), true],
       [bash(`cat > probe.sh <<< '${SEARCH}'`), true],

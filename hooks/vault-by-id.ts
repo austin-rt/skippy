@@ -16,7 +16,7 @@ export const ITEM_OBJECTS = new Set(['item', 'username', 'password', 'uri', 'tot
 const VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '--collectionid', '--organizationid', '--itemid',
   '--output']);
 // Files whose words are prose, never run, and the devices that keep no file.
-const PROSE = /\.(?:md|txt)$|^\/dev\/(?:null|stdout|stderr|tty)$/iu;
+const PROSE = /\.(?:md|txt)$|^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/iu;
 // Commands that write their own words.
 const WORD_WRITERS = new Set(['echo', 'printf']);
 // A search in code: the shell words, a line continuation or a written \n among them, or a list of words such as
@@ -33,11 +33,13 @@ const LISTING = new RegExp(String.raw`(?<=^|[;&\n]|\|\||(?:^|[\s;&|])(?:do|then|
 // A loop, condition, group or subshell whose output a pipe or a stdout redirect later in its command takes, and with it
 // the listing's. done, fi, esac and } close one only where a command starts. Read with escapes, ${ } and $( ) blanked,
 // so their } and ) close nothing. 2> and 2>&1 move stderr only.
-const PIPED_COMPOUND = /(?:(?<=(?:^|[;&\n])[ \t]*)(?:(?:done|fi|esac)\b|\})|\))(?:[^;&|\n]|(?<=[<>])&|&(?=>))*?(?:\|(?!\|)|(?<![2<>])>(?!&2))/u;
+const PIPED_COMPOUND = /(?:(?<=(?:^|[;&\n])[ \t]*)(?:(?:done|fi|esac)\b|\})|\))(?:[^;&|\n]|&(?=>))*?(?:\|(?!\|)|(?<![2<>])>(?!\/dev\/fd\/2\b))/u;
 const PARAMETER = /\$\{[^}]*\}/gu;
 const REDIRECT = /^(?:\d*|&)[<>]/u;
 const REDIRECT_ALONE = /^(?:\d*|&)(?:[<>]|>>|<<<?)&?$/u;
 const ESCAPED = /\\[\s\S]/gu;
+// A file descriptor copied, as in 2>&1 or <&0, which the word reader would split at its &.
+const DUPLICATE = /(\d*[<>])&(\d+)/gu;
 const HEREDOC_START = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1/uy;
 // What a # follows to start a comment: nothing, a blank or an operator, as bash reads one only at a word's start.
 const COMMENT_START = /^$|[\s;&|()]$/u;
@@ -155,22 +157,23 @@ function scriptTargets(words: Words): string[] {
     const redirect = /^1>>?(.*)$/u.exec(word);
     if (redirect === null) return [];
     const attached = String(redirect[1]);
-    // In 1>&2 the & ends the word, so 1> is left with no file: the words go to stderr.
-    const target = attached === '' ? words[k + 1] : attached;
-    return target === undefined ? [] : [target];
+    return [attached === '' ? String(words[k + 1]) : attached];
   });
   return [...writtenFiles(words), ...stdout];
 }
 
-/** What a command writes from its own line: a heredoc's or here-string's body, or the words echo or printf print. */
+/** What a command writes from its own line: each heredoc's or here-string's body, and the words echo or printf print.
+ * A quoted word can look like any of them, so all are read. */
 function writtenText(words: Words): string {
-  const heredoc = words.findIndex((word) => word === '<<' || word === '<<<');
-  if (heredoc >= 0) return String(words[heredoc + 1]);
-  const attached = words.find((word) => word.startsWith('<<<'));
-  if (attached !== undefined) return attached.slice('<<<'.length);
-  const named = withoutRedirects(words);
+  const bodies = words.flatMap((word, k) => {
+    if (word === '<<' || word === '<<<') return [String(words[k + 1])];
+    return word.startsWith('<<<') ? [word.slice('<<<'.length)] : [];
+  });
+  // Only redirects before the name: after it, a word such as '> x' is quoted text the command prints.
+  const named = words.slice(words.findIndex((word, k) => !REDIRECT.test(word) && !REDIRECT_ALONE.test(words[k - 1] ?? '')));
   const at = commandIndex(named, WORD_WRITERS);
-  return WORD_WRITERS.has(path.basename(named[at] ?? '')) ? named.slice(at + 1).join(' ') : '';
+  if (WORD_WRITERS.has(path.basename(named[at] ?? ''))) bodies.push(named.slice(at + 1).join(' '));
+  return bodies.join('\n');
 }
 
 /** The nearest folder of a path that exists, which git can run in. */
@@ -183,7 +186,10 @@ function existingFolder(file: string): string {
 function toolRefused(tool: string, input: Record<string, unknown>, cwd: string): boolean {
   if (tool === 'Bash') {
     const line = text(input['command']);
-    return [false, true].some((quoted) => expanded(withoutListings(joinContinuations(line, quoted))).some(commandRefused));
+    return [false, true].some((quoted) => {
+      const joined = joinContinuations(line, quoted).replaceAll(DUPLICATE, '$1/dev/fd/$2');
+      return expanded(withoutListings(joined)).some(commandRefused);
+    });
   }
   if (tool === 'Write') {
     const file = path.resolve(cwd, text(input['file_path']));
