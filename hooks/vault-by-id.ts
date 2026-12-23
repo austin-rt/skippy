@@ -5,7 +5,7 @@
 // the vault MCP servers. The one search it lets run prints only ids and names, for a use credentials.md has no row for.
 import fs from 'node:fs';
 import path from 'node:path';
-import { blankQuotes, commandIndex, expanded, inlineCode, INTERPRETERS, writtenFiles, type Words } from './shell-words.ts';
+import { blankQuotes, commandIndex, expanded, inlineCode, INTERPRETERS, restoreHeredocs, splitHeredocs, writtenFiles, type Words } from './shell-words.ts';
 import { covered, acmeRepository, output, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
@@ -18,14 +18,16 @@ const VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '
 const PROSE = /\.(?:md|txt)$/iu;
 // A search in code: the shell words, or a list of words such as ["bw", "list", "items"].
 const CODE_SEARCH = /\bbw\s+list\s+items\b|["']bw["']\s*,\s*["']list["']\s*,\s*["']items["']/u;
-const VALUE = String.raw`(?:"[^"]*"|'[^']*'|[^\s;&|'"<>()]+)`;
+// A search value that runs nothing: no $( ) or backtick inside double quotes. A bare value holds no space, so no command.
+const VALUE = String.raw`(?:"(?:[^"\\$\x60]|\$(?!\())*"|'[^']*'|[^\s;&|'"<>()]+)`;
 const FILTER = String.raw`\s*\.\[\]\s*\|\s*\[\s*\.id\s*,\s*\.name\s*\]\s*\|\s*@tsv\s*`;
 // The one listing form, as a whole command: after the line's start, ; & && || a newline, do, then or else, and before
 // the end, ; & && || or a newline. More piping, or a $( ) or ( ) around it, is not the listing form.
 const LISTING = new RegExp(String.raw`(?<=^|[;&\n]|\|\||\b(?:do|then|else)\s)[ \t]*bw[ \t]+list[ \t]+items[ \t]+--(?:search|url)(?:[ \t]+|=)${VALUE}`
-  + String.raw`(?:[ \t]+2>\/dev\/null)?[ \t]*\|[ \t]*jq[ \t]+-r[ \t]+(?:'${FILTER}'|"${FILTER}")[ \t]*(?=$|[;&\n]|\|\|)`, 'gu');
-// A loop, condition, group or subshell whose output is piped on, which takes the listing's output with it.
-const PIPED_COMPOUND = /(?:\b(?:done|fi|esac)|[})])[ \t]*(?:\d*>>?&?\S+[ \t]*)*\|(?!\|)/u;
+  + String.raw`(?:[ \t]+2>\/dev\/null)?[ \t]*\|\s*jq[ \t]+-r[ \t]+(?:'${FILTER}'|"${FILTER}")[ \t]*(?=$|[;&\n]|\|\|)`, 'gu');
+// A loop, condition, group or subshell whose output is piped on or redirected, past its input and stderr redirects,
+// which takes the listing's output with it. A } or ) that closes ${ } or $( ) is not one.
+const PIPED_COMPOUND = /(?:\b(?:done|fi|esac)|(?<=^|[\s;&])[})])[ \t]*(?:(?:\d*<|2>>?)[ \t]*\S+[ \t]*)*(?:\|(?!\|)|[013-9]?>|&>)/u;
 const VAULT_TOOL = /^mcp__(?:bitwarden(?:-\d+)?__|[\w-]+__bitwarden-)(list|get)$/u;
 
 export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this call: it takes a credential from a vault search or by name. '
@@ -34,15 +36,16 @@ export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this ca
   + "row covers the use, list ids and names with `bw list items --search <service> | jq -r '.[]|[.id,.name]|@tsv'`, read "
   + 'what an item is for with `bw get notes <id>`, and add its row to credentials.md in a pull request.';
 
-/** The line with each listing form blanked to a no-op, where it is a whole command no substitution, quote or pipe
- * takes the output of. */
+/** The line with its continuations joined and each listing form blanked to a no-op, where it is a whole command no
+ * substitution, quote or pipe takes the output of. A heredoc body or a comment holds no listing form. */
 export function withoutListings(line: string): string {
-  if (PIPED_COMPOUND.test(blankQuotes(line, true)[0])) return line;
-  return line.replaceAll(LISTING, (match, at: number) => {
-    const before = line.slice(0, at);
-    const enclosed = blankQuotes(before)[1].length > 0 || before.split('`').length % 2 === 0;
-    return enclosed ? match : ' :';
+  const [kept, bodies] = splitHeredocs(line.replaceAll('\\\n', ''));
+  if (PIPED_COMPOUND.test(blankQuotes(kept, true)[0])) return restoreHeredocs(kept, bodies);
+  const blanked = kept.replaceAll(LISTING, (match, at: number) => {
+    const [before, open] = blankQuotes(kept.slice(0, at));
+    return open.length > 0 || before.split('`').length % 2 === 0 ? match : ' :';
   });
+  return restoreHeredocs(blanked, bodies);
 }
 
 /** The positional words after bw, its options and their values left out. */
@@ -64,16 +67,15 @@ function bwWords(words: Words): Words | null {
 /** Whether a bw get's term names an item by a literal that is not its id. A term still holding a $ is left to run. */
 const byName = (term: string): boolean => !UUID.test(term) && !term.includes('$');
 
-/** Whether one command of a line searches the vault or reads an item by name, itself or in code it runs or writes. */
+/** Whether one command of a line searches the vault or reads an item by name, itself, in code it runs, or in what it
+ * writes to a file that is not prose. */
 function commandRefused(words: Words): boolean {
   const [verb, object, term] = bwWords(words) ?? [];
   if (verb === 'list' && object === 'items') return true;
   if (verb === 'get' && object !== undefined && ITEM_OBJECTS.has(object) && term !== undefined && byName(term)) return true;
   const at = commandIndex(words, INTERPRETERS);
   if (INTERPRETERS.has(path.basename(words[at] ?? '')) && CODE_SEARCH.test(inlineCode(words.slice(at + 1)))) return true;
-  const heredoc = words.indexOf('<<');
-  const body = heredoc < 0 ? '' : String(words[heredoc + 1]);
-  return writtenFiles(words).some((file) => !PROSE.test(file)) && CODE_SEARCH.test(body);
+  return writtenFiles(words).some((file) => !PROSE.test(file)) && CODE_SEARCH.test(words.join(' '));
 }
 
 /** The nearest folder of a path that exists, which git can run in. */

@@ -59,6 +59,11 @@ void describe('a search in Bash', () => {
       [bash(`echo "$(${LISTING})"`), true],
       [bash(`ID=$(true; ${LISTING}; )`), true],
       [bash(`ID=\`true; ${LISTING};\``), true],
+      [bash('bw list items --search "`bw list items >&2`" | jq -r \'.[]|[.id,.name]|@tsv\''), true],
+      [bash('bw list items --search "$(bw list items >&2)" | jq -r \'.[]|[.id,.name]|@tsv\''), true],
+      [bash('bw \\\nlist items'), true],
+      [bash(`for s in a; do ${LISTING}; done </dev/null 2>&1 | head -1`), true],
+      [bash(`for s in a; do ${LISTING}; done > ids.tsv`), true],
       [bash('bw --session abc list items --search x'), true],
       [bash(`bash -c "${SEARCH}"`), true],
       [bash(`eval '${SEARCH}'`), true],
@@ -73,6 +78,12 @@ void describe('a search in Bash', () => {
       [bash(`bw sync && ${LISTING}; echo done`), false],
       [bash(`for s in a b; do ${LISTING}; done`), false],
       [bash(`if true; then ${LISTING}; fi`), false],
+      [bash(`for s in a; do ${LISTING}; done 2>/dev/null`), false],
+      [bash(`echo \${HOME} | wc -c; ${LISTING}`), false],
+      [bash(`# it's a listing\n${LISTING}`), false],
+      [bash(`echo '\`'; ${LISTING}`), false],
+      [bash(`cat > n.md <<'EOF'\nit's\nEOF\n${LISTING}`), false],
+      [bash('bw list items --search "$s" \\\n  |\n  jq -r \'.[]|[.id,.name]|@tsv\''), false],
     ]);
   });
 });
@@ -103,11 +114,12 @@ void describe('a read by name in Bash', () => {
 });
 
 void describe('a search in code', () => {
-  void it('is refused in code an interpreter runs, and in a script a heredoc writes', () => {
+  void it('is refused in code an interpreter runs, and in a script a command writes', () => {
     expect([
       [bash(`python3 -c 'import subprocess; subprocess.run(["bw", "list", "items"])'`), true],
       [bash(`node <<'EOF'\nrequire('child_process').execSync('${SEARCH}')\nEOF`), true],
       [bash(`tee probe.ts <<'EOF'\nexecSync('${SEARCH}')\nEOF`), true],
+      [bash(`echo 'T=$(${SEARCH} | jq -r .[0].login.password)' > probe.sh`), true],
     ]);
   });
 
