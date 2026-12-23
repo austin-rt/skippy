@@ -30,9 +30,9 @@ const VERSIONED = /^(?:python|node|ruby|perl|php)[\d.]+$/u;
 // A search value that runs nothing: no $( ) or backtick inside double quotes. A bare value holds no space, so no command.
 const VALUE = String.raw`(?:"(?:[^"\\$\x60]|\$(?!\())*"|'[^']*'|[^\s;&|'"<>()]+)`;
 const FILTER = String.raw`\s*\.\[\]\s*\|\s*\[\s*\.id\s*,\s*\.name\s*\]\s*\|\s*@tsv\s*`;
-// The one listing form, as a whole command: after the line's start, ; & && || a newline, do, then or else, and before
-// the end, ; & && || or a newline. More piping, or a $( ) around it, is not the listing form.
-const LISTING = new RegExp(String.raw`(?<=^|[;&\n]|\|\||(?:^|[\s;&|])(?:do|then|else)\s)[ \t]*bw[ \t]+list[ \t]+items[ \t]+`
+// The one listing form, as a whole command: after the line's start, ; & && || a newline, a case pattern's ), do, then
+// or else, and before the end, ; & && || or a newline. More piping, or a $( ) around it, is not the listing form.
+const LISTING = new RegExp(String.raw`(?<=^|[;&\n)]|\|\||(?:^|[\s;&|])(?:do|then|else)\s)[ \t]*bw[ \t]+list[ \t]+items[ \t]+`
   + String.raw`--(?:search|url)(?:[ \t]+|=)${VALUE}(?:[ \t]+2>\/dev\/null)?[ \t]*\|\s*jq[ \t]+-r[ \t]+(?:'${FILTER}'|"${FILTER}")[ \t]*`
   + String.raw`(?=$|[;\n]|&(?!>)|\|\|)`, 'gu');
 const REDIRECT = /^\d*[<>]/u;

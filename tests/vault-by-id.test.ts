@@ -81,6 +81,7 @@ void describe('a search in Bash', () => {
       [bash(`bw sync && ${LISTING}; echo done`), false],
       [bash(`for s in a b; do bw list items --search "$s" | jq -r '.[]|[.id,.name]|@tsv'; done`), false],
       [bash(`if true; then ${LISTING}; fi`), false],
+      [bash(`case "$x" in a|b) ${LISTING} ;; esac`), false],
       [bash('bw list items --search a \\\n  | jq -r \'.[]|[.id,.name]|@tsv\''), false],
     ]);
   });
