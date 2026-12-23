@@ -23,7 +23,8 @@ const HASH_COMMENT_RUNNER = /^python[\d.]*$/u;
 const WORD_WRITERS = new Set(['echo', 'printf']);
 // Commands whose text goes on to another command on the line when they have no target of their own.
 const TEXT_WRITERS = new Set(['cat', 'tee', ...WORD_WRITERS]);
-const BODY = new Set(['<<', '<<<']);
+// A heredoc's or here-string's operator whose text is the next word.
+const BARE_BODY = /^(?:<<|\d*<<<)$/u;
 // A search in code, read word by word, so quotes, brackets, commas, options and line breaks between the words do not
 // hide it: bw, then list within LIST_REACH words, then items within ITEMS_REACH words. A written \n or \t is a break.
 const CODE_WORD = /[\w.$-]+/gu;
@@ -136,7 +137,7 @@ interface Written {
 function lineWritesSearch(line: string, cwd: string): boolean {
   const commands: Written[] = inFolders(line, cwd).map(([words, folder]) => ({
     words,
-    targets: commandTargets(words.filter((word, k) => !BODY.has(word) && !BODY.has(String(words[k - 1]))), folder),
+    targets: commandTargets(words.filter((_word, k) => bodyText(words, k) === undefined && !BARE_BODY.test(String(words[k - 1]))), folder),
     text: writtenText(words),
   }));
   return commands.some(({ words, targets, text: written }) => {

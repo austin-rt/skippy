@@ -197,6 +197,7 @@ void describe('a search in code', () => {
       [bash(`echo 'T=$(${SEARCH} | jq -r .[0].login.password)' > probe.sh`), true],
       [bash(`printf 'set -e\\n${SEARCH}\\n' > probe.sh`), true],
       [bash(`cat > probe.sh <<< '${SEARCH}'`), true],
+      [bash(`tee <<<'${SEARCH}' probe.sh`), true],
       [bash('cat > probe.py <<\'EOF\'\nsubprocess.check_output([\n    "bw",\n    "list",\n    "items",\n])\nEOF'), true],
     ]);
   });
@@ -276,6 +277,8 @@ void describe('a script a command writes or runs, read over the whole line', () 
       [bash(`cat ${body.replace('\n', ' | tee notes.md\n')}`), false],
       [bash(`cat ${body.replace('\n', ' | sudo tee notes.md\n')}`), false],
       [bash(`tee notes.md ${body}`), false],
+      [bash(`tee notes.md <<<'${SEARCH}'`), false],
+      [bash(`tee notes.md 0<<< '${SEARCH}'`), false],
       [bash(`cat > notes.md ${body}\npython3 build.py`), false],
       [bash(`cat > notes.md ${body}\necho ok > run.sh`), false],
       [bash(`gh issue comment 5 --body-file - ${body.replace('\n', ' | tee response.json\n')}`), false],
