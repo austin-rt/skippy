@@ -42,8 +42,8 @@ const ESCAPED = /\\[\s\S]/gu;
 // quote counts only as a pair around the target, so the closing quote of a string such as "make 2>&1" stays. A - that
 // moves the fd stands outside the quotes: bash reads >&"1-" as a file named 1-.
 const DUPLICATE = /(\d*[<>])&[ \t]*(["']?)(\d+|-)\2-?/gu;
-// Any other < & or > &, as in >&$fd, which ends no command.
-const COPY = /([<>])&/gu;
+// Any other <& or >&, as in >&"1-" or >&$fd: bash reads its word as a file, so it is a plain redirect to that file.
+const TO_FILE = /([<>])&/gu;
 // Words that open a command before its name.
 const OPENERS = new Set(['!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
 const HEREDOC_START = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1/uy;
@@ -112,7 +112,7 @@ export function joinContinuations(line: string, quoted = false): string {
  * redirect takes the output of. A heredoc body or a comment holds no listing form. */
 export function withoutListings(line: string): string {
   const [kept, bodies] = splitHeredocs(line);
-  const outer = blankQuotes(kept, true)[0].replaceAll(ESCAPED, '  ').replaceAll(COPY, '$1_').replaceAll(PARAMETER, ' ').replaceAll(SUBSTITUTION, ' ');
+  const outer = blankQuotes(kept, true)[0].replaceAll(ESCAPED, '  ').replaceAll(PARAMETER, ' ').replaceAll(SUBSTITUTION, ' ');
   if (PIPED_COMPOUND.test(outer)) return line;
   const blanked = kept.replaceAll(LISTING, (match, at: number) => {
     const [before, open] = blankQuotes(kept.slice(0, at));
@@ -196,7 +196,7 @@ function toolRefused(tool: string, input: Record<string, unknown>, cwd: string):
   if (tool === 'Bash') {
     const line = text(input['command']);
     return [false, true].some((quoted) => {
-      const joined = joinContinuations(line, quoted).replaceAll(DUPLICATE, '$1/dev/fd/$3');
+      const joined = joinContinuations(line, quoted).replaceAll(DUPLICATE, '$1/dev/fd/$3').replaceAll(TO_FILE, '$1');
       return expanded(withoutListings(joined)).some(commandRefused);
     });
   }
