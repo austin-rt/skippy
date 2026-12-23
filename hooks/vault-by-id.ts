@@ -7,16 +7,18 @@
 // for a use credentials.md has no row for. It guards against that mistake and is not a sandbox: Serena's edits to
 // existing files, replace_content among them, are not covered, nor a spelling the shared word reader (shell-words.ts)
 // does not follow.
-import fs from 'node:fs';
 import path from 'node:path';
 import { blankQuotes, BW_VALUE_OPTIONS, commandIndex, expanded, fullPath, inFolders, INTERPRETERS, positionals,
   restoreHeredocs, SHELLS, splitHeredocs, withoutRedirects, type Words } from './shell-words.ts';
 import { commandTargets, git } from './typescript-only.ts';
-import { covered, isObject, ITEM_OBJECTS, listed, output, patchFiles, serenaProject, text, UUID, type HookInput,
-  type PreToolUseOutput } from './workspace.ts';
+import { covered, isObject, ITEM_OBJECTS, listed, output, patchFiles, scriptFile, serenaProject, settings, text, UUID,
+  type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 // Files whose words are prose, never run.
 const PROSE = /\.(?:md|txt)$|^\/dev\/null$/iu;
+// Files where a # that starts a word starts a comment. Elsewhere, as in a TypeScript private method, it can start code.
+const HASH_COMMENTS = /\.(?:sh|bash|zsh|py)$/iu;
+const HASH_COMMENT_RUNNER = /^python[\d.]*$/u;
 // Commands that write their own words.
 const WORD_WRITERS = new Set(['echo', 'printf']);
 // Commands whose text goes on to another command on the line when they have no target of their own.
@@ -48,13 +50,28 @@ export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this ca
   + 'credential. Take the item ' + settings.credentials + ' names for the use and environment, by its id: `bw get item <id>`. When no '
   + "row covers the use, list ids and names with `bw list items --search <service> | jq -r '.[]|[.id,.name]|@tsv'` as a whole "
   + 'command, with the session exported first (`export BW_SESSION=...` on its own line, not set on the listing\'s line or '
-  + 'given with --session), read what an item is for with `bw get notes <id>`, and add its row to credentials.md in a pull request.';
+  + 'given with --session), read what an item is for from its names with '
+  + "`bw get item <id> | jq '[.name, .login.uris[]?.uri, .fields[]?.name]'`, never its notes, which can hold a credential, "
+  + `and add its row to ${settings.credentials} in a pull request.`;
 
-/** The line with each listing form blanked to a no-op, where no substitution or quote holds it. */
+/** Whether the text ends with a ) that closes a $(, which ends a substitution and never a case pattern. */
+function endsSubstitution(text: string): boolean {
+  const trimmed = text.trimEnd();
+  if (!trimmed.endsWith(')')) return false;
+  let depth = 0;
+  for (let i = trimmed.length - 1; i >= 0; i -= 1) {
+    if (trimmed[i] === ')') depth += 1;
+    else if (trimmed[i] === '(' && --depth === 0) return trimmed[i - 1] === '$';
+  }
+  return false;
+}
+
+/** The line with each listing form blanked to a no-op, where no substitution or quote holds it and no substitution's )
+ * stands before it, as in BW_SESSION=$(cat f) before the listing. */
 const withoutListings = (line: string): string =>
   line.replaceAll(LISTING, (match, at: number) => {
     const [before, open] = blankQuotes(line.slice(0, at));
-    return open.length > 0 || before.split('`').length % 2 === 0 ? match : ' :';
+    return open.length > 0 || before.split('`').length % 2 === 0 || endsSubstitution(before) ? match : ' :';
   });
 
 /** The positional words after bw, its options, their values and its redirects left out. */
@@ -96,11 +113,15 @@ function commandRefused(words: Words): boolean {
   return (CODE_RUNNERS.has(runner) || VERSIONED.test(runner)) && codeSearch(words.slice(at + 1).join(' '));
 }
 
-/** Whether a command is a shell or a code runner, which may run text another command on the line gives it. */
-function runsCode(words: Words): boolean {
+/** The shell or code runner a command is, which may run text another command on the line gives it, or ''. */
+function codeRunner(words: Words): string {
   const name = path.basename(words[commandIndex(words, new Set([...SHELLS, ...CODE_RUNNERS]))] ?? '');
-  return SHELLS.has(name) || CODE_RUNNERS.has(name) || VERSIONED.test(name);
+  return SHELLS.has(name) || CODE_RUNNERS.has(name) || VERSIONED.test(name) ? name : '';
 }
+
+/** Whether text sent to a runner holds a search, read past # comments for a shell or Python, where # starts one. */
+const runnerGetsSearch = (runner: string, written: string): boolean =>
+  runner !== '' && holdsSearch(written, SHELLS.has(runner) || HASH_COMMENT_RUNNER.test(runner));
 
 interface Written {
   words: Words;
@@ -120,8 +141,9 @@ function lineWritesSearch(line: string, cwd: string): boolean {
   }));
   return commands.some(({ words, targets, text: written }) => {
     if (targets.length > 0) return targets.some((file) => scriptRefused(file, written));
-    if (!TEXT_WRITERS.has(path.basename(words[commandIndex(words, TEXT_WRITERS)] ?? '')) || !codeSearch(written)) return false;
-    return commands.some((other) => other.targets.some((file) => scriptRefused(file, written)) || runsCode(other.words));
+    if (!TEXT_WRITERS.has(path.basename(words[commandIndex(words, TEXT_WRITERS)] ?? ''))) return false;
+    return commands.some((other) => other.targets.some((file) => scriptRefused(file, written))
+      || runnerGetsSearch(codeRunner(other.words), written));
   });
 }
 
@@ -131,16 +153,19 @@ function tracked(file: string): boolean {
   return git(folder, 'ls-files', '--error-unmatch', '--', path.basename(file)).status === 0 && listed(folder);
 }
 
-/** The file's whole content, which a write replaces, or nothing for a file not there yet. */
-const currentContent = (file: string): string => (fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(file, 'utf8') : '');
+/** Whether code holds a search past its listing forms, and past its comments when # starts one there. */
+const holdsSearch = (code: string, hashComments: boolean): boolean =>
+  codeSearch(hashComments ? withoutListingsOrComments(code) : withoutListings(code));
 
-const holdsSearch = (code: string): boolean => codeSearch(withoutListingsOrComments(code));
-
-/** Whether writing code over the text it replaces is refused: the code holds a search, the file is not prose, and it is
- * not a file git tracks in an acme checkout whose replaced text already held a search. A tracked script was
- * reviewed, the text a tool writes into it was not. */
-const scriptRefused = (file: string, code: string, replaced = currentContent(file)): boolean =>
-  !PROSE.test(file) && holdsSearch(code) && !(holdsSearch(replaced) && trackedAtWork(file));
+/** Whether writing code into a file over the text it replaces is refused: the code holds a search, the file is not
+ * prose, and it is not a file git tracks in a listed repository whose replaced text already held a search. A tracked
+ * script was reviewed, the text a tool writes into it was not. With no replaced text given, the file's current content
+ * is read last, through scriptFile, so an unreadable or oversized file counts as holding no search. */
+function scriptRefused(file: string, code: string, replaced?: string): boolean {
+  const hashComments = HASH_COMMENTS.test(file);
+  if (PROSE.test(file) || !holdsSearch(code, hashComments)) return false;
+  return !tracked(file) || !holdsSearch(replaced ?? scriptFile(file) ?? '', hashComments);
+}
 
 /** Whether a Write, Edit or MultiEdit is refused. Write replaces the file's content, each edit its old_string. */
 function fileToolRefused(tool: string, file: string, input: Record<string, unknown>): boolean {
@@ -157,13 +182,20 @@ function withoutListingsOrComments(command: string): string {
   return restoreHeredocs(withoutListings(kept), bodies.map(withoutListingsOrComments));
 }
 
+/** A command with its own comments dropped and each listing form blanked, and its heredoc bodies as written, since what a
+ * body holds depends on the file it goes to. */
+function withoutLineComments(command: string): string {
+  const [kept, bodies] = splitHeredocs(command.replaceAll('\\\n', ''));
+  return restoreHeredocs(withoutListings(kept), bodies);
+}
+
 function toolRefused(data: HookInput): boolean {
   const tool = data.tool_name ?? '';
   const input = data.tool_input ?? {};
   const cwd = data.cwd ?? process.cwd();
   if (tool === 'Bash') {
-    const line = withoutListingsOrComments(text(input['command']));
-    return expanded(line).some(commandRefused) || lineWritesSearch(line, cwd);
+    const command = text(input['command']);
+    return expanded(withoutListingsOrComments(command)).some(commandRefused) || lineWritesSearch(withoutLineComments(command), cwd);
   }
   if (FILE_TOOLS.has(tool)) return fileToolRefused(tool, path.resolve(cwd, text(input['file_path'])), input);
   if (tool === 'apply_patch') return patchFiles(text(input['command']), cwd).some(({ file, added, removed }) => scriptRefused(file, added, removed));

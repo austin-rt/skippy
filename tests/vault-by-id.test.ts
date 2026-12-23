@@ -465,6 +465,14 @@ void describe('a # that starts no comment', () => {
     ]);
   });
 
+  void it('reads text sent to a runner past # comments only for a shell or Python', () => {
+    expect([
+      [bash(`cat <<'EOF' | bash\n# ${SEARCH}\nEOF`), false],
+      [bash(`cat <<'EOF' | python3\n# ${SEARCH}\nEOF`), false],
+      [bash(`cat <<'EOF' | node\n${method}\nEOF`), true],
+    ]);
+  });
+
   void it('is refused in a Python script where the # sits in a string', () => {
     expect([[tool('Write', { file_path: path.join(outside, 'p.py'), content: `x = "#"; subprocess.run("${SEARCH}")` }), true]]);
   });
