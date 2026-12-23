@@ -5,7 +5,7 @@
 // the vault MCP servers. The one search it lets run prints only ids and names, for a use credentials.md has no row for.
 import fs from 'node:fs';
 import path from 'node:path';
-import { blankQuotes, commandIndex, expanded, inlineCode, INTERPRETERS, restoreHeredocs, splitHeredocs, SUBSTITUTION, writtenFiles,
+import { ASSIGNMENT, blankQuotes, commandIndex, expanded, inlineCode, INTERPRETERS, restoreHeredocs, splitHeredocs, SUBSTITUTION, writtenFiles,
   type Words } from './shell-words.ts';
 import { covered, acmeRepository, output, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
@@ -15,8 +15,8 @@ export const ITEM_OBJECTS = new Set(['item', 'username', 'password', 'uri', 'tot
 // bw's options that take the next word as their value (bw --help, bw list --help, bw get --help).
 const VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '--collectionid', '--organizationid', '--itemid',
   '--output']);
-// Files whose words are prose, never run, and the devices that keep no file.
-const PROSE = /\.(?:md|txt)$|^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/iu;
+// Files whose words are prose, never run, and the devices that keep no file. Another fd can be a file.
+const PROSE = /\.(?:md|txt)$|^\/dev\/(?:null|stdout|stderr|tty|fd\/(?:[0-2]|-))$/iu;
 // Commands that write their own words.
 const WORD_WRITERS = new Set(['echo', 'printf']);
 // A search in code: the shell words, a line continuation or a written \n among them, or a list of words such as
@@ -38,8 +38,12 @@ const PARAMETER = /\$\{[^}]*\}/gu;
 const REDIRECT = /^(?:\d*|&)[<>]/u;
 const REDIRECT_ALONE = /^(?:\d*|&)(?:[<>]|>>|<<<?)&?$/u;
 const ESCAPED = /\\[\s\S]/gu;
-// A file descriptor copied, as in 2>&1 or <&0, which the word reader would split at its &.
-const DUPLICATE = /(\d*[<>])&(\d+)/gu;
+// A file descriptor copied or closed, as in 2>&1, <& 0, >&"2" or 2>&-, which the word reader would split at its &.
+const DUPLICATE = /(\d*[<>])&[ \t]*"?(\d+|-)"?-?/gu;
+// Any other < & or > &, as in >&$fd, which ends no command.
+const COPY = /([<>])&/gu;
+// Words that open a command before its name.
+const OPENERS = new Set(['!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '{']);
 const HEREDOC_START = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1/uy;
 // What a # follows to start a comment: nothing, a blank or an operator, as bash reads one only at a word's start.
 const COMMENT_START = /^$|[\s;&|()]$/u;
@@ -106,7 +110,7 @@ export function joinContinuations(line: string, quoted = false): string {
  * redirect takes the output of. A heredoc body or a comment holds no listing form. */
 export function withoutListings(line: string): string {
   const [kept, bodies] = splitHeredocs(line);
-  const outer = blankQuotes(kept, true)[0].replaceAll(ESCAPED, '  ').replaceAll(PARAMETER, ' ').replaceAll(SUBSTITUTION, ' ');
+  const outer = blankQuotes(kept, true)[0].replaceAll(ESCAPED, '  ').replaceAll(COPY, '$1_').replaceAll(PARAMETER, ' ').replaceAll(SUBSTITUTION, ' ');
   if (PIPED_COMPOUND.test(outer)) return line;
   const blanked = kept.replaceAll(LISTING, (match, at: number) => {
     const [before, open] = blankQuotes(kept.slice(0, at));
@@ -170,7 +174,10 @@ function writtenText(words: Words): string {
     return word.startsWith('<<<') ? [word.slice('<<<'.length)] : [];
   });
   // Only redirects before the name: after it, a word such as '> x' is quoted text the command prints.
-  const named = words.slice(words.findIndex((word, k) => !REDIRECT.test(word) && !REDIRECT_ALONE.test(words[k - 1] ?? '')));
+  const redirect = (k: number): boolean => REDIRECT.test(String(words[k])) || REDIRECT_ALONE.test(words[k - 1] ?? '');
+  let name = 0;
+  while (name < words.length && (redirect(name) || ASSIGNMENT.test(String(words[name])) || OPENERS.has(String(words[name])))) name += 1;
+  const named = words.filter((_, k) => k >= name || !redirect(k));
   const at = commandIndex(named, WORD_WRITERS);
   if (WORD_WRITERS.has(path.basename(named[at] ?? ''))) bodies.push(named.slice(at + 1).join(' '));
   return bodies.join('\n');
