@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, describe, it, mock } from 'node:test';
 import { decide as runAll } from '../hooks/run.ts';
 import { decide, reason } from '../hooks/vault-by-id.ts';
 import { serenaState, type HookInput } from '../hooks/lib.ts';
@@ -94,6 +94,7 @@ void describe('a search in Bash', () => {
       [bash('bw < /dev/null list items'), true],
       [bash(`bash -c "${SEARCH}"`), true],
       [bash(`eval '${SEARCH}'`), true],
+      [bash(`BW_SESSION=$(cat f) ${LISTING}`), true],
     ]);
   });
 
@@ -106,6 +107,7 @@ void describe('a search in Bash', () => {
       [bash(`for s in a b; do bw list items --search "$s" | jq -r '.[]|[.id,.name]|@tsv'; done`), false],
       [bash(`if true; then ${LISTING}; fi`), false],
       [bash(`case "$x" in a|b) ${LISTING} ;; esac`), false],
+      [bash(`case "$x" in (a) ${LISTING} ;; esac`), false],
       [bash(`echo "$(date)" | tee log.txt; ${LISTING}`), false],
       [bash('bw list items --search a \\\n  | jq -r \'.[]|[.id,.name]|@tsv\''), false],
       [bash(`bash <<'EOF'\n${LISTING}\nEOF`), false],
@@ -434,6 +436,84 @@ void describe("Serena's create_text_file", () => {
   });
 });
 
+void describe('a heredoc inside a heredoc', () => {
+  const nested = (file: string, code: string): HookInput => bash(`cat > ${file} <<'EOF'\ncat > a.txt <<'EOT'\nhello\nEOT\n${code}\nEOF`);
+
+  void it('runs when the outer heredoc writes prose', () => {
+    expect([[nested('notes.md', SEARCH), false]]);
+  });
+
+  void it('is refused when the outer heredoc writes a script holding the search past the inner one', () => {
+    expect([[nested('probe.rb', `system("${SEARCH}")`), true]]);
+  });
+});
+
+void describe('a # that starts no comment', () => {
+  const method = `class A {\n  #q() { return execSync('${SEARCH}'); }\n}`;
+
+  void it('is refused in a TypeScript private method, through Write and a heredoc', () => {
+    expect([
+      [tool('Write', { file_path: path.join(outside, 'p.ts'), content: method }), true],
+      [bash(`cat > p.ts <<'EOF'\n${method}\nEOF`), true],
+    ]);
+  });
+
+  void it('runs where # starts a comment, in a Python and a shell script', () => {
+    expect([
+      [tool('Write', { file_path: path.join(outside, 'p.py'), content: `x = '#'  # ${SEARCH}` }), false],
+      [tool('Write', { file_path: path.join(outside, 'p.sh'), content: `echo '#' # ${SEARCH}` }), false],
+    ]);
+  });
+
+  void it('is refused in a Python script where the # sits in a string', () => {
+    expect([[tool('Write', { file_path: path.join(outside, 'p.py'), content: `x = "#"; subprocess.run("${SEARCH}")` }), true]]);
+  });
+});
+
+void describe('a target that cannot be read whole', () => {
+  const devTools = checkout('acme', 'tools', ['locked.log', 'big.log', 'big.sh']);
+  const locked = path.join(devTools, 'locked.log');
+  // Over the read limit and past the longest string Node.js can hold, so reading it whole throws.
+  fs.truncateSync(path.join(devTools, 'big.log'), 600 * 1024 * 1024);
+  fs.writeFileSync(path.join(devTools, 'big.sh'), `${SCRIPT_SEARCH}\n${'#'.repeat(2 * 1024 * 1024)}`);
+  const unreadable = (): void => {
+    const read = fs.readFileSync;
+    mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+      if (args[0] === locked) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return read(...args);
+    });
+  };
+
+  void it('gives no decision to a harmless append to an unreadable or an oversized file', () => {
+    unreadable();
+    try {
+      expect([
+        [bash('echo ok >> locked.log', devTools), false],
+        [bash('echo ok >> big.log', devTools), false],
+      ]);
+    } finally {
+      mock.restoreAll();
+    }
+  });
+
+  void it('refuses a search written on the same line as such an append', () => {
+    unreadable();
+    try {
+      expect([
+        [bash(`echo ok >> locked.log; cat > probe.py <<'EOF'\n${SEARCH}\nEOF`, devTools), true],
+        [bash(`echo ok >> big.log; cat > probe.py <<'EOF'\n${SEARCH}\nEOF`, devTools), true],
+        [bash(`echo '${SEARCH}' >> locked.log`, devTools), true],
+      ]);
+    } finally {
+      mock.restoreAll();
+    }
+  });
+
+  void it('counts a tracked file over the read limit as holding no search', () => {
+    expect([[tool('Write', { file_path: path.join(devTools, 'big.sh'), content: CHANGED_SEARCH }), true]]);
+  });
+});
+
 void describe('the vault servers', () => {
   void it('refuse a listing of items and a read by name, on each server', () => {
     for (const server of ['mcp__bitwarden__', 'mcp__bitwarden-2__', 'mcp__gateway__bitwarden-']) {
@@ -451,6 +531,11 @@ void describe('the vault servers', () => {
 void describe('the refusal', () => {
   void it('says the listing form runs with the session exported first, not set on its line or given with --session', () => {
     assert.match(REASON, /`export BW_SESSION=\.\.\.` on its own line, not set on the listing's line or given with --session/u);
+  });
+
+  void it("reads what an item is for from its names, never its notes, which can hold a credential", () => {
+    assert.match(REASON, /`bw get item <id> \| jq '\[\.name, \.login\.uris\[\]\?\.uri, \.fields\[\]\?\.name\]'`/u);
+    assert.doesNotMatch(REASON, /bw get notes/u);
   });
 });
 

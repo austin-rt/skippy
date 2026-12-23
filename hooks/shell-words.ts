@@ -313,14 +313,24 @@ export function splitHeredocs(line: string): [string, string[]] {
   return [kept.join('\n'), bodies.map((body) => body.join('\n'))];
 }
 
+/** An end word for a restored heredoc that no line of its body is, so a heredoc restored inside it cannot end it. */
+function restoredEnd(body: string): string {
+  const lines = new Set(body.split('\n').map((line) => line.trim()));
+  let end = RESTORED_END;
+  while (lines.has(end)) end += '_';
+  return end;
+}
+
 /** The text with each <<HEREDOC<n> marker put back as a heredoc holding body n, so a command read again from it, such as
  * one inside a substitution, gets its body. */
 export function restoreHeredocs(text: string, bodies: readonly string[]): string {
   const lines: string[] = [];
   for (const line of text.split('\n')) {
     const found = [...line.matchAll(HEREDOC_MARKER)].map((m) => Number(m[1]));
-    lines.push(line.replaceAll(HEREDOC_MARKER, `<<'${RESTORED_END}'`));
-    for (const n of found) lines.push(bodies[n] ?? '', RESTORED_END);
+    const ends = found.map((n) => restoredEnd(bodies[n] ?? ''));
+    let k = 0;
+    lines.push(line.replaceAll(HEREDOC_MARKER, () => `<<'${String(ends[k++])}'`));
+    found.forEach((n, i) => lines.push(bodies[n] ?? '', String(ends[i])));
   }
   return lines.join('\n');
 }
