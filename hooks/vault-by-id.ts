@@ -8,7 +8,7 @@
 // against that mistake and is not a sandbox: Serena's edits to existing files, replace_content among them, are not
 // covered, nor a spelling the shared word reader (shell-words.ts) does not follow.
 import path from 'node:path';
-import { blankQuotes, BW_VALUE_OPTIONS, commandIndex, expanded, fullPath, inFolders, INTERPRETERS, positionals,
+import { blankQuotes, bodyText, BW_VALUE_OPTIONS, commandIndex, expanded, fullPath, inFolders, INTERPRETERS, positionals,
   restoreHeredocs, SHELLS, splitHeredocs, withoutRedirects, type Words } from './shell-words.ts';
 import { commandTargets, git } from './typescript-only.ts';
 import { covered, isObject, ITEM_OBJECTS, listed, output, patchFiles, scriptFile, serenaProject, settings, text, UUID,
@@ -96,7 +96,7 @@ function codeSearch(code: string): boolean {
 
 /** What a command writes from its own line: each heredoc's or here-string's body, and the words echo or printf print. */
 function writtenText(words: Words): string {
-  const bodies = words.flatMap((word, k) => (BODY.has(word) ? [String(words[k + 1])] : []));
+  const bodies = words.map((_word, k) => bodyText(words, k)).filter((body) => body !== undefined);
   const at = commandIndex(words, WORD_WRITERS);
   if (WORD_WRITERS.has(path.basename(words[at] ?? ''))) bodies.push(words.slice(at + 1).join(' '));
   return bodies.join('\n');

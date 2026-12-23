@@ -131,6 +131,18 @@ void describe('a search in Bash', () => {
     ]);
   });
 
+  void it('is refused in a here-string fed or piped to a shell, apart from its operator or joined to it', () => {
+    expect([
+      [bash(`bash <<< '${SEARCH}'`), true],
+      [bash(`zsh <<<"${SEARCH}"`), true],
+      [bash(`cat <<<'${SEARCH}' | bash`), true],
+    ]);
+  });
+
+  void it('runs where a here-string that names the search goes to a program that runs nothing', () => {
+    expect([[bash(`grep bw <<<'${SEARCH}'`), false]]);
+  });
+
   void it('runs a listing split with a backslash inside a heredoc fed to a shell', () => {
     expect([[bash("bash <<'EOF'\nbw list items --search x \\\n| jq -r '.[]|[.id,.name]|@tsv'\nEOF"), false]]);
   });

@@ -37,6 +37,8 @@ const HEREDOC = /(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/uy;
 const HEREDOC_MARKER = /<<HEREDOC(\d+)/gu;
 export const HEREDOC_WORD = /^<<HEREDOC(\d+)$/u;
 const OPERATOR = /(?<!<)<<(?!<)/gu;
+// A here-string's operator, with its text when they are one word.
+const HERE_STRING = /^\d*<<<([\s\S]+)?$/u;
 // A # that starts a word, which the line it sits on has blanked when quoted.
 const COMMENT = /(?:^|(?<=[\s;&|()]))#/u;
 const RESTORED_END = 'SKIPPY_HEREDOC_END';
@@ -337,8 +339,8 @@ export function restoreHeredocs(text: string, bodies: readonly string[]): string
 
 /** Each command of a line as its words, as the shell runs it: $NAME and ${NAME} hold what an earlier NAME=value in the
  * line gave them, on its own or after a declaration. The commands in a $(...) or backtick substitution outside single
- * quotes, an eval, a bash, sh or zsh -c string and a heredoc fed to a shell count as commands of the line. A heredoc fed
- * to anything else becomes the words << and its body, and is never read as commands. */
+ * quotes, an eval, a bash, sh or zsh -c string and a heredoc or here-string fed to a shell count as commands of the
+ * line. A heredoc fed to anything else becomes the words << and its body, and is never read as commands. */
 export const expanded = (line: string): Words[] => walk(line, 0, new Map(), { cwd: '', previous: '' }).commands.map(([words]) => words);
 
 /** Where a command's cd stands: the first word past the words that open a command, or -1 when it runs no cd. No runner
@@ -411,8 +413,8 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       continue;
     }
     if (depth < MAX_DEPTH && SHELLS.has(name)) {
-      const k = words.findIndex((w, n) => n > j && (SHELL_CODE_OPTION.test(w) || w === '<<'));
-      const code = k < 0 ? undefined : words[k + 1];
+      const k = words.findIndex((w, n) => n > j && (SHELL_CODE_OPTION.test(w) || w === '<<' || HERE_STRING.test(w)));
+      const code = k < 0 ? undefined : bodyText(words, k) ?? words[k + 1];
       if (code !== undefined) {
         out.push(...walk(code, depth + 1, values, scope).commands);
         continue;
@@ -423,6 +425,13 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
     if (cd >= 0 && !ticked) scope = { cwd: cdTarget(words.slice(cd + 1), scope), previous: scope.cwd };
   }
   return { commands: out, scope };
+}
+
+/** The text of the heredoc or here-string whose operator the word at k is, which a here-string's word can hold itself. */
+export function bodyText(words: Words, k: number): string | undefined {
+  if (words[k] === '<<') return words[k + 1];
+  const here = HERE_STRING.exec(String(words[k]));
+  return here ? here[1] ?? words[k + 1] : undefined;
 }
 
 /** Records NAME=value in values when the word is one, and says whether it was. */
