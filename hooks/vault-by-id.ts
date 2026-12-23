@@ -19,10 +19,14 @@ const VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '
 const PROSE = /\.(?:md|txt)$|^\/dev\/(?:null|stdout|stderr|tty|fd\/(?:[0-2]|-))$/iu;
 // Commands that write their own words.
 const WORD_WRITERS = new Set(['echo', 'printf']);
-// A search in code: the shell words, with bw's options, a line continuation or a written \n among them, or a list of
-// words such as ["bw", "list", "items"] or "bw", ["--session", s, "list", "items"].
-const CODE_SEARCH = new RegExp(String.raw`(?<=^|[^\w-]|\\[nt])bw(?:(?:\s|\\)+--?\w[\w-]*(?:(?:\s|\\)+(?!list\b)[^\s-]\S*)?)*`
-  + String.raw`(?:\s|\\)+list(?:\s|\\)+items\b|["']bw["'][^\n]{0,200}?["']list["']\s*,\s*["']items["']`, 'u');
+// A search in code, read word by word, so quotes, brackets, commas, options and line breaks between the words do not
+// hide it: bw, then list within LIST_REACH words, then items within ITEMS_REACH words. A written \n or \t is a break.
+const CODE_WORD = /[\w.$-]+/gu;
+const LIST_REACH = 8;
+const ITEMS_REACH = 4;
+// Programs that run code they are given, beside the shell word reader's interpreters.
+const CODE_RUNNERS = new Set([...INTERPRETERS, 'bun', 'deno', 'awk', 'gawk', 'php', 'tsx']);
+const VERSIONED = /^(?:python|node|ruby|perl|php)[\d.]+$/u;
 // A search value that runs nothing: no $( ) or backtick inside double quotes. A bare value holds no space, so no command.
 const VALUE = String.raw`(?:"(?:[^"\\$\x60]|\$(?!\())*"|'[^']*'|[^\s;&|'"<>()]+)`;
 const FILTER = String.raw`\s*\.\[\]\s*\|\s*\[\s*\.id\s*,\s*\.name\s*\]\s*\|\s*@tsv\s*`;
@@ -152,6 +156,18 @@ function bwWords(command: Words): Words | null {
 const withoutRedirects = (words: Words): Words =>
   words.filter((word, k) => !REDIRECT.test(word) && !REDIRECT_ALONE.test(words[k - 1] ?? ''));
 
+/** Whether code holds a vault search, as CODE_WORD reads it. */
+export function codeSearch(code: string): boolean {
+  const words = code.replaceAll(/\\[nt]/gu, ' ').match(CODE_WORD) ?? [];
+  const within = (from: number, reach: number, word: string): number =>
+    words.slice(from + 1, from + 1 + reach).indexOf(word) + from + 1;
+  return words.some((word, at) => {
+    if (word !== 'bw') return false;
+    const list = within(at, LIST_REACH, 'list');
+    return list > at && within(list, ITEMS_REACH, 'items') > list;
+  });
+}
+
 /** Whether a bw get's term names an item by a literal that is not its id. A term still holding a $ is left to run. */
 const byName = (term: string): boolean => !UUID.test(term) && !term.includes('$');
 
@@ -161,10 +177,11 @@ function commandRefused(words: Words): boolean {
   const [verb, object, term] = bwWords(words) ?? [];
   if (verb === 'list' && object === 'items') return true;
   if (verb === 'get' && object !== undefined && ITEM_OBJECTS.has(object) && term !== undefined && byName(term)) return true;
-  const at = commandIndex(words, INTERPRETERS);
+  const at = commandIndex(words, CODE_RUNNERS);
+  const runner = path.basename(words[at] ?? '');
   // Every word after the interpreter, so -c, -e, --eval, -p, -Ic and a heredoc's body are all read.
-  if (INTERPRETERS.has(path.basename(words[at] ?? '')) && CODE_SEARCH.test(words.slice(at + 1).join(' '))) return true;
-  return scriptTargets(words).some((file) => !PROSE.test(file)) && CODE_SEARCH.test(writtenText(words));
+  if ((CODE_RUNNERS.has(runner) || VERSIONED.test(runner)) && codeSearch(words.slice(at + 1).join(' '))) return true;
+  return scriptTargets(words).some((file) => !PROSE.test(file)) && codeSearch(writtenText(words));
 }
 
 /** The files a command writes: writtenFiles', and the target of a 1> or 1>>. */
@@ -208,13 +225,13 @@ function toolRefused(tool: string, input: Record<string, unknown>, cwd: string):
     return [false, true].some((quoted) => {
       const joined = joinContinuations(line, quoted).replaceAll(DUPLICATE, '$1/dev/fd/$3').replaceAll(TO_FILE, '$1');
       // A group or loop whose output goes on carries what its commands print, a search echoed into a script included.
-      if (compoundTakesOutput(splitHeredocs(joined)[0]) && CODE_SEARCH.test(joined)) return true;
+      if (compoundTakesOutput(splitHeredocs(joined)[0]) && codeSearch(joined)) return true;
       return expanded(withoutListings(joined)).some(commandRefused);
     });
   }
   if (tool === 'Write') {
     const file = path.resolve(cwd, text(input['file_path']));
-    return !PROSE.test(file) && CODE_SEARCH.test(text(input['content'])) && acmeRepository(existingFolder(file)) === null;
+    return !PROSE.test(file) && codeSearch(text(input['content'])) && acmeRepository(existingFolder(file)) === null;
   }
   const verb = VAULT_TOOL.exec(tool)?.[1];
   if (verb === 'list') return text(input['type']) === 'items';

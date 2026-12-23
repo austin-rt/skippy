@@ -178,6 +178,9 @@ void describe('a search in code', () => {
       [bash(`python3 -c 'import os; os.system("bw list \\\n items")'`), true],
       [bash(`node --eval 'require("child_process").execFileSync("bw", ["list", "items", "--search", q])'`), true],
       [bash(`python3 -I -c 'import os; os.system("${SEARCH}")'`), true],
+      [bash(`python3.12 -c 'import os; os.system("bw list --search x items")'`), true],
+      [bash(`awk 'BEGIN { system("bw --session=s \\"$(cat f)\\" list items") }'`), true],
+      [bash('cat > probe.py <<\'EOF\'\nsubprocess.check_output([\n    "bw",\n    "list",\n    "items",\n])\nEOF'), true],
       [bash(`cat > probe.sh <<'EOF'\nT=$(bw --session "$S" list items --search x | jq -r '.[0].login.password')\nEOF`), true],
       [bash(`(echo '${SEARCH}') > probe.sh`), true],
     ]);
@@ -203,6 +206,8 @@ void describe('a search in code', () => {
       [bash(`cat > probe.ts <<'EOF'\nconsole.log(1)\nEOF`), false],
       [bash("python3 -c 'print(1)'"), false],
       [bash(`node -e 'console.log("bw", "is the vault cli")'`), false],
+      [bash(`node -e 'console.log("bw is the vault cli, and a list of its commands names items")'`), false],
+      [bash(`node -e 'console.log("bw is the vault cli this team signs in to for its work, and these are list items")'`), false],
       [bash(`echo "("; ${LISTING}`), false],
     ]);
   });
