@@ -63,7 +63,14 @@ void describe('a search in Bash', () => {
       [bash('bw list items --search "$(bw list items >&2)" | jq -r \'.[]|[.id,.name]|@tsv\''), true],
       [bash('bw \\\nlist items'), true],
       [bash(`for s in a; do ${LISTING}; done </dev/null 2>&1 | head -1`), true],
+      [bash(`for s in a; do ${LISTING}; done < <(echo a) 2>"e.log" | head -1`), true],
       [bash(`for s in a; do ${LISTING}; done > ids.tsv`), true],
+      [bash(`for s in a; do ${LISTING}; done &> ids.tsv`), true],
+      [bash(`(cd /; ${LISTING} || true) | head -1`), true],
+      [bash(`(true; ${LISTING} || echo x) > ids.tsv`), true],
+      [bash('# a note \\\nbw list items'), true],
+      [bash('echo a\\\\\nbw list items'), true],
+      [bash('\\\nbw list items'), true],
       [bash('bw --session abc list items --search x'), true],
       [bash(`bash -c "${SEARCH}"`), true],
       [bash(`eval '${SEARCH}'`), true],
@@ -79,7 +86,10 @@ void describe('a search in Bash', () => {
       [bash(`for s in a b; do ${LISTING}; done`), false],
       [bash(`if true; then ${LISTING}; fi`), false],
       [bash(`for s in a; do ${LISTING}; done 2>/dev/null`), false],
+      [bash(`for s in a; do ${LISTING}; done >&2`), false],
       [bash(`echo \${HOME} | wc -c; ${LISTING}`), false],
+      [bash(`x=$(date) | cat; ${LISTING}`), false],
+      [bash('bw \\\n  list items --search a \\\n  | jq -r \'.[]|[.id,.name]|@tsv\''), false],
       [bash(`# it's a listing\n${LISTING}`), false],
       [bash(`echo '\`'; ${LISTING}`), false],
       [bash(`cat > n.md <<'EOF'\nit's\nEOF\n${LISTING}`), false],
@@ -95,6 +105,7 @@ void describe('a read by name in Bash', () => {
       [bash('bw get item 00000001'), true],
       [bash('N="a name"; bw get item "$N"'), true],
       [bash('bw get notes -- "a name"'), true],
+      [bash('echo hi # a note \\\nbw get password "a name"'), true],
     ]);
   });
 
@@ -120,6 +131,7 @@ void describe('a search in code', () => {
       [bash(`node <<'EOF'\nrequire('child_process').execSync('${SEARCH}')\nEOF`), true],
       [bash(`tee probe.ts <<'EOF'\nexecSync('${SEARCH}')\nEOF`), true],
       [bash(`echo 'T=$(${SEARCH} | jq -r .[0].login.password)' > probe.sh`), true],
+      [bash(`printf '%s' '${SEARCH}' > probe.sh`), true],
     ]);
   });
 
@@ -128,7 +140,10 @@ void describe('a search in code', () => {
       [bash(`gh issue comment 5 --body "${SEARCH}"`), false],
       [bash(`git commit -m "Stop running ${SEARCH}"`), false],
       [bash(`cat > notes.md <<'EOF'\n${SEARCH}\nEOF`), false],
-      [bash(`grep -rn "${SEARCH}" .`), false],
+      [bash(`grep -rn "${SEARCH}" . > hits.json`), false],
+      [bash(`echo '${SEARCH}' > /dev/null`), false],
+      [bash(`echo '${SEARCH}' > notes.txt`), false],
+      [bash('env > env.json'), false],
       [bash(`cat <<'EOF'\n${SEARCH}\nEOF`), false],
       [bash(`cat > probe.ts <<'EOF'\nconsole.log(1)\nEOF`), false],
       [bash("python3 -c 'print(1)'"), false],

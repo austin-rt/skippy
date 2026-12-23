@@ -5,7 +5,8 @@
 // the vault MCP servers. The one search it lets run prints only ids and names, for a use credentials.md has no row for.
 import fs from 'node:fs';
 import path from 'node:path';
-import { blankQuotes, commandIndex, expanded, inlineCode, INTERPRETERS, restoreHeredocs, splitHeredocs, writtenFiles, type Words } from './shell-words.ts';
+import { blankQuotes, commandIndex, expanded, inlineCode, INTERPRETERS, restoreHeredocs, splitHeredocs, SUBSTITUTION, writtenFiles,
+  type Words } from './shell-words.ts';
 import { covered, acmeRepository, output, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
@@ -14,20 +15,26 @@ export const ITEM_OBJECTS = new Set(['item', 'username', 'password', 'uri', 'tot
 // bw's options that take the next word as their value (bw --help, bw list --help, bw get --help).
 const VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '--collectionid', '--organizationid', '--itemid',
   '--output']);
-// Files whose words are prose, never run.
-const PROSE = /\.(?:md|txt)$/iu;
+// Files whose words are prose, never run, and the devices under /dev.
+const PROSE = /\.(?:md|txt)$|^\/dev\//iu;
+// Commands that write their own words.
+const WORD_WRITERS = new Set(['echo', 'printf']);
 // A search in code: the shell words, or a list of words such as ["bw", "list", "items"].
 const CODE_SEARCH = /\bbw\s+list\s+items\b|["']bw["']\s*,\s*["']list["']\s*,\s*["']items["']/u;
 // A search value that runs nothing: no $( ) or backtick inside double quotes. A bare value holds no space, so no command.
 const VALUE = String.raw`(?:"(?:[^"\\$\x60]|\$(?!\())*"|'[^']*'|[^\s;&|'"<>()]+)`;
 const FILTER = String.raw`\s*\.\[\]\s*\|\s*\[\s*\.id\s*,\s*\.name\s*\]\s*\|\s*@tsv\s*`;
+// A blank inside the listing form: a space, a tab or a line continuation.
+const BLANK = String.raw`(?:[ \t]|\\\n)`;
 // The one listing form, as a whole command: after the line's start, ; & && || a newline, do, then or else, and before
 // the end, ; & && || or a newline. More piping, or a $( ) or ( ) around it, is not the listing form.
-const LISTING = new RegExp(String.raw`(?<=^|[;&\n]|\|\||\b(?:do|then|else)\s)[ \t]*bw[ \t]+list[ \t]+items[ \t]+--(?:search|url)(?:[ \t]+|=)${VALUE}`
-  + String.raw`(?:[ \t]+2>\/dev\/null)?[ \t]*\|\s*jq[ \t]+-r[ \t]+(?:'${FILTER}'|"${FILTER}")[ \t]*(?=$|[;&\n]|\|\|)`, 'gu');
-// A loop, condition, group or subshell whose output is piped on or redirected, past its input and stderr redirects,
-// which takes the listing's output with it. A } or ) that closes ${ } or $( ) is not one.
-const PIPED_COMPOUND = /(?:\b(?:done|fi|esac)|(?<=^|[\s;&])[})])[ \t]*(?:(?:\d*<|2>>?)[ \t]*\S+[ \t]*)*(?:\|(?!\|)|[013-9]?>|&>)/u;
+const LISTING = new RegExp(String.raw`(?<=^|[;&\n]|\|\||\b(?:do|then|else)\s)${BLANK}*bw${BLANK}+list${BLANK}+items${BLANK}+--(?:search|url)`
+  + String.raw`(?:${BLANK}+|=)${VALUE}(?:${BLANK}+2>\/dev\/null)?${BLANK}*\|\s*jq${BLANK}+-r${BLANK}+(?:'${FILTER}'|"${FILTER}")${BLANK}*`
+  + String.raw`(?=$|[;&\n]|\|\|)`, 'gu');
+// A loop, condition, group or subshell whose output a pipe or a stdout redirect later in its command takes, and with it
+// the listing's. Read with ${ } and $( ) blanked, so their } and ) close nothing. 2> and 2>&1 move stderr only.
+const PIPED_COMPOUND = /(?:\b(?:done|fi|esac)|[})])(?:[^;&|\n]|(?<=>)&|&(?=>))*?(?:\|(?!\|)|(?<![2<>])>(?!&2))/u;
+const PARAMETER = /\$\{[^}]*\}/gu;
 const VAULT_TOOL = /^mcp__(?:bitwarden(?:-\d+)?__|[\w-]+__bitwarden-)(list|get)$/u;
 
 export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this call: it takes a credential from a vault search or by name. '
@@ -36,11 +43,12 @@ export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this ca
   + "row covers the use, list ids and names with `bw list items --search <service> | jq -r '.[]|[.id,.name]|@tsv'`, read "
   + 'what an item is for with `bw get notes <id>`, and add its row to credentials.md in a pull request.';
 
-/** The line with its continuations joined and each listing form blanked to a no-op, where it is a whole command no
- * substitution, quote or pipe takes the output of. A heredoc body or a comment holds no listing form. */
+/** The line with each listing form blanked to a no-op, where it is a whole command no substitution, quote, pipe or
+ * redirect takes the output of. A heredoc body or a comment holds no listing form. */
 export function withoutListings(line: string): string {
-  const [kept, bodies] = splitHeredocs(line.replaceAll('\\\n', ''));
-  if (PIPED_COMPOUND.test(blankQuotes(kept, true)[0])) return restoreHeredocs(kept, bodies);
+  const [kept, bodies] = splitHeredocs(line);
+  const outer = blankQuotes(kept, true)[0].replaceAll(PARAMETER, ' ').replaceAll(SUBSTITUTION, ' ');
+  if (PIPED_COMPOUND.test(outer)) return line;
   const blanked = kept.replaceAll(LISTING, (match, at: number) => {
     const [before, open] = blankQuotes(kept.slice(0, at));
     return open.length > 0 || before.split('`').length % 2 === 0 ? match : ' :';
@@ -49,7 +57,9 @@ export function withoutListings(line: string): string {
 }
 
 /** The positional words after bw, its options and their values left out. */
-function bwWords(words: Words): Words | null {
+function bwWords(command: Words): Words | null {
+  // A line continuation leaves its newline at the start of the next word.
+  const words = command.map((word) => word.replace(/^\n+/u, ''));
   const at = commandIndex(words, new Set(['bw']));
   if (path.basename(words[at] ?? '') !== 'bw') return null;
   const found: Words = [];
@@ -75,7 +85,15 @@ function commandRefused(words: Words): boolean {
   if (verb === 'get' && object !== undefined && ITEM_OBJECTS.has(object) && term !== undefined && byName(term)) return true;
   const at = commandIndex(words, INTERPRETERS);
   if (INTERPRETERS.has(path.basename(words[at] ?? '')) && CODE_SEARCH.test(inlineCode(words.slice(at + 1)))) return true;
-  return writtenFiles(words).some((file) => !PROSE.test(file)) && CODE_SEARCH.test(words.join(' '));
+  return writtenFiles(words).some((file) => !PROSE.test(file)) && CODE_SEARCH.test(writtenText(words));
+}
+
+/** What a command writes from its own line: a heredoc's body, or the words echo or printf print. */
+function writtenText(words: Words): string {
+  const heredoc = words.indexOf('<<');
+  if (heredoc >= 0) return String(words[heredoc + 1]);
+  const at = commandIndex(words, WORD_WRITERS);
+  return WORD_WRITERS.has(path.basename(words[at] ?? '')) ? words.slice(at + 1).join(' ') : '';
 }
 
 /** The nearest folder of a path that exists, which git can run in. */
