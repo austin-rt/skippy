@@ -153,23 +153,33 @@ void describe('a search in code', () => {
 void describe('a script a file tool writes', () => {
   const other = checkout('tools');
   const workspace = checkout('workspace');
+  // A worktree of the workspace checkout, as an engineer's session works in.
+  spawnSync('git', ['-C', workspace, '-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'start']);
+  const worktree = path.join(base, `worktree-${String(Math.random()).slice(2, 8)}`);
+  spawnSync('git', ['-C', workspace, 'worktree', 'add', '-q', worktree]);
   const content = `import json, subprocess\n${FIRST_CASE}`;
 
-  void it('is refused anywhere but the workspace checkout, through Write, Edit and MultiEdit', () => {
+  void it('is refused anywhere but plugin/ of the workspace checkout, through Write, Edit and MultiEdit', () => {
     expect([
+      [tool('Write', { file_path: path.join(workspace, 'common.py'), content }), true],
+      [tool('Write', { file_path: path.join(workspace, 'scratch', 'common.py'), content }), true],
+      [tool('Write', { file_path: path.join(workspace, 'plugin-copy', 'common.py'), content }), true],
+      [tool('Write', { file_path: path.join(worktree, 'common.py'), content }), true],
       [tool('Write', { file_path: path.join(outside, 'common.py'), content }), true],
       [tool('Write', { file_path: path.join(outside, 'new', 'common.py'), content }), true],
       [tool('Write', { file_path: path.join(other, 'common.py'), content }), true],
+      [tool('Write', { file_path: path.join(other, 'plugin', 'common.py'), content }), true],
       [tool('Edit', { file_path: path.join(other, 'common.py'), old_string: 'pass', new_string: FIRST_CASE }), true],
       [tool('MultiEdit', { file_path: path.join(other, 'common.py'), edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'pass', new_string: FIRST_CASE }, 'x'] }), true],
     ]);
   });
 
-  void it('runs in the workspace checkout, as prose, or without the search', () => {
+  void it('runs in plugin/ of the workspace checkout or a worktree of it, as prose, or without the search', () => {
     expect([
-      [tool('Write', { file_path: path.join(workspace, 'plugin', 'probe.ts'), content }), false],
-      [tool('Edit', { file_path: path.join(workspace, 'probe.ts'), old_string: 'a', new_string: FIRST_CASE }), false],
-      [tool('MultiEdit', { file_path: path.join(workspace, 'probe.ts'), edits: [{ old_string: 'a', new_string: FIRST_CASE }] }), false],
+      [tool('Write', { file_path: path.join(workspace, 'plugin', 'tests', 'x.test.ts'), content }), false],
+      [tool('Edit', { file_path: path.join(workspace, 'plugin', 'hooks', 'probe.ts'), old_string: 'a', new_string: FIRST_CASE }), false],
+      [tool('MultiEdit', { file_path: path.join(workspace, 'plugin', 'probe.ts'), edits: [{ old_string: 'a', new_string: FIRST_CASE }] }), false],
+      [tool('Write', { file_path: path.join(worktree, 'plugin', 'tests', 'x.test.ts'), content }), false],
       [tool('Write', { file_path: path.join(other, 'notes.md'), content }), false],
       [tool('Edit', { file_path: path.join(other, 'notes.md'), old_string: 'a', new_string: FIRST_CASE }), false],
       [tool('MultiEdit', { file_path: path.join(other, 'notes.md'), edits: [{ old_string: 'a', new_string: FIRST_CASE }] }), false],

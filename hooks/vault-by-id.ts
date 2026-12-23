@@ -4,6 +4,7 @@
 // in a script a command or a file tool writes, and through the vault MCP servers. The one search it lets run prints only
 // ids and names, for a use credentials.md has no row for. It guards against that mistake and is not a sandbox: a
 // spelling the shared word reader (shell-words.ts) does not follow is out of its scope.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { blankQuotes, commandIndex, expanded, INTERPRETERS, writtenFiles, type Words } from './shell-words.ts';
@@ -39,8 +40,9 @@ const REDIRECT = /^\d*[<>]/u;
 const REDIRECT_ALONE = /^\d*>>?$/u;
 const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit']);
 const VAULT_TOOL = /^mcp__(?:bitwarden(?:-\d+)?__|[\w-]+__bitwarden-)(list|get)$/u;
-// The hook's own source and tests hold the words it refuses.
+// The hook's own source and tests, under plugin/ of this repository, hold the words it refuses.
 const OWN_REPOSITORY = 'acme/workspace';
+const OWN_FOLDER = 'plugin';
 
 export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this call: it takes a credential from a vault search or by name. '
   + "A vault search also matches an item's notes, addresses and username, so its first result is often another service's "
@@ -111,6 +113,15 @@ function existingFolder(file: string): string {
   return folder;
 }
 
+/** Whether a file is under plugin/ of an acme/workspace checkout or a worktree of one, read through its real path. */
+function ownPluginFile(file: string): boolean {
+  const folder = existingFolder(file);
+  if (acmeRepository(folder) !== OWN_REPOSITORY) return false;
+  const top = spawnSync('git', ['-C', folder, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout.trim();
+  const real = path.join(fs.realpathSync(folder), path.relative(folder, file));
+  return real.startsWith(path.join(top, OWN_FOLDER) + path.sep);
+}
+
 /** The text a file tool writes: Write's content, Edit's new_string, or each MultiEdit edit's new_string. */
 function newText(input: Record<string, unknown>): string {
   const edits = Array.isArray(input['edits']) ? input['edits'].filter(isObject) : [input];
@@ -121,7 +132,7 @@ function toolRefused(tool: string, input: Record<string, unknown>, cwd: string):
   if (tool === 'Bash') return expanded(withoutListings(text(input['command']).replaceAll('\\\n', ''))).some(commandRefused);
   if (FILE_TOOLS.has(tool)) {
     const file = path.resolve(cwd, text(input['file_path']));
-    return !PROSE.test(file) && codeSearch(newText(input)) && acmeRepository(existingFolder(file)) !== OWN_REPOSITORY;
+    return !PROSE.test(file) && codeSearch(newText(input)) && !ownPluginFile(file);
   }
   const verb = VAULT_TOOL.exec(tool)?.[1];
   if (verb === 'list') return text(input['type']) === 'items';
