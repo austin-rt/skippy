@@ -128,6 +128,8 @@ void describe('a read by name in Bash', () => {
       [bash('> out.txt bw get password "a name"'), true],
       [bash('sh -c \'bw \\\n get password "a name"\''), true],
       [bash('bw 2>&1 get password "a name"'), true],
+      [bash('bw 2>&"-" list items'), true],
+      [bash("bw <& '-' get password 'a name'"), true],
     ]);
   });
 
