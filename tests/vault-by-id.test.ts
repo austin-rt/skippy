@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import { decide as runAll } from '../hooks/run.ts';
+import { decide, reason } from '../hooks/vault-by-id.ts';
+import type { HookInput } from '../hooks/lib.ts';
+
+const REASON = reason();
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-vault-')));
+fs.writeFileSync(path.join(base, '.agent-workspace'), '');
+const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-vault-out-')));
+after(() => {
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+const ID = '00000003-0000-4000-8000-000000000000';
+const LISTING = "bw list items --search a | jq -r '.[]|[.id,.name]|@tsv'";
+const SEARCH = 'bw list items --search x';
+
+const bash = (command: string, cwd = base): HookInput => ({ tool_name: 'Bash', tool_input: { command }, cwd });
+const tool = (name: string, input: Record<string, unknown>, cwd = base): HookInput => ({ tool_name: name, tool_input: input, cwd });
+const decision = (data: HookInput): string | undefined => decide(data)?.hookSpecificOutput.permissionDecision;
+
+/** Each call with whether it must be refused. */
+function expect(cases: [HookInput, boolean][]): void {
+  const wrong = cases.filter(([data, refused]) => (decision(data) === 'deny') !== refused);
+  assert.deepEqual(wrong.map(([data]) => data.tool_input), []);
+}
+
+void describe('the two searches that read the wrong item, through run.ts', () => {
+  void it('refuses a script written by heredoc that takes the first search result', () => {
+    const script = "cat > common.py <<'EOF'\nimport json, subprocess\n"
+      + 'def secret(q):\n    return json.loads(subprocess.check_output(["bw","list","items","--search",q]))[0]["login"]["password"]\nEOF';
+    assert.equal(runAll(bash(script))?.hookSpecificOutput.permissionDecisionReason, REASON);
+  });
+
+  void it("refuses a search whose first result's password is taken", () => {
+    const line = 'T=$(bw list items --search "Desk API access token" | jq -r \'.[0].login.password\')';
+    assert.equal(runAll(bash(line))?.hookSpecificOutput.permissionDecisionReason, REASON);
+  });
+});
+
+void describe('a search in Bash', () => {
+  void it('is refused alone, with a filter that takes a result, captured, piped on, or behind options', () => {
+    expect([
+      [bash('bw list items'), true],
+      [bash(`${SEARCH} | jq '.[0].id'`), true],
+      [bash(`${SEARCH} | jq '.[]|select(.name=="x")'`), true],
+      [bash(`ID=$(${LISTING})`), true],
+      [bash(`ID=\`${LISTING}\``), true],
+      [bash(`${LISTING} | head -1`), true],
+      [bash(`${LISTING} > ids.tsv`), true],
+      [bash(`{ ${LISTING}; } | head -1`), true],
+      [bash(`for s in a b; do ${LISTING}; done | head -1`), true],
+      [bash(`echo "$(${LISTING})"`), true],
+      [bash(`ID=$(true; ${LISTING}; )`), true],
+      [bash(`ID=\`true; ${LISTING};\``), true],
+      [bash('bw --session abc list items --search x'), true],
+      [bash(`bash -c "${SEARCH}"`), true],
+      [bash(`eval '${SEARCH}'`), true],
+    ]);
+  });
+
+  void it('runs in the listing form, alone or as a whole command of the line', () => {
+    expect([
+      [bash(LISTING), false],
+      [bash('bw list items --url app.example.com | jq -r ".[]|[.id,.name]|@tsv"'), false],
+      [bash('bw list items --search=a 2>/dev/null | jq -r \' .[] | [ .id , .name ] | @tsv \''), false],
+      [bash(`bw sync && ${LISTING}; echo done`), false],
+      [bash(`for s in a b; do ${LISTING}; done`), false],
+      [bash(`if true; then ${LISTING}; fi`), false],
+    ]);
+  });
+});
+
+void describe('a read by name in Bash', () => {
+  void it('is refused for a name, a short id or a variable set to a name in the line', () => {
+    expect([
+      [bash('bw get password "dev: desk app administrator"'), true],
+      [bash('bw get item 00000001'), true],
+      [bash('N="a name"; bw get item "$N"'), true],
+      [bash('bw get notes -- "a name"'), true],
+    ]);
+  });
+
+  void it('runs by full id, by a variable it cannot see, and for what is not an item', () => {
+    expect([
+      [bash(`bw get item ${ID}`), false],
+      [bash('bw get item "$ID"'), false],
+      [bash('bw get template item'), false],
+      [bash(`bw get attachment x --itemid ${ID}`), false],
+      [bash('bw get item'), false],
+      [bash('bw status'), false],
+      [bash('bw sync'), false],
+      [bash('bw list folders'), false],
+      [bash('env FOO=1'), false],
+    ]);
+  });
+});
+
+void describe('a search in code', () => {
+  void it('is refused in code an interpreter runs, and in a script a heredoc writes', () => {
+    expect([
+      [bash(`python3 -c 'import subprocess; subprocess.run(["bw", "list", "items"])'`), true],
+      [bash(`node <<'EOF'\nrequire('child_process').execSync('${SEARCH}')\nEOF`), true],
+      [bash(`tee probe.ts <<'EOF'\nexecSync('${SEARCH}')\nEOF`), true],
+    ]);
+  });
+
+  void it('runs where the words only mention it: a comment, a commit, prose, a grep, or code that does not search', () => {
+    expect([
+      [bash(`gh issue comment 5 --body "${SEARCH}"`), false],
+      [bash(`git commit -m "Stop running ${SEARCH}"`), false],
+      [bash(`cat > notes.md <<'EOF'\n${SEARCH}\nEOF`), false],
+      [bash(`grep -rn "${SEARCH}" .`), false],
+      [bash(`cat <<'EOF'\n${SEARCH}\nEOF`), false],
+      [bash(`cat > probe.ts <<'EOF'\nconsole.log(1)\nEOF`), false],
+      [bash("python3 -c 'print(1)'"), false],
+    ]);
+  });
+});
+
+void describe('a script the Write tool writes', () => {
+  const checkout = fs.mkdtempSync(path.join(base, 'checkout-'));
+  spawnSync('git', ['-C', checkout, 'init', '-q']);
+  spawnSync('git', ['-C', checkout, 'remote', 'add', 'origin', 'git@github.com:acme/tools.git']);
+  const content = `subprocess.run(["bw", "list", "items", "--search", q])`;
+
+  void it('is refused outside an acme checkout, in a folder that does not exist yet too', () => {
+    expect([
+      [tool('Write', { file_path: path.join(outside, 'probe.py'), content }), true],
+      [tool('Write', { file_path: path.join(outside, 'new', 'probe.py'), content }), true],
+    ]);
+  });
+
+  void it('runs in an acme checkout, as prose, or without the search', () => {
+    expect([
+      [tool('Write', { file_path: path.join(checkout, 'set-secrets.py'), content }), false],
+      [tool('Write', { file_path: path.join(outside, 'notes.md'), content }), false],
+      [tool('Write', { file_path: path.join(outside, 'probe.py'), content: 'print(1)' }), false],
+    ]);
+  });
+});
+
+void describe('the vault servers', () => {
+  void it('refuse a listing of items and a read by name, on each server', () => {
+    for (const server of ['mcp__bitwarden__', 'mcp__bitwarden-2__', 'mcp__gateway__bitwarden-']) {
+      expect([
+        [tool(`${server}list`, { type: 'items', search: 'x' }), true],
+        [tool(`${server}get`, { object: 'password', id: 'Desk app API access token' }), true],
+        [tool(`${server}list`, { type: 'folders' }), false],
+        [tool(`${server}get`, { object: 'password', id: ID }), false],
+        [tool(`${server}get`, { object: 'folder', id: 'x' }), false],
+      ]);
+    }
+  });
+});
+
+void describe('scope', () => {
+  void it('gives no decision outside an acme workspace', () => {
+    assert.equal(decide(bash('bw list items', outside)), null);
+  });
+
+  void it('reads a call that names no tool or input as one it does not check', () => {
+    assert.equal(decide({ cwd: base }), null);
+  });
+
+  void it('reads a call that names no folder from the process folder', () => {
+    const before = process.cwd();
+    process.chdir(base);
+    const result = decision({ tool_name: 'Bash', tool_input: { command: 'bw list items' } });
+    process.chdir(before);
+    assert.equal(result, 'deny');
+  });
+});

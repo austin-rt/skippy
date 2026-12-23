@@ -1,0 +1,101 @@
+// PreToolUse guard: a credential comes out of the Bitwarden vault by the id the team's credentials file gives for its use. A vault search also
+// matches an item's notes, addresses and username, and does not put the exact name first, so its first result is often
+// another service's credential. This hook refuses a search whose answer a call could take a secret or an id from, and a
+// read by name, in Bash, in the code an interpreter runs or a script a command or the Write tool writes, and through
+// the vault MCP servers. The one search it lets run prints only ids and names, for a use credentials.md has no row for.
+import fs from 'node:fs';
+import path from 'node:path';
+import { blankQuotes, commandIndex, expanded, inlineCode, INTERPRETERS, writtenFiles, type Words } from './shell-words.ts';
+import { covered, acmeRepository, output, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+
+const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
+// The bw get objects that hand out an item's secret or what it is for.
+export const ITEM_OBJECTS = new Set(['item', 'username', 'password', 'uri', 'totp', 'notes', 'exposed']);
+// bw's options that take the next word as their value (bw --help, bw list --help, bw get --help).
+const VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '--collectionid', '--organizationid', '--itemid',
+  '--output']);
+// Files whose words are prose, never run.
+const PROSE = /\.(?:md|txt)$/iu;
+// A search in code: the shell words, or a list of words such as ["bw", "list", "items"].
+const CODE_SEARCH = /\bbw\s+list\s+items\b|["']bw["']\s*,\s*["']list["']\s*,\s*["']items["']/u;
+const VALUE = String.raw`(?:"[^"]*"|'[^']*'|[^\s;&|'"<>()]+)`;
+const FILTER = String.raw`\s*\.\[\]\s*\|\s*\[\s*\.id\s*,\s*\.name\s*\]\s*\|\s*@tsv\s*`;
+// The one listing form, as a whole command: after the line's start, ; & && || a newline, do, then or else, and before
+// the end, ; & && || or a newline. More piping, or a $( ) or ( ) around it, is not the listing form.
+const LISTING = new RegExp(String.raw`(?<=^|[;&\n]|\|\||\b(?:do|then|else)\s)[ \t]*bw[ \t]+list[ \t]+items[ \t]+--(?:search|url)(?:[ \t]+|=)${VALUE}`
+  + String.raw`(?:[ \t]+2>\/dev\/null)?[ \t]*\|[ \t]*jq[ \t]+-r[ \t]+(?:'${FILTER}'|"${FILTER}")[ \t]*(?=$|[;&\n]|\|\|)`, 'gu');
+// A loop, condition, group or subshell whose output is piped on, which takes the listing's output with it.
+const PIPED_COMPOUND = /(?:\b(?:done|fi|esac)|[})])[ \t]*(?:\d*>>?&?\S+[ \t]*)*\|(?!\|)/u;
+const VAULT_TOOL = /^mcp__(?:bitwarden(?:-\d+)?__|[\w-]+__bitwarden-)(list|get)$/u;
+
+export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this call: it takes a credential from a vault search or by name. '
+  + "A vault search also matches an item's notes, addresses and username, so its first result is often another service's "
+  + 'credential. Take the item ' + settings.credentials + ' names for the use and environment, by its id: `bw get item <id>`. When no '
+  + "row covers the use, list ids and names with `bw list items --search <service> | jq -r '.[]|[.id,.name]|@tsv'`, read "
+  + 'what an item is for with `bw get notes <id>`, and add its row to credentials.md in a pull request.';
+
+/** The line with each listing form blanked to a no-op, where it is a whole command no substitution, quote or pipe
+ * takes the output of. */
+export function withoutListings(line: string): string {
+  if (PIPED_COMPOUND.test(blankQuotes(line, true)[0])) return line;
+  return line.replaceAll(LISTING, (match, at: number) => {
+    const before = line.slice(0, at);
+    const enclosed = blankQuotes(before)[1].length > 0 || before.split('`').length % 2 === 0;
+    return enclosed ? match : ' :';
+  });
+}
+
+/** The positional words after bw, its options and their values left out. */
+function bwWords(words: Words): Words | null {
+  const at = commandIndex(words, new Set(['bw']));
+  if (path.basename(words[at] ?? '') !== 'bw') return null;
+  const found: Words = [];
+  const args = words.slice(at + 1);
+  for (let i = 0; i < args.length; i += 1) {
+    const word = String(args[i]);
+    if (word === '--') return [...found, ...args.slice(i + 1)];
+    if (word.startsWith('-')) {
+      if (VALUE_OPTIONS.has(word)) i += 1;
+    } else found.push(word);
+  }
+  return found;
+}
+
+/** Whether a bw get's term names an item by a literal that is not its id. A term still holding a $ is left to run. */
+const byName = (term: string): boolean => !UUID.test(term) && !term.includes('$');
+
+/** Whether one command of a line searches the vault or reads an item by name, itself or in code it runs or writes. */
+function commandRefused(words: Words): boolean {
+  const [verb, object, term] = bwWords(words) ?? [];
+  if (verb === 'list' && object === 'items') return true;
+  if (verb === 'get' && object !== undefined && ITEM_OBJECTS.has(object) && term !== undefined && byName(term)) return true;
+  const at = commandIndex(words, INTERPRETERS);
+  if (INTERPRETERS.has(path.basename(words[at] ?? '')) && CODE_SEARCH.test(inlineCode(words.slice(at + 1)))) return true;
+  const heredoc = words.indexOf('<<');
+  const body = heredoc < 0 ? '' : String(words[heredoc + 1]);
+  return writtenFiles(words).some((file) => !PROSE.test(file)) && CODE_SEARCH.test(body);
+}
+
+/** The nearest folder of a path that exists, which git can run in. */
+function existingFolder(file: string): string {
+  let folder = path.dirname(file);
+  while (!fs.existsSync(folder)) folder = path.dirname(folder);
+  return folder;
+}
+
+function toolRefused(tool: string, input: Record<string, unknown>, cwd: string): boolean {
+  if (tool === 'Bash') return expanded(withoutListings(text(input['command']))).some(commandRefused);
+  if (tool === 'Write') {
+    const file = path.resolve(cwd, text(input['file_path']));
+    return !PROSE.test(file) && CODE_SEARCH.test(text(input['content'])) && acmeRepository(existingFolder(file)) === null;
+  }
+  const verb = VAULT_TOOL.exec(tool)?.[1];
+  if (verb === 'list') return text(input['type']) === 'items';
+  return verb === 'get' && ITEM_OBJECTS.has(text(input['object'])) && !UUID.test(text(input['id']));
+}
+
+export function decide(data: HookInput): PreToolUseOutput | null {
+  if (!covered(data, false)) return null;
+  const refused = toolRefused(data.tool_name ?? '', data.tool_input ?? {}, data.cwd ?? process.cwd());
+  return refused ? output('deny', reason()) : null;
+}
