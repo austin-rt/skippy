@@ -3,10 +3,10 @@
 // another service's credential. This hook refuses a search and a read by name in a shell command and through the vault
 // MCP servers. It refuses a search too in the code an interpreter runs, in a script a command, a file tool, a Codex
 // patch or Serena's create_text_file writes, unless the file is prose or git tracks it in a listed repository and the
-// text replaced already held a search, and in text cat, tee, echo or printf sends with a shell or code runner on its line. The one search it lets run prints only ids and names,
-// for a use credentials.md has no row for. It guards against that mistake and is not a sandbox: Serena's edits to
-// existing files, replace_content among them, are not covered, nor a spelling the shared word reader (shell-words.ts)
-// does not follow.
+// text replaced already held a search, and in text cat, tee, echo or printf sends with a shell or code runner on its
+// line. The one search it lets run prints only ids and names, for a use credentials.md has no row for. It guards
+// against that mistake and is not a sandbox: Serena's edits to existing files, replace_content among them, are not
+// covered, nor a spelling the shared word reader (shell-words.ts) does not follow.
 import path from 'node:path';
 import { blankQuotes, BW_VALUE_OPTIONS, commandIndex, expanded, fullPath, inFolders, INTERPRETERS, positionals,
   restoreHeredocs, SHELLS, splitHeredocs, withoutRedirects, type Words } from './shell-words.ts';
