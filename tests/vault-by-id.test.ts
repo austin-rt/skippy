@@ -244,6 +244,13 @@ void describe('a script a command writes or runs, read over the whole line', () 
     expect([[bash(`{ cat ${body}\n} > common.py`), true]]);
   });
 
+  void it('is refused when tee passes the text on to a shell or a script, whatever prose it writes', () => {
+    expect([
+      [bash(`tee notes.md ${body.replace('\n', ' | bash\n')}`), true],
+      [bash(`tee notes.md <<<'${SEARCH}' | cat > probe.sh`), true],
+    ]);
+  });
+
   void it('is refused when a shell or a code runner is on the line, whatever it is given', () => {
     expect([
       [bash(`cat ${body.replace('\n', ' | bash\n')}`), true],

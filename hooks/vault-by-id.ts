@@ -131,9 +131,10 @@ interface Written {
 }
 
 /** Whether a command on the line writes a search to a script or to a program that may run it. A command with targets of
- * its own is judged by them. The text of cat, tee, echo or printf with none is judged by the line's other targets, and
- * refused when any shell or code runner is on the line, whatever script or options it is given. A shell given code with
- * -c or a heredoc comes from the word reader as the commands in that code. A heredoc's body is text, never a file. */
+ * its own is judged by them. The text of cat, echo or printf with none, and tee's always, since tee also passes it on,
+ * is judged by the line's other targets, and refused when any shell or code runner is on the line, whatever script or
+ * options it is given. A shell given code with -c or a heredoc comes from the word reader as the commands in that code.
+ * A heredoc's body is text, never a file. */
 function lineWritesSearch(line: string, cwd: string): boolean {
   const commands: Written[] = inFolders(line, cwd).map(([words, folder]) => ({
     words,
@@ -141,8 +142,9 @@ function lineWritesSearch(line: string, cwd: string): boolean {
     text: writtenText(words),
   }));
   return commands.some(({ words, targets, text: written }) => {
-    if (targets.length > 0) return targets.some((file) => scriptRefused(file, written));
-    if (!TEXT_WRITERS.has(path.basename(words[commandIndex(words, TEXT_WRITERS)] ?? ''))) return false;
+    if (targets.some((file) => scriptRefused(file, written))) return true;
+    const writer = path.basename(words[commandIndex(words, TEXT_WRITERS)] ?? '');
+    if (!TEXT_WRITERS.has(writer) || (targets.length > 0 && writer !== 'tee')) return false;
     return commands.some((other) => other.targets.some((file) => scriptRefused(file, written))
       || runnerGetsSearch(codeRunner(other.words), written));
   });
