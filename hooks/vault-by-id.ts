@@ -39,8 +39,9 @@ const REDIRECT = /^(?:\d*|&)[<>]/u;
 const REDIRECT_ALONE = /^(?:\d*|&)(?:[<>]|>>|<<<?)&?$/u;
 const ESCAPED = /\\[\s\S]/gu;
 // A file descriptor copied or closed, as in 2>&1, <& 0, >&"2" or 2>&'-', which the word reader would split at its &. A
-// quote counts only as a pair around the target, so the closing quote of a string such as "make 2>&1" stays.
-const DUPLICATE = /(\d*[<>])&[ \t]*(["']?)(\d+|-)-?\2/gu;
+// quote counts only as a pair around the target, so the closing quote of a string such as "make 2>&1" stays. A - that
+// moves the fd stands outside the quotes: bash reads >&"1-" as a file named 1-.
+const DUPLICATE = /(\d*[<>])&[ \t]*(["']?)(\d+|-)\2-?/gu;
 // Any other < & or > &, as in >&$fd, which ends no command.
 const COPY = /([<>])&/gu;
 // Words that open a command before its name.
