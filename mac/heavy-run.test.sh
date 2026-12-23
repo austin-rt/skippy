@@ -571,4 +571,62 @@ check "a claim whose run ended is cleared" "$(run $$ true) $(ls "$t/lock.claims"
 reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"; LC_ALL=C TZ=UTC ps -o lstart= -p $other > "$t/lock/start"; budget "NO ROOM"
 check "a heavy-run.sh inside a run that has its room runs at once" "$(HEAVY_RUN_HELD=1 run $$ "exit 6") $([ -e "$t/budget.log" ] && echo read || echo unread)" "6 unread"
 
+# heavy-queue.sh show lists each run waiting here, with the verdict the run acted on. $other is a session with a name,
+# and $third one without.
+reset() { rm -rf "$t/lock" "$t/lock.waiting" "$t/lock.claims" "$t/lock.check" "$t/lock.check.waiting" "$t/held" "$t/held.since" "$t/held.devices"
+  : > "$t/stacks"; load OK; budget ROOM; }
+export HEAVY_QUEUE=$t/queue.json HEAVY_SESSIONS=$t/sessions
+mkdir -p "$t/sessions"; echo '{"name":"engineer: queue"}' > "$t/sessions/$other.json"
+queue() { bash "$here/heavy-queue.sh" show | jq -c "$1"; }
+shown() { within 10 "[ \"\$(queue '$1')\" = '$2' ]"; queue "$1"; }  # what show gives, once it says $2 or 10 seconds pass
+waiting_run() { HEAVY_WAIT=1 HEAVY_SESSION=$1 bash "$here/heavy-run.sh" "${@:2}" >/dev/null 2>&1 & waiter=$!; }
+stop_waiter() { kill -TERM "$1"; wait "$1"; } 2>/dev/null
+
+reset
+check "show with nothing waiting prints the empty form" "$(queue .)" '{"slots":[],"queue":[],"running":null}'
+
+reset; load OVER; waiting_run $other "make one"
+want='["engineer: queue","make one",0,"OVER: test; running now: nothing"]'
+check "show lists a waiting heavy run with its session, command, wait and verdict" \
+  "$(shown '.queue[0] | [.session, .what, .waited_minutes, .holds]' "$want")" "$want"
+load FULL
+check "show follows the verdict as the waiting run reads a new one" \
+  "$(shown '.queue[0].holds' '"FULL: test; running now: nothing"')" '"FULL: test; running now: nothing"'
+load OK; budget "NO ROOM"
+check "show gives the room check's verdict when that is what holds the run" \
+  "$(shown '.queue[0].holds' '"NO ROOM: test; running now: nothing"')" '"NO ROOM: test; running now: nothing"'
+stop_waiter $waiter
+
+reset; printf '#!/bin/bash\nexit 1\n' > "$t/budget.sh"; waiting_run $other "make one"
+want='"NO ROOM: the room check gave no answer; running now: nothing"'
+check "show says so when the room check gives no answer" "$(shown '.queue[0].holds' "$want")" "$want"
+stop_waiter $waiter
+
+reset; holdlock "$t/lock" $other; waiting_run $other "make one"
+want='"WAIT: another heavy run holds the slot; running now: a run"'
+check "show names the run in the slot when that is what holds the next one" "$(shown '.queue[0].holds' "$want")" "$want"
+stop_waiter $waiter
+
+reset; load OVER; waiting_run $third --check "npx vitest"; first=$waiter
+within 10 '[ "$(checktickets)" = 1 ]'; waiting_run $other --check "npx jest"
+want='[["pid '$third'","npx vitest","OVER: test"],["engineer: queue","npx jest","An earlier check goes first: npx vitest"]]'
+check "show lists waiting checks in the order they arrived, each with what holds it" \
+  "$(shown '[.queue[] | [.session, .what, .holds]]' "$want")" "$want"
+stop_waiter $waiter; stop_waiter $first
+
+reset; ticket $queued $other 0
+check "show gives the whole minutes since a run arrived" \
+  "$(queue '.queue[0].waited_minutes')" "$((($(date +%s) - 1000000000) / 60))"
+
+reset; ticket $queued $other 0 "Thu Jan  1 00:00:00 1970"
+check "show leaves out a ticket whose waiter died" "$(queue .queue)" "[]"
+
+reset; load OVER; waiting_run $third "make -C ~/.cache/claude-sessions/00000002-0000-4000-8000-000000000000/x"
+want='"session 00000002-0000-4000-8000-000000000000"'
+check "show names a run started over SSH by the session id in its folder" "$(shown '.queue[0].session' "$want")" "$want"
+stop_waiter $waiter
+
+reset; ticket $queued $other 0; echo '{"slots":[],"queue":[{"session":"by hand"}]}' > "$HEAVY_QUEUE"
+check "show keeps the entries put in by hand, first" "$(queue '[.queue[].session]')" '["by hand","engineer: queue"]'
+
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

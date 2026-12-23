@@ -151,12 +151,21 @@ clear_queue() {
   [ -d "$lock" ] || return
   guard; [ -d "$lock" ] && ! holder_alive && free_lock; unguard
 }
+# Writes this waiter's ticket with what holds it ($1), unless the ticket says so already. Written whole and then moved in,
+# so another waiter never reads it half written and clears it as a dead one's.
+write_ticket() {
+  local now=${1//$'\n'/ }
+  [ -e "$ticket" ] && [ "$now" = "$holds" ] && return
+  holds=$now
+  printf '%s %s\n%s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" "$holds" > "$waiting/.new-$$" &&
+    mv "$waiting/.new-$$" "$ticket"
+}
 # First come, first served: a ticket per waiter, named <arrival time>.<waiter pid>, holding its session and whether its
-# command is a device, the command, and the waiter's start time.
+# command is a device, the command, the waiter's start time, and what holds it, which heavy-queue.sh show reads.
 enqueue() {
   ticket=$waiting/$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
-  printf '%s %s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" > "$ticket"
-  trap 'rm -f "$ticket"; drop_claim; [ -n "${record:-}" ] && rm -f "$record" "$record.handle"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
+  write_ticket "its first load check"
+  trap 'rm -f "$ticket" "$waiting/.new-$$"; drop_claim; [ -n "${record:-}" ] && rm -f "$record" "$record.handle"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
 }
 take_lock() {
   local rc=1; guard
@@ -170,7 +179,7 @@ claim_room() {
   exec 8>>"$claims.guard"; perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or exit 1; flock($f, LOCK_EX) or exit 1'
   if [ -z "${2:-}" ]; then
     room=$(limited bash "$budget" --kind "$rkind" --load "$1"); [ $? = 124 ] && room="NO ROOM: the room check hung"
-    room=${room%%$'\n'*}
+    room=${room%%$'\n'*}; room=${room:-NO ROOM: the room check gave no answer}
   fi
   if [ -n "${2:-}" ] || [ "${room%%:*}" = ROOM ]; then
     mkdir -p "$claims"; claim=$claims/$(perl -MTime::HiRes=time -e 'printf "%.6f", time')-$$
@@ -246,13 +255,15 @@ await_check() {
           echo "heavy-run: go ($verdict)"
           return
         fi
-        drop_claim
+        drop_claim; room="WAIT: another check took the turn"
       fi
       [ "${verdict%%:*}" = OK ] && verdict=${room:-$verdict}
+      write_ticket "$verdict"
       [ $((i % 20)) = 1 ] && echo "heavy-run: waiting. $verdict"
       pause=$wait_s
     else
-      [ -n "$told" ] || { told=1; echo "heavy-run: waiting. An earlier check goes first: $(if [ "$first" = "$ticket" ]; then cat "$lock/what"; else sed -n 2p "$first"; fi 2>/dev/null)"; }
+      write_ticket "An earlier check goes first: $(if [ "$first" = "$ticket" ]; then cat "$lock/what"; else sed -n 2p "$first"; fi 2>/dev/null)"
+      [ -n "$told" ] || { told=1; echo "heavy-run: waiting. $holds"; }
       pause=1
     fi
     [ "$wait_s" = 0 ] && break
@@ -584,11 +595,12 @@ while :; do
         echo "heavy-run: go ($verdict)"
         run_cmd; exit $?
       fi
-      drop_claim
+      drop_claim; room="WAIT: another heavy run holds the slot"
     fi
     verdict=${room:-$verdict}
   fi
-  [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. ${verdict}${in_use}; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
+  write_ticket "${verdict}${in_use}; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
+  [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. $holds"
   [ "$wait_s" = 0 ] && break
   sleep "$wait_s"
 done

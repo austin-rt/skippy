@@ -2,7 +2,10 @@
 # heavy-queue.sh
 # The manager's record of the Mac's heavy slots and who waits for them, read by a status app.
 #   heavy-queue.sh show                                  prints {slots: [{slot, session, what, since}], queue: [...],
-#                                                        running: {what, pid} | null} with running read from heavy-run's lock
+#                                                        running: {what, pid} | null} with running read from heavy-run's lock.
+#                                                        After the entries put in by hand, queue lists each run waiting in
+#                                                        heavy-run.sh, earliest first: {session, what, waited_minutes, holds,
+#                                                        at}, where holds is the verdict that run last acted on
 #   heavy-queue.sh go SLOT SESSION WHAT                  gives SLOT to SESSION and takes SESSION out of the queue; exit 5
 #                                                        when another session holds SLOT, 3 when the load rules refuse
 #   heavy-queue.sh done SLOT                             frees SLOT
@@ -10,9 +13,10 @@
 #   heavy-queue.sh move SESSION POSITION                 moves SESSION to POSITION in the queue, 1 first
 #   heavy-queue.sh remove SESSION                        takes SESSION out of the queue
 # A slot is named for what it holds: "heavy 1", "heavy 2", "browser", "ios", "android".
-# HEAVY_QUEUE and HEAVY_LOCK are for tests.
+# HEAVY_QUEUE, HEAVY_LOCK and HEAVY_SESSIONS are for tests.
 q=${HEAVY_QUEUE:-~/.claude/manager/state/heavy-queue.json}
 lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}
+sessions=${HEAVY_SESSIONS:-~/.claude/sessions}
 [ -s "$q" ] || { mkdir -p "$(dirname "$q")"; echo '{"slots":[],"queue":[]}' >"$q"; }
 now=$(($(date +%s) * 1000))
 write() { jq "$@" "$q" >"$q.tmp" && mv "$q.tmp" "$q"; }
@@ -24,7 +28,19 @@ case "$cmd" in
       pid=$(cat "$lock/pid" 2>/dev/null)
       running=$(jq -n --arg w "$(cat "$lock/what" 2>/dev/null)" --arg p "$pid" '{what: $w, pid: $p}')
     fi
-    jq --argjson r "$running" '. + {running: $r}' "$q" ;;
+    # A ticket is <arrival time>.<waiter pid> (heavy-run.sh, enqueue). One whose waiter died is left for heavy-run.sh to clear.
+    waiters=$(for f in "$lock.waiting"/* "$lock.check.waiting"/*; do
+      ticket=$(cat "$f" 2>/dev/null); [ -n "$ticket" ] || continue
+      { read -r s _; read -r what; IFS= read -r start; read -r holds; } <<<"$ticket"
+      p=${f##*.}; [ "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null)" = "$start" ] || continue
+      at=${f##*/}; at=${at%%.*}
+      name=$(jq -r '.name // empty' "$sessions/$s.json" 2>/dev/null)
+      # A run started over SSH from the other Mac has no session here, but works in ~/.cache/claude-sessions/<session id>/.
+      [ -z "$name" ] && [[ $what =~ claude-sessions/([0-9a-f-]{36}) ]] && name="session ${BASH_REMATCH[1]}"
+      jq -n --arg n "${name:-pid $s}" --arg w "$what" --arg h "$holds" --argjson at "$at" --argjson now "$now" \
+        '{session: $n, what: $w, waited_minutes: (($now / 1000 - $at) / 60 | floor), holds: $h, at: ($at * 1000)}'
+    done | jq -s 'sort_by(.at)')
+    jq --argjson r "$running" --argjson w "$waiters" '. + {queue: (.queue + $w), running: $r}' "$q" ;;
   go)
     [ $# -ge 3 ] || { echo "usage: heavy-queue.sh go SLOT SESSION WHAT" >&2; exit 2; }
     holder=$(jq -r --arg s "$1" '[.slots[] | select(.slot == $s) | .session][0] // empty' "$q")
