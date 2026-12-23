@@ -54,14 +54,14 @@ export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this ca
   + "`bw get item <id> | jq '[.name, .login.uris[]?.uri, .fields[]?.name]'`, never its notes, which can hold a credential, "
   + `and add its row to ${settings.credentials} in a pull request.`;
 
-/** Whether the text ends with a ) that closes a $(, which ends a substitution and never a case pattern. */
+/** Whether the text ends with a ) that closes a $(, which ends a substitution and never a case pattern. A ) before a
+ * line break or a ; ends the command before the listing, and LISTING leaves that break or ; at the text's end. */
 function endsSubstitution(text: string): boolean {
-  const trimmed = text.trimEnd();
-  if (!trimmed.endsWith(')')) return false;
+  if (!text.endsWith(')')) return false;
   let depth = 0;
-  for (let i = trimmed.length - 1; i >= 0; i -= 1) {
-    if (trimmed[i] === ')') depth += 1;
-    else if (trimmed[i] === '(' && --depth === 0) return trimmed[i - 1] === '$';
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    if (text[i] === ')') depth += 1;
+    else if (text[i] === '(' && --depth === 0) return text[i - 1] === '$';
   }
   return false;
 }

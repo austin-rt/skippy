@@ -108,6 +108,8 @@ void describe('a search in Bash', () => {
       [bash(`if true; then ${LISTING}; fi`), false],
       [bash(`case "$x" in a|b) ${LISTING} ;; esac`), false],
       [bash(`case "$x" in (a) ${LISTING} ;; esac`), false],
+      [bash(`export BW_SESSION=$(bw unlock --raw)\n${LISTING}`), false],
+      [bash(`d=$(pwd); ${LISTING}`), false],
       [bash(`echo "$(date)" | tee log.txt; ${LISTING}`), false],
       [bash('bw list items --search a \\\n  | jq -r \'.[]|[.id,.name]|@tsv\''), false],
       [bash(`bash <<'EOF'\n${LISTING}\nEOF`), false],
