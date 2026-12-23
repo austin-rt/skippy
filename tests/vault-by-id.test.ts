@@ -84,6 +84,8 @@ void describe('a search in Bash', () => {
       [bash(`while read s; do ${LISTING}; done <&0 < a\\;b | head -1`), true],
       [bash(`for s in a; do ${LISTING}; done <& 0 2>&$e | head -1`), true],
       [bash(`if true; then ${LISTING}; fi 2>&- > ids.tsv`), true],
+      [bash(`mapfile -t a < <(:; ${LISTING}; :)`), true],
+      [bash(`X=$(case a in a) :;; esac; ${LISTING}; true)`), true],
       [bash('bw --session abc list items --search x'), true],
       [bash(`bash -c "${SEARCH}"`), true],
       [bash(`eval '${SEARCH}'`), true],
@@ -174,6 +176,10 @@ void describe('a search in code', () => {
       [bash(`echo '${SEARCH}' > /dev/shm/probe.sh`), true],
       [bash(`cat <<'EOF' \\\n  > probe.sh\nbw \\\n  list items\nEOF`), true],
       [bash(`python3 -c 'import os; os.system("bw list \\\n items")'`), true],
+      [bash(`node --eval 'require("child_process").execFileSync("bw", ["list", "items", "--search", q])'`), true],
+      [bash(`python3 -I -c 'import os; os.system("${SEARCH}")'`), true],
+      [bash(`cat > probe.sh <<'EOF'\nT=$(bw --session "$S" list items --search x | jq -r '.[0].login.password')\nEOF`), true],
+      [bash(`(echo '${SEARCH}') > probe.sh`), true],
     ]);
   });
 
@@ -196,6 +202,8 @@ void describe('a search in code', () => {
       [bash(`cat <<'EOF'\n${SEARCH}\nEOF`), false],
       [bash(`cat > probe.ts <<'EOF'\nconsole.log(1)\nEOF`), false],
       [bash("python3 -c 'print(1)'"), false],
+      [bash(`node -e 'console.log("bw", "is the vault cli")'`), false],
+      [bash(`echo "("; ${LISTING}`), false],
     ]);
   });
 });

@@ -5,7 +5,7 @@
 // the vault MCP servers. The one search it lets run prints only ids and names, for a use credentials.md has no row for.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ASSIGNMENT, blankQuotes, commandIndex, expanded, inlineCode, INTERPRETERS, restoreHeredocs, splitHeredocs, SUBSTITUTION, writtenFiles,
+import { ASSIGNMENT, blankQuotes, commandIndex, expanded, INTERPRETERS, restoreHeredocs, splitHeredocs, SUBSTITUTION, writtenFiles,
   type Words } from './shell-words.ts';
 import { covered, acmeRepository, output, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
 
@@ -19,9 +19,10 @@ const VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '
 const PROSE = /\.(?:md|txt)$|^\/dev\/(?:null|stdout|stderr|tty|fd\/(?:[0-2]|-))$/iu;
 // Commands that write their own words.
 const WORD_WRITERS = new Set(['echo', 'printf']);
-// A search in code: the shell words, a line continuation or a written \n among them, or a list of words such as
-// ["bw", "list", "items"].
-const CODE_SEARCH = /(?<=^|[^\w-]|\\[nt])bw(?:\s|\\)+list(?:\s|\\)+items\b|["']bw["']\s*,\s*["']list["']\s*,\s*["']items["']/u;
+// A search in code: the shell words, with bw's options, a line continuation or a written \n among them, or a list of
+// words such as ["bw", "list", "items"] or "bw", ["--session", s, "list", "items"].
+const CODE_SEARCH = new RegExp(String.raw`(?<=^|[^\w-]|\\[nt])bw(?:(?:\s|\\)+--?\w[\w-]*(?:(?:\s|\\)+(?!list\b)[^\s-]\S*)?)*`
+  + String.raw`(?:\s|\\)+list(?:\s|\\)+items\b|["']bw["'][^\n]{0,200}?["']list["']\s*,\s*["']items["']`, 'u');
 // A search value that runs nothing: no $( ) or backtick inside double quotes. A bare value holds no space, so no command.
 const VALUE = String.raw`(?:"(?:[^"\\$\x60]|\$(?!\())*"|'[^']*'|[^\s;&|'"<>()]+)`;
 const FILTER = String.raw`\s*\.\[\]\s*\|\s*\[\s*\.id\s*,\s*\.name\s*\]\s*\|\s*@tsv\s*`;
@@ -35,6 +36,7 @@ const LISTING = new RegExp(String.raw`(?<=^|[;&\n]|\|\||(?:^|[\s;&|])(?:do|then|
 // so their } and ) close nothing. 2> and 2>&1 move stderr only.
 const PIPED_COMPOUND = /(?:(?<=(?:^|[;&\n])[ \t]*)(?:(?:done|fi|esac)\b|\})|\))(?:[^;&|\n]|&(?=>))*?(?:\|(?!\|)|(?<![2<>])>(?!\/dev\/fd\/2\b))/u;
 const PARAMETER = /\$\{[^}]*\}/gu;
+const CASE = /(?:^|[\s;&|(])case\s/u;
 const REDIRECT = /^(?:\d*|&)[<>]/u;
 const REDIRECT_ALONE = /^(?:\d*|&)(?:[<>]|>>|<<<?)&?$/u;
 const ESCAPED = /\\[\s\S]/gu;
@@ -108,17 +110,24 @@ export function joinContinuations(line: string, quoted = false): string {
   return out;
 }
 
-/** The line with each listing form blanked to a no-op, where it is a whole command no substitution, quote, pipe or
- * redirect takes the output of. A heredoc body or a comment holds no listing form. */
+/** The line with each listing form blanked to a no-op, where it is a whole command no substitution, subshell or quote
+ * holds. A heredoc body or a comment holds no listing form. A group or loop whose output goes on is refused before. */
 export function withoutListings(line: string): string {
   const [kept, bodies] = splitHeredocs(line);
-  const outer = blankQuotes(kept, true)[0].replaceAll(ESCAPED, '  ').replaceAll(PARAMETER, ' ').replaceAll(SUBSTITUTION, ' ');
-  if (PIPED_COMPOUND.test(outer)) return line;
   const blanked = kept.replaceAll(LISTING, (match, at: number) => {
     const [before, open] = blankQuotes(kept.slice(0, at));
-    return open.length > 0 || before.split('`').length % 2 === 0 ? match : ' :';
+    const unquoted = blankQuotes(before, true)[0];
+    const depth = unquoted.split('(').length - unquoted.split(')').length;
+    return open.length > 0 || depth > 0 || before.split('`').length % 2 === 0 ? match : ' :';
   });
   return restoreHeredocs(blanked, bodies);
+}
+
+/** Whether a loop, group or subshell of the line has its output piped on or redirected, or the line holds a case,
+ * whose ) patterns the parenthesis count cannot follow. */
+function compoundTakesOutput(line: string): boolean {
+  const unquoted = blankQuotes(line, true)[0].replaceAll(ESCAPED, '  ');
+  return PIPED_COMPOUND.test(unquoted.replaceAll(PARAMETER, ' ').replaceAll(SUBSTITUTION, ' ')) || CASE.test(unquoted);
 }
 
 /** The positional words after bw, its options and their values left out. */
@@ -153,7 +162,8 @@ function commandRefused(words: Words): boolean {
   if (verb === 'list' && object === 'items') return true;
   if (verb === 'get' && object !== undefined && ITEM_OBJECTS.has(object) && term !== undefined && byName(term)) return true;
   const at = commandIndex(words, INTERPRETERS);
-  if (INTERPRETERS.has(path.basename(words[at] ?? '')) && CODE_SEARCH.test(inlineCode(words.slice(at + 1)))) return true;
+  // Every word after the interpreter, so -c, -e, --eval, -p, -Ic and a heredoc's body are all read.
+  if (INTERPRETERS.has(path.basename(words[at] ?? '')) && CODE_SEARCH.test(words.slice(at + 1).join(' '))) return true;
   return scriptTargets(words).some((file) => !PROSE.test(file)) && CODE_SEARCH.test(writtenText(words));
 }
 
@@ -197,6 +207,8 @@ function toolRefused(tool: string, input: Record<string, unknown>, cwd: string):
     const line = text(input['command']);
     return [false, true].some((quoted) => {
       const joined = joinContinuations(line, quoted).replaceAll(DUPLICATE, '$1/dev/fd/$3').replaceAll(TO_FILE, '$1');
+      // A group or loop whose output goes on carries what its commands print, a search echoed into a script included.
+      if (compoundTakesOutput(splitHeredocs(joined)[0]) && CODE_SEARCH.test(joined)) return true;
       return expanded(withoutListings(joined)).some(commandRefused);
     });
   }
