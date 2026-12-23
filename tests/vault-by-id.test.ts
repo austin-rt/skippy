@@ -73,6 +73,9 @@ void describe('a search in Bash', () => {
       [bash('\\\nbw list items'), true],
       [bash('bw \\\n  list items --search a \\\n  | head -1'), true],
       [bash('b\\\nw list items'), true],
+      [bash("bash -c 'bw \\\nlist items'"), true],
+      [bash("bash <<'EOF'\nbw \\\nlist items\nEOF"), true],
+      [bash('echo $# ${#x} $((16#ff)) a#b; b\\\nw list items'), true],
       [bash(`>all.json \\\n${LISTING}`), true],
       [bash(`>then ${LISTING}`), true],
       [bash(`${LISTING} &> ids.tsv`), true],
@@ -119,6 +122,7 @@ void describe('a read by name in Bash', () => {
       [bash('echo a\\\n#; bw get password "a name"'), true],
       [bash('cat > notes.md <<\'EOF\'\nfoo \\\nEOF\nbw get password "a name"'), true],
       [bash('> out.txt bw get password "a name"'), true],
+      [bash('sh -c \'bw \\\n get password "a name"\''), true],
     ]);
   });
 
@@ -146,6 +150,8 @@ void describe('a search in code', () => {
       [bash(`tee probe.ts <<'EOF'\nexecSync('${SEARCH}')\nEOF`), true],
       [bash(`echo 'T=$(${SEARCH} | jq -r .[0].login.password)' > probe.sh`), true],
       [bash(`printf '%s' '${SEARCH}' > probe.sh`), true],
+      [bash(`>probe.sh echo '${SEARCH}'`), true],
+      [bash(`cat <<<'${SEARCH}' > probe.sh`), true],
       [bash(`printf 'set -e\\n${SEARCH}\\n' 1> probe.sh`), true],
       [bash(`echo '${SEARCH}' 1>probe.sh`), true],
       [bash(`cat > probe.sh <<< '${SEARCH}'`), true],
@@ -165,6 +171,8 @@ void describe('a search in code', () => {
       [bash(`echo '${SEARCH}' > /dev/null`), false],
       [bash(`echo '${SEARCH}' > notes.txt`), false],
       [bash('env > env.json'), false],
+      [bash(`echo '${SEARCH} is refused' 1>&2`), false],
+      [bash(`echo 'it'\\''s \\\nfine'; ${LISTING}`), false],
       [bash(`cat <<'EOF'\n${SEARCH}\nEOF`), false],
       [bash(`cat > probe.ts <<'EOF'\nconsole.log(1)\nEOF`), false],
       [bash("python3 -c 'print(1)'"), false],

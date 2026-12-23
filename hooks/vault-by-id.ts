@@ -39,6 +39,8 @@ const REDIRECT = /^(?:\d*|&)[<>]/u;
 const REDIRECT_ALONE = /^(?:\d*|&)(?:[<>]|>>|<<<?)&?$/u;
 const ESCAPED = /\\[\s\S]/gu;
 const HEREDOC_START = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1/uy;
+// What a # follows to start a comment: nothing, a blank or an operator, as bash reads one only at a word's start.
+const COMMENT_START = /^$|[\s;&|()]$/u;
 const VAULT_TOOL = /^mcp__(?:bitwarden(?:-\d+)?__|[\w-]+__bitwarden-)(list|get)$/u;
 
 export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this call: it takes a credential from a vault search or by name. '
@@ -47,9 +49,10 @@ export const reason = (): string => 'skippy/hooks/vault-by-id.ts refused this ca
   + "row covers the use, list ids and names with `bw list items --search <service> | jq -r '.[]|[.id,.name]|@tsv'`, read "
   + 'what an item is for with `bw get notes <id>`, and add its row to credentials.md in a pull request.';
 
-/** The line as bash reads it before it splits words: each backslash and newline removed, except inside single quotes,
- * in a comment, in a heredoc's body and after an escaped backslash. */
-export function joinContinuations(line: string): string {
+/** The line as bash reads it before it splits words: each backslash and newline removed, except in a comment, in a
+ * heredoc's body, after an escaped backslash and, unless quoted is set, inside single quotes. A shell that runs a
+ * single-quoted string, as bash -c does, joins the ones in it when it reads the string. */
+export function joinContinuations(line: string, quoted = false): string {
   let out = '';
   let quote: string | null = null;
   let comment = false;
@@ -70,9 +73,9 @@ export function joinContinuations(line: string): string {
           i = stop;
         }
       }
-    } else if (comment || (quote === "'" && c !== "'")) {
+    } else if (comment) {
       out += c;
-    } else if (c === '\\') {
+    } else if (c === '\\' && (quote !== "'" || (quoted && line.charAt(i + 1) === '\n'))) {
       if (line.charAt(i + 1) !== '\n') out += line.slice(i, i + 2);
       i += 1;
     } else if (quote !== null) {
@@ -82,9 +85,7 @@ export function joinContinuations(line: string): string {
       quote = c;
       out += c;
     } else {
-      // Any # stops joins to the line's end. One inside a word, which bash does not read as a comment, leaves the
-      // continuation to the word reader, which keeps it inside one command.
-      comment = c === '#';
+      comment = c === '#' && COMMENT_START.test(out.slice(-1));
       HEREDOC_START.lastIndex = i;
       const heredoc = c === '<' && line.charAt(i - 1) !== '<' && line.charAt(i + 2) !== '<' ? HEREDOC_START.exec(line) : null;
       if (heredoc === null) {
@@ -114,8 +115,8 @@ export function withoutListings(line: string): string {
 
 /** The positional words after bw, its options and their values left out. */
 function bwWords(command: Words): Words | null {
-  // A redirect can stand anywhere in a command, before its name too, and names no word of it.
-  const words = command.filter((word, k) => !REDIRECT.test(word) && !REDIRECT_ALONE.test(command[k - 1] ?? ''));
+  // Code a shell runs from a string or heredoc keeps its continuations: each leaves a newline before the next word.
+  const words = withoutRedirects(command).map((word) => word.replace(/^\n+/u, ''));
   const at = commandIndex(words, new Set(['bw']));
   if (path.basename(words[at] ?? '') !== 'bw') return null;
   const found: Words = [];
@@ -129,6 +130,10 @@ function bwWords(command: Words): Words | null {
   }
   return found;
 }
+
+/** A command's words without its redirects, which can stand anywhere in it, before its name too. */
+const withoutRedirects = (words: Words): Words =>
+  words.filter((word, k) => !REDIRECT.test(word) && !REDIRECT_ALONE.test(words[k - 1] ?? ''));
 
 /** Whether a bw get's term names an item by a literal that is not its id. A term still holding a $ is left to run. */
 const byName = (term: string): boolean => !UUID.test(term) && !term.includes('$');
@@ -150,7 +155,9 @@ function scriptTargets(words: Words): string[] {
     const redirect = /^1>>?(.*)$/u.exec(word);
     if (redirect === null) return [];
     const attached = String(redirect[1]);
-    return [attached === '' ? String(words[k + 1]) : attached];
+    // In 1>&2 the & ends the word, so 1> is left with no file: the words go to stderr.
+    const target = attached === '' ? words[k + 1] : attached;
+    return target === undefined ? [] : [target];
   });
   return [...writtenFiles(words), ...stdout];
 }
@@ -159,8 +166,11 @@ function scriptTargets(words: Words): string[] {
 function writtenText(words: Words): string {
   const heredoc = words.findIndex((word) => word === '<<' || word === '<<<');
   if (heredoc >= 0) return String(words[heredoc + 1]);
-  const at = commandIndex(words, WORD_WRITERS);
-  return WORD_WRITERS.has(path.basename(words[at] ?? '')) ? words.slice(at + 1).join(' ') : '';
+  const attached = words.find((word) => word.startsWith('<<<'));
+  if (attached !== undefined) return attached.slice('<<<'.length);
+  const named = withoutRedirects(words);
+  const at = commandIndex(named, WORD_WRITERS);
+  return WORD_WRITERS.has(path.basename(named[at] ?? '')) ? named.slice(at + 1).join(' ') : '';
 }
 
 /** The nearest folder of a path that exists, which git can run in. */
@@ -171,7 +181,10 @@ function existingFolder(file: string): string {
 }
 
 function toolRefused(tool: string, input: Record<string, unknown>, cwd: string): boolean {
-  if (tool === 'Bash') return expanded(withoutListings(joinContinuations(text(input['command'])))).some(commandRefused);
+  if (tool === 'Bash') {
+    const line = text(input['command']);
+    return [false, true].some((quoted) => expanded(withoutListings(joinContinuations(line, quoted))).some(commandRefused));
+  }
   if (tool === 'Write') {
     const file = path.resolve(cwd, text(input['file_path']));
     return !PROSE.test(file) && CODE_SEARCH.test(text(input['content'])) && acmeRepository(existingFolder(file)) === null;
