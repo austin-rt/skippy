@@ -20,8 +20,9 @@ check() {
     esac
   done <<<"$ps"
   [ -n "${GONE:-}" ] && echo "$GONE" > "$dir/claims/2.0-99999"
+  printf '%s\n' "${USE:-}" > "$dir/use"  # proc-use.py's lines: pid, footprint in MB, CPU seconds used
   local out; out=$(BUDGET_MAC=$mac BUDGET_LOAD="$load" BUDGET_ROSTER="$dir/roster.json" BUDGET_SESSIONS="$dir/sessions" \
-    BUDGET_CLAIMS="$dir/claims" BUDGET_PS="$dir/ps" BUDGET_CALL=${CALL:-0} bash "$here/budget.sh" "$@")
+    BUDGET_CLAIMS="$dir/claims" BUDGET_PS="$dir/ps" BUDGET_USE="$dir/use" BUDGET_CALL=${CALL:-0} bash "$here/budget.sh" "$@")
   if [[ $out == "$want"* && $out == *"$text"* ]]; then echo "ok   $name"; else echo "FAIL $name: $out"; fails=$((fails + 1)); fi
 }
 three="100 1 512000 1.0 claude e1
@@ -67,6 +68,47 @@ check "a run whose CPU fits exactly has room" pro "$(L 45 61)" "" "500 1 0 0 bas
 check "a hundredth of a core short has no room" pro "$(L 45 61)" "" "500 1 0 0 bash heavy-run.sh docker
 600 1 0 0 bash heavy-run.sh install
 601 600 1100000 209.0 npm" "NO ROOM:" "has 4.0 cores under 95% busy once 0.0 owed" --kind test
+# A phone run's flows drive a browser or an app on the phone, so past its bundling it takes one core of the Mac at most.
+phone="400 1 9000 0.0 /Applications/Python.app/Contents/MacOS/Python /Users/a/.claude/skills/team-system/scripts/phone_run.py android bash flows.sh
+500 400 0 0.0 bash heavy-run.sh browser
+501 500 1024000 0.0 node playwright
+502 501 1024000 0.0 node expo start"
+bundled=$'501 1000 40\n502 1000 80'
+USE=$bundled check "a test run starts beside a phone run on the large Mac at 25% busy" pro "$(L 25 75)" "" "$phone" "ROOM:" "has 4.6 cores under 95% busy once 1.0 owed" --kind test
+USE=$bundled check "an install starts beside a phone run on the large Mac at 33% busy" pro "$(L 33 75)" "" "$phone" "ROOM:" "has 4.0 cores" --kind install
+# The small Mac: three engineers and an iPhone run, each with much of its memory compressed.
+USE=$'100 344 9\n200 547 9\n300 1651 9\n501 1300 40\n502 1309 80' check "a browser run starts beside a phone run on the small Mac at 16% busy" \
+  air "$(L 16 47 normal 10 24)" "e1 e2 e3" "100 1 394240 0.0 claude e1
+200 1 400384 0.0 claude e2
+300 1 838656 0.0 claude e3
+${phone//1024000/873472}" "ROOM:" "to 3 engineers and 1 heavy runs, leaving 2.8 GB" --kind browser
+USE=$bundled check "what a phone run owes falls by the CPU it uses now" pro "$(L 25 75)" "" "${phone/1024000 0.0 node playwright/1024000 40.0 node playwright}" \
+  "ROOM:" "once 0.6 owed" --kind test
+USE=$'501 1000 40\n502 1000 79' check "a phone run still bundling owes a browser's CPU" pro "$(L 25 75)" "" "$phone" "NO ROOM:" "once 3.0 owed" --kind test
+USE=$bundled check "a native build on a phone's turn owes every core" pro "$(L 10 75)" "" "${phone/heavy-run.sh browser/heavy-run.sh native}" \
+  "NO ROOM:" "once 8.0 owed" --kind native
+USE=$bundled check "a browser on the Mac owes its CPU however long it runs" pro "$(L 25 75)" "" "${phone#*$'\n'}" "NO ROOM:" "once 3.0 owed" --kind test
+USE=$bundled check "a session whose prompt names phone_run.py is no phone run" pro "$(L 25 75)" "" \
+  "400 1 9000 0.0 /opt/claude --prompt read python phone_run.py
+${phone#*$'\n'}" "NO ROOM:" "once 3.0 owed" --kind test
+USE=$bundled check "nothing starts beside a phone run while the load reads OVER" pro "$(L 96 75 normal 8 32 OVER)" "" "$phone" "NO ROOM:" "load reads OVER" --kind test
+# Resident memory leaves out what macOS compressed, and a footprint what a process shares.
+USE=$'500 0 1\n501 2000 1' check "a run's compressed memory is taken off what it owes" air "$(L 16 50 normal 10 24)" "" \
+"500 1 0 0.0 bash heavy-run.sh browser
+501 500 512000 0.0 camoufox" "ROOM:" "owes 0.8 GB to 0 engineers and 1 heavy runs" --kind test
+USE='100 1536 1' check "an engineer's compressed memory is taken off what it owes" air "$(L 16 50 normal 10 24)" "e1" \
+  "100 1 512000 1.0 claude e1" "ROOM:" "owes 0.5 GB to 1 engineers"
+sleep 60 & p=$!
+read -r pid mb cpu <<<"$(ps -o pid= -p $p | /usr/bin/python3 "$here/proc-use.py")"; kill $p
+[ "$pid" = $p ] && [[ $mb =~ ^[0-9]+$ ]] && [ "$cpu" = 0 ] && echo "ok   proc-use.py reads a live process" || { echo "FAIL proc-use.py: $pid $mb $cpu"; fails=$((fails + 1)); }
+spin=$(/usr/bin/python3 -c 'import os, subprocess, sys, time
+while time.process_time() < 2: pass
+held = bytearray(200 << 20)
+for i in range(200): held[i << 20:(i + 1) << 20] = os.urandom(1 << 20)
+print(subprocess.run([sys.executable, sys.argv[1]], input=str(os.getpid()), capture_output=True, text=True).stdout)' "$here/proc-use.py")
+read -r _ mb cpu <<<"$spin"
+[ "${mb:-0}" -ge 200 ] && [ "$mb" -lt 300 ] && [ "${cpu:-0}" -ge 2 ] && [ "$cpu" -lt 5 ] && echo "ok   proc-use.py gives MB and CPU seconds" || { echo "FAIL proc-use.py units: $spin"; fails=$((fails + 1)); }
+
 out=$(BUDGET_LOAD="$(L 20 61)" bash "$here/budget.sh" --kind spaceship); rc=$?
 [ "$rc" = 1 ] && [[ $out == *"no kind spaceship"* ]] && echo "ok   an unknown kind is refused" || { echo "FAIL an unknown kind: $rc $out"; fails=$((fails + 1)); }
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

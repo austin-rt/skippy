@@ -6,12 +6,13 @@
 # Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory or Docker's VM) or memory pressure is above
 # normal, nor on the small Mac during a call (call.py). Past those gates, work starts light and grows, so several starts on one
 # good reading would grow together: each running engineer still owes the room it may grow into, up to 2 GB, and each
-# heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A newcomer starts
+# heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A flow run on a test
+# phone (phone-run.sh) owes less CPU once it has bundled the app (phone_run, below). A newcomer starts
 # when macOS's free memory, less the 20% load.sh keeps free and less what is owed, holds its memory, and the CPU left
 # under load.sh's OVER line, less what is owed, holds its CPU. A heavy run with no other heavy run going needs only the
 # gates, so one always moves.
 # BUDGET_MAC, BUDGET_ROSTER, BUDGET_SESSIONS, BUDGET_CLAIMS, BUDGET_PS (a `ps -axo pid=,ppid=,rss=,%cpu=,command=`
-# listing), BUDGET_LOAD and BUDGET_CALL (1 on a call) are for the tests.
+# listing), BUDGET_USE (proc-use.py's lines for it), BUDGET_LOAD and BUDGET_CALL (1 on a call) are for the tests.
 set -u
 kind=engineer except="" load=""
 while [ $# -gt 0 ]; do
@@ -69,16 +70,24 @@ ram_gb=$(sed -n 's/.* \([0-9]*\) GB RAM.*/\1/p' <<<"$load")
 cores_cost() { echo "${1/all/$((cores * 100))}"; }
 read -r need_mb need_cpu <<<"$(cores_cost "$costs")"
 
-snap=$(mktemp); trap 'rm -f "$snap"' EXIT
+snap=$(mktemp); use=$(mktemp); trap 'rm -f "$snap" "$use"' EXIT
 if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS" > "$snap"; else ps -axo pid=,ppid=,rss=,%cpu=,command= > "$snap"; fi
-# The memory (MB) and CPU (hundredths of a core) of a process and everything under it. With $2 set to 1, the subtrees of
-# heavy-run.sh and phone-run.sh are left out, since a heavy run counts on its own.
+if [ -n "${BUDGET_USE:-}" ]; then cat "$BUDGET_USE" > "$use"; else /usr/bin/python3 "$here/proc-use.py" < "$snap" > "$use" 2>/dev/null; fi
+# What a process and everything under it use: memory (MB), CPU now (hundredths of a core) and CPU seconds so far. Memory is
+# the larger of resident, which leaves out compressed pages, and footprint, which leaves out shared ones. With $2 set to 1,
+# the subtrees of heavy-run.sh and phone-run.sh are left out, since a heavy run counts on its own.
 usage() {
   awk -v root="$1" -v cut_heavy="$2" '
+    FILENAME == ARGV[1] {foot[$1] = $2; spent[$1] = $3; next}
     {pp[$1] = $2; r[$1] = $3; c[$1] = $4; if (cut_heavy && $1 != root && $0 ~ /heavy-run\.sh|phone-run\.sh|phone_run\.py/) cut[$1] = 1}
     END {for (q in r) {x = q; while (x != "" && x != root && x != 1 && x != 0 && !(x in cut)) x = pp[x]
-                       if (x == root) {m += r[q]; u += c[q]}}
-         printf "%d %d", m / 1024, u}' "$snap"
+                       if (x == root) {m += r[q]; u += c[q]; f += foot[q]; s += spent[q]}}
+         m /= 1024; printf "%d %d %d", (m > f ? m : f), u, s}' "$use" "$snap"
+}
+# Whether a heavy run is on a test phone's turn: phone_run.py runs above it.
+phone_run() {
+  awk -v p="$1" '{pp[$1] = $2; if ($0 ~ /^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9.]+ +[^ ]*[Pp]ython[0-9.]* [^ ]*phone_run\.py/) phone[$1] = 1}
+    END {while (p in pp && !(p in phone)) p = pp[p]; exit !(p in phone)}' "$snap"
 }
 running() { awk -v p="$1" '$1 == p {found = 1} END {exit !found}' "$snap"; }
 
@@ -95,9 +104,13 @@ done
 for f in "$claims"/*; do
   [ -f "$f" ] || continue
   p=${f##*-}; running "$p" || continue
-  c=$(cost "$(head -1 "$f")") || continue
+  k=$(head -1 "$f"); c=$(cost "$k") || continue
   read -r c_mb c_cpu <<<"$(cores_cost "$c")"
-  read -r mb cpu <<<"$(usage "$p" 0)"
+  read -r mb cpu spent <<<"$(usage "$p" 0)"
+  # A phone run's browser or app is on the phone. Here it is busy only while Metro bundles the app, so it owes its kind's CPU
+  # until its live processes have spent two minutes of CPU, and one core after that: past its bundling a run peaked at 0.6
+  # cores. A Metro started again has spent none.
+  case $k in browser | test) [ "$spent" -ge 120 ] && phone_run "$p" && c_cpu=100;; esac
   runs=$((runs + 1))
   [ "$mb" -lt "$c_mb" ] && owed_mb=$((owed_mb + c_mb - mb))
   [ "$cpu" -lt "$c_cpu" ] && owed_cpu=$((owed_cpu + c_cpu - cpu))
