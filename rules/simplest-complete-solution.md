@@ -1,6 +1,6 @@
 # Simplest complete solution
 
-Four principles choose a solution, in this order. Each is weighed only on facts fetched fresh for the decision, not on a guess, an assumption or what was true before: a price from the vendor's live pricing, the account's own billing or the person the agent works for, a practice from the maintainers' current docs, the code and live state as they stand now. A fact that cannot be fetched yet is fetched before the decision, and never stands in for one as "may" or "possibly".
+Four principles choose a solution, in this order. Each is weighed only on facts fetched fresh for the decision and judged as Research says, not on a guess, an assumption or what was true before: a price from the vendor's live pricing, the account's own billing or the person the agent works for, a practice from the maintainers' current docs, the code and live state as they stand now. A fact that cannot be fetched yet is fetched before the decision, and never stands in for one as "may" or "possibly".
 
 1. **Free.** What costs nothing beats what costs money. A paid service, plan or tool only when nothing free does the job, with its cost named. Check what anything costs, and whether it costs anything, fresh first.
 2. **Industry standard best practice.** How the platform's maintainers and the industry solve the problem beats inventing a way of our own. Reusing what the repositories already have is part of that practice.
