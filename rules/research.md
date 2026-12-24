@@ -2,7 +2,7 @@
 
 For anything looked up, measured or compared before it is stated: a vendor's behavior, a cost, a product fact, a cause, which of several routes holds. A software rule elsewhere in this layer that says otherwise wins.
 
-1. **Question.** Before searching, write the one narrow question, the decision it feeds, and the answer that would prove you wrong.
+1. **Question.** Before searching, write the one narrow question, the decision it feeds, what would settle it, and the answer that would prove you wrong.
 2. **Original source.** How a product works comes from its official docs, which beat every other source. How our own systems behave comes from the code and the live record. A blog, a forum answer, a search summary or an AI's answer only points to a source: open that source and cite it.
 3. **Copies.** Pages that repeat one source count once.
 4. **What came after.** Give each source's date or version, and check whether a later release, changelog or issue changed it.
