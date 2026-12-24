@@ -109,6 +109,8 @@ const FORM = `RERUN_WHY="<what failed>: <${CAUSES.join(' | ')}>: <the evidence>"
 /** Why a rerun may not start, or null when it may. */
 export function held(rerun: Rerun, tried: Tried | null): string | null {
   if (tried !== null && NOT_FAILED.has(tried.conclusion)) return null;
+  // Stopped by hand or by a newer push, with no job that failed or ran past its limit.
+  if (tried?.conclusion === 'cancelled' && tried.failures === 0) return null;
   const twice = tried !== null && tried.failures > 1;
   if (twice && !(WHY.test(rerun.why) && TICKET.test(rerun.why))) {
     return `it has failed ${String(tried.failures)} times, so running it again proves nothing until its cause is fixed. Fix the cause and `

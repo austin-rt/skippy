@@ -39,6 +39,12 @@ void describe('a run that failed once', () => {
   void it('does not start again with no reason', () => {
     assert.match(refusal('gh run rerun 12 -R acme/common --failed', failedOnce) ?? '', /has to be looked into before it runs again/);
   });
+  void it('does not start again with no reason when only a gate that waits on a cancelled job failed', () => {
+    assert.match(refusal('gh run rerun 12', { conclusion: 'failure', failures: 0 }) ?? '', /looked into/);
+  });
+  void it('does not start again with no reason when it ended cancelled, as one past its time limit does', () => {
+    assert.match(refusal('gh run rerun 12', { conclusion: 'cancelled', failures: 1 }) ?? '', /looked into/);
+  });
   void it('starts again once the call names what failed, its cause and the evidence', () => {
     assert.equal(refusal(`${WHY} gh run rerun 12 -R acme/common`, failedOnce), null);
   });
@@ -81,6 +87,9 @@ void describe('what the gate leaves alone', () => {
   });
   void it('lets a run that ended neutral start again', () => {
     assert.equal(refusal('gh run rerun 12', { conclusion: 'neutral', failures: 0 }), null);
+  });
+  void it('lets a run that was only cancelled start again', () => {
+    assert.equal(refusal('gh run rerun 12', { conclusion: 'cancelled', failures: 0 }), null);
   });
   void it('gives no decision outside an acme workspace', () => {
     assert.equal(refusal('gh run rerun 12', failedOnce, outside), null);
