@@ -142,11 +142,11 @@ clear_queue() {
   local f p
   for f in "$waiting"/*; do  # a dead waiter's pid can be reused, so a live one must still have the start time it wrote
     [ -f "$f" ] || continue
-    p=$(started "${f##*.}"); [ -n "$p" ] && [ "$p" = "$(sed -n 3p "$f")" ] || rm -f "$f"
+    p=$(started "${f##*.}"); [ -n "$p" ] && [ "$p" = "$(sed -n 3p "$f" 2>/dev/null)" ] || rm -f "$f"
   done
   for f in "$claims"/*; do
     [ -f "$f" ] || continue
-    p=$(started "${f##*-}"); [ -n "$p" ] && [ "$p" = "$(sed -n 2p "$f")" ] || rm -f "$f"
+    p=$(started "${f##*-}"); [ -n "$p" ] && [ "$p" = "$(sed -n 2p "$f" 2>/dev/null)" ] || rm -f "$f"
   done
   [ -d "$lock" ] || return
   guard; [ -d "$lock" ] && ! holder_alive && free_lock; unguard

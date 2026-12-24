@@ -4,6 +4,7 @@
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 fails=0
+unset HEAVY_RUN_HELD  # set when heavy-run.sh runs this file, and each run below would then start at once
 export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held HEAVY_LOAD=$t/load.sh HEAVY_STACKS=$t/stacks HEAVY_WAIT=0 HEAVY_BUDGET=$t/budget.sh
 load() { printf '#!/bin/bash\necho "%s: test"\n' "$1" > "$t/load.sh"; }
 # The room check logs its arguments and answers "$1: test".
