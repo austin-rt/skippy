@@ -119,6 +119,9 @@ void describe('how many times a run has failed', () => {
   void it('leaves out a gate that failed because the job it waits on was cancelled', () => {
     assert.equal(failuresOf([job('e2e', 1, 'cancelled'), job('gate', 1, 'failure', 2), job('e2e', 2, 'cancelled'), job('gate', 2, 'failure', 2)]), 0);
   });
+  void it('counts every failure of a job that failed once with no other broken before it', () => {
+    assert.equal(failuresOf([job('gateway', 1, 'failure'), job('stories', 1, 'failure', 2), job('gateway', 2, 'success'), job('stories', 2, 'failure', 2)]), 2);
+  });
   void it('counts a job that failed after the ones before it passed', () => {
     assert.equal(failuresOf([job('build', 1, 'success'), job('e2e', 1, 'failure', 2), job('build', 2, 'success'), job('e2e', 2, 'failure', 2)]), 2);
   });

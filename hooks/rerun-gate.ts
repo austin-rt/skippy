@@ -75,10 +75,12 @@ export function failuresOf(jobs: readonly Job[], name?: string): number {
   const names = name === undefined ? jobs.filter((job) => job.attempt === last && broke(job)).map((job) => job.name) : [name];
   // An attempt lists each job it did not run again as it ended before, with the same start.
   const ran = jobs.filter((job) => !jobs.some((other) => other.attempt < job.attempt && other.name === job.name && other.startedAt === job.startedAt));
-  // A job that waits on others, such as a gate, starts once they ended, and fails because one of them did.
-  const own = ran.filter((job) => FAILED.has(job.conclusion)
-    && !ran.some((other) => other.attempt === job.attempt && broke(other) && other.endedAt <= job.startedAt));
-  return Math.max(0, ...names.map((each) => own.filter((job) => job.name === each).length));
+  const follows = (job: Job): boolean => ran.some((other) => other.attempt === job.attempt && broke(other) && other.endedAt <= job.startedAt);
+  return Math.max(0, ...names.map((each) => {
+    const failed = ran.filter((job) => job.name === each && FAILED.has(job.conclusion));
+    // A job that failed only ever after another broke is one that waits on it, such as a gate, and fails for it.
+    return failed.every(follows) ? 0 : failed.length;
+  }));
 }
 
 const lookUp: Lookup = ({ repo, target }, cwd) => {
