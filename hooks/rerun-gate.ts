@@ -1,0 +1,102 @@
+// PreToolUse on Bash: holds a second run of a failed GitHub Actions run until someone looked into the failure (AGENTS.md,
+// When a test or a check fails). gh run rerun, and the gh api calls that do the same, name what failed, which of the four
+// causes it was and the evidence in RERUN_WHY. A run that failed twice or more also names the issue or pull request that
+// holds the cause. A run that did not fail starts again freely. A line that hides the command, as in a script, is out of
+// its scope. Any exception exits 0 with no decision.
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { ASSIGNMENT, commandIndex, inFolders, positionals, type Words } from './shell-words.ts';
+import { covered, isObject, MAX_OUTPUT, output, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+
+export const CAUSES: readonly string[] = ['broken test', 'broken code', 'time limit', 'slowness'];
+const WHY = new RegExp(String.raw`^RERUN_WHY=\s*[^\s:].*?:\s*(?:${CAUSES.join('|')})\s*:\s*\S`, 'isu');
+// An issue or a pull request, by its address or as repository#number.
+const TICKET = /github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+|[\w.-]+#\d+/u;
+const GH = new Set(['gh']);
+const RUN_VALUES = new Set(['-R', '--repo', '-j', '--job']);
+const API_RERUN = /^\/?repos\/([^/]+\/[^/]+)\/actions\/(runs|jobs)\/([^/]+)\/rerun(?:-failed-jobs)?$/u;
+// The repository gh reads from the folder it runs in.
+const HERE = '{owner}/{repo}';
+// How a run or a job ended when its second run is no answer to a failure.
+const NOT_FAILED = new Set(['success', 'skipped', 'neutral']);
+
+export interface Rerun {
+  repo: string;
+  /** The run or the job, as its path under the repository's actions in GitHub's API. */
+  target: string;
+  why: string;
+}
+
+export interface Tried {
+  attempt: number;
+  conclusion: string;
+}
+
+export type Lookup = (rerun: Rerun, cwd: string) => Tried;
+
+const optionValue = (args: Words, long: string, short: string): string | undefined => {
+  const at = args.findIndex((word) => word === long || word === short);
+  return at === -1 ? args.find((word) => word.startsWith(`${long}=`))?.slice(long.length + 1) : args[at + 1];
+};
+
+/** The rerun a command asks GitHub for, or null. */
+export function rerunOf(words: Words): Rerun | null {
+  const at = commandIndex(words, GH);
+  if (path.basename(String(words[at])) !== 'gh') return null;
+  const args = words.slice(at + 1);
+  const why = words.slice(0, at).findLast((word) => ASSIGNMENT.test(word) && word.startsWith('RERUN_WHY=')) ?? '';
+  if (args[0] === 'api') {
+    const [, repo, kind, id] = args.map((word) => API_RERUN.exec(word)).find((found) => found !== null) ?? [];
+    return repo === undefined ? null : { repo, target: `${String(kind)}/${String(id)}`, why };
+  }
+  if (args.includes('--help') || args.includes('-h')) return null;
+  const [group, command, run] = positionals(args, RUN_VALUES);
+  if (group !== 'run' || command !== 'rerun') return null;
+  const job = optionValue(args, '--job', '-j');
+  return { repo: optionValue(args, '--repo', '-R') ?? HERE, target: job === undefined ? `runs/${String(run)}` : `jobs/${job}`, why };
+}
+
+const lookUp: Lookup = ({ repo, target }, cwd) => {
+  const answer: unknown = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/actions/${target}`],
+    { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore'] }));
+  if (!isObject(answer)) throw new Error('gh api answered no object');
+  return { attempt: Number(answer['run_attempt']), conclusion: text(answer['conclusion']) };
+};
+
+const RULE = 'AGENTS.md, When a test or a check fails';
+const FORM = `RERUN_WHY="<what failed>: <${CAUSES.join(' | ')}>: <the evidence>" gh run rerun ...`;
+
+/** Why a rerun may not start, or null when it may. */
+export function held(rerun: Rerun, tried: Tried | null): string | null {
+  if (tried !== null && NOT_FAILED.has(tried.conclusion)) return null;
+  const twice = tried !== null && tried.attempt > 1;
+  if (twice && !(WHY.test(rerun.why) && TICKET.test(rerun.why))) {
+    return `it has failed ${String(tried.attempt)} times, so running it again proves nothing until its cause is fixed. Fix the cause and `
+      + 'push the fix, which starts a new run. When the cause is outside this change, file it with the create-ticket skill, hand it on, and '
+      + `name that issue or the pull request that fixes it in the evidence: ${FORM}`;
+  }
+  if (WHY.test(rerun.why)) return null;
+  return 'its failure has to be looked into before it runs again. Read the failed step (gh run view <id> --log-failed), then say what '
+    + `failed, which of the four causes it was, and the evidence: ${FORM}. Broken code or a broken test fails the same way again, so fix `
+    + 'it instead';
+}
+
+export function decide(data: HookInput, look: Lookup = lookUp): PreToolUseOutput | null {
+  if (data.tool_name !== 'Bash' || !covered(data, false)) return null;
+  for (const [words, cwd] of inFolders(text(data.tool_input?.['command']), data.cwd ?? process.cwd())) {
+    const rerun = rerunOf(words);
+    if (rerun === null) continue;
+    let tried: Tried | null;
+    try {
+      tried = look(rerun, cwd);
+    } catch {
+      // A run GitHub does not name, such as a shell variable's, still needs its reason.
+      tried = null;
+    }
+    const why = held(rerun, tried);
+    if (why !== null) return output('deny', `skippy/hooks/rerun-gate.ts denied the rerun of ${rerun.repo} ${rerun.target}: ${why} (${RULE}).`);
+  }
+  return null;
+}
+
+if (import.meta.main) runHook(decide);

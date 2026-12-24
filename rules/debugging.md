@@ -7,6 +7,18 @@
 - Automation fails loudly: check each step's exit status and log a distinct failure line. A job that logs "finished" without checking its last step hides the failure.
 - Every deploy ends with a dead-weight sweep: remove what the change orphaned (a field nothing reads, a workflow nothing calls, a setting that points at something removed), backed up first where nothing it could be recovered from holds it, such as git or the vault. Archiving or switching it off instead is commenting out code: history is what brings it back.
 
+## When a test or a check fails
+
+This holds for a failure anywhere: on a pull request, in a batch, on a release, on dev or on a local run. Agents and bots all follow it.
+
+1. **The first failure gets a short look before anything runs again.** Read the failed step's log, then say what failed and which of four causes it was, with the evidence: a **broken test**, **broken code**, a **time limit** that is too short, or **slowness** of dev or the build machine. A broken test or broken code is fixed, not run again.
+2. **The second failure of the same test ends the running.** Before a third run, fix the cause, whichever of the four it is, or file it through the `create-ticket` skill and hand it on. Slowness that fails a test twice is a fault to fix like the others.
+3. **Every way of running the same thing again counts:** a rerun of the run, an empty commit, a push or a merge of `develop` made to start the checks, a new dispatch, a flow played again on dev or locally.
+4. **A test that passes only on a second try inside one run counts as a first failure.** Playwright's `github` reporter lists it as flaky on the run's page. The agent whose run it was looks into it as in step 1.
+5. **A longer time limit or one more retry is a fix only for a cause that was found.** The change that raises either names that cause.
+
+`gh run rerun` takes the look with it: `RERUN_WHY="<what failed>: <broken test | broken code | time limit | slowness>: <the evidence>" gh run rerun <id>`, with the issue or pull request that holds the cause in the evidence once the run has failed twice. The `rerun-gate` hook refuses it otherwise.
+
 ## Root cause
 
 A bug, a failed run, a broken deploy, a wrong answer from a model or a wrong change by an agent gets a root cause, not a patch on its symptom. Use the 5 Whys:
