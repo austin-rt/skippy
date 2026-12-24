@@ -15,7 +15,7 @@ check() {
   printf '%s\n' "$ps" > "$dir/ps"
   while read -r pid _ _ _ cmd; do
     case $cmd in
-      "claude "*) printf '{"pid":%s,"sessionId":"%s"}\n' "$pid" "${cmd#claude }" > "$dir/sessions/${cmd#claude }.json";;
+      "claude "*) printf '{"pid":%s,"sessionId":"%s","name":"engineer: %s"}\n' "$pid" "${cmd#claude }" "${cmd#claude }" > "$dir/sessions/${cmd#claude }.json";;
       *"heavy-run.sh "*) echo "${cmd##* }" > "$dir/claims/1.0-$pid";;
     esac
   done <<<"$ps"
@@ -29,24 +29,35 @@ three="100 1 512000 1.0 claude e1
 200 1 512000 1.0 claude e2
 300 1 512000 1.0 claude e3"
 check "three light engineers each owe what they may grow into" pro "$(L 20 61)" "e1 e2 e3" "$three" \
-  "ROOM:" "has 19.5 GB free, keeps 6.4 GB free and owes 4.5 GB to 3 engineers and 0 heavy runs, leaving 8.6 GB"
+  "ROOM:" "has 19.5 GB free, keeps 6.4 GB free and owes 3.0 GB to 3 engineers and 0 heavy runs, leaving 10.1 GB"
 check "nothing starts while the load reads FULL" pro "$(L 50 61 normal 8 32 FULL)" "e1" "$three" "NO ROOM:" "load reads FULL: CPU 50%"
 check "nothing starts while memory pressure is above normal" pro "$(L 20 61 warn)" "e1" "$three" "NO ROOM:" "memory pressure is warn"
 CALL=1 check "the small Mac starts nothing during a call" air "$(L 20 61 normal 10 24)" "e1" "$three" "NO ROOM:" "this Mac is on a call"
 CALL=1 check "the large Mac ignores the call reading" pro "$(L 20 61)" "e1" "$three" "ROOM:" ""
-# 50% of 32 GB is 16384 MB, less the 6553 MB floor: 7783 owed leaves exactly 2048.
+# 50% of 32 GB is 16384 MB, less the 6553 MB floor: 2695 owed leaves exactly 7136, an engineer's 1536 beside the 5600 of
+# two browser runs.
+fit="11 1 0 0 claude e1
+12 1 386048 0 claude e2"
+check "an engineer that fits exactly beside two browser runs has room" pro "$(L 20 50)" "e1 e2" "$fit" "ROOM: an engineer needs 1.5 GB beside 5.5 GB kept" "leaving 7.0 GB"
+check "one megabyte short has no room" pro "$(L 20 50)" "e1 e2" "${fit/386048/385024}" "NO ROOM:" "owes 2.6 GB"
+# A browser run going leaves one more to keep room for: 5495 owed leaves exactly 4336.
 fit="11 1 0 0 claude e1
 12 1 0 0 claude e2
 13 1 0 0 claude e3
-14 1 418816 0 claude e4"
-check "an engineer that fits exactly has room" pro "$(L 20 50)" "e1 e2 e3 e4" "$fit" "ROOM:" "leaving 2.0 GB"
-check "one megabyte short has no room" pro "$(L 20 50)" "e1 e2 e3 e4" "${fit/418816/417792}" "NO ROOM:" "owes 7.6 GB"
-check "an engineer past 2 GB owes nothing, and its heavy runs count on their own" pro "$(L 20 61)" "e1" \
+14 1 664576 0 claude e4
+500 1 0 0.0 bash heavy-run.sh browser
+501 500 2867200 300.0 camoufox"
+check "a browser run going counts as one of the two an engineer leaves room for" pro "$(L 20 50)" "e1 e2 e3 e4" "$fit" "ROOM:" "beside 2.7 GB kept"
+check "one megabyte short beside a browser run has no room" pro "$(L 20 50)" "e1 e2 e3 e4" "${fit/664576/663552}" "NO ROOM:" "beside 2.7 GB kept"
+check "an engineer leaves room for one more run beside two going" pro "$(L 20 50)" "e1 e2 e3 e4" "${fit/664576/663552}
+600 1 0 0.0 bash heavy-run.sh browser
+601 600 2867200 300.0 camoufox" "NO ROOM:" "beside 2.7 GB kept"
+check "an engineer past 1.5 GB owes nothing, and its heavy runs count on their own" pro "$(L 20 61)" "e1" \
 "100 1 2200000 1.0 claude e1
 101 100 1000 0.0 bash heavy-run.sh test
 102 101 9000000 300.0 node vitest" "ROOM:" "owes 0.0 GB to 1 engineers and 1 heavy runs"
 check "a designer and a gone engineer owe nothing" pro "$(L 20 61)" "e1 e2" "100 1 512000 1.0 claude d1" "ROOM:" "owes 0.0 GB to 0 engineers"
-check "a session the new one replaces is left out" pro "$(L 20 61)" "e1 e2 e3" "$three" "ROOM:" "owes 3.0 GB to 2 engineers" --except e3
+check "a session the new one replaces is left out" pro "$(L 20 61)" "e1 e2 e3" "$three" "ROOM:" "owes 2.0 GB to 2 engineers" --except e3
 check "a heavy run with no other going needs only the gates" pro "$(L 40 25)" "e1 e2 e3" "$three" "ROOM: no other heavy run is going" "" --kind emulator
 check "an engineer has no such pass" pro "$(L 40 25)" "e1 e2 e3" "$three" "NO ROOM:" "" --kind engineer
 check "a running browser owes its cost less its footprint" pro "$(L 20 61)" "" \
@@ -81,7 +92,26 @@ USE=$'100 344 9\n200 547 9\n300 1651 9\n501 1300 40\n502 1309 80' check "a brows
   air "$(L 16 47 normal 10 24)" "e1 e2 e3" "100 1 394240 0.0 claude e1
 200 1 400384 0.0 claude e2
 300 1 838656 0.0 claude e3
-${phone//1024000/873472}" "ROOM:" "to 3 engineers and 1 heavy runs, leaving 2.8 GB" --kind browser
+${phone//1024000/873472}" "ROOM:" "to 3 engineers and 1 heavy runs (browser), leaving 4.8 GB" --kind browser
+# The small Mac: five engineers and a phone run, with four runs waiting.
+five="100 1 1350656 0.0 claude e1
+200 1 514048 0.0 claude e2
+300 1 365568 0.0 claude e3
+410 1 337920 0.0 claude e4
+420 1 307200 0.0 claude e5
+${phone/400 1 /400 200 }"
+ids="e1 e2 e3 e4 e5" full=$'501 1300 40\n502 1309 80'
+USE=$full check "a browser run starts beside a phone run on an Air holding five engineers" \
+  air "$(L 10 55 normal 10 24)" "$ids" "$five" "ROOM:" "leaving 6.7 GB" --kind browser
+USE=$full check "a browser run starts beside a second phone run that began after the last engineer" \
+  air "$(L 10 50 normal 10 24)" "$ids" "$five
+700 1 0 0.0 bash heavy-run.sh browser" "ROOM:" "leaving 2.8 GB" --kind browser
+USE=$full check "the line names the kind and session of each heavy run going" \
+  air "$(L 10 55 normal 10 24)" "$ids" "$five" "" "1 heavy runs (browser of engineer: e2), leaving" --kind browser
+USE=$full check "a browser run past the small Mac's free memory is refused" \
+  air "$(L 10 35 normal 10 24)" "$ids" "$five" "NO ROOM:" "leaving 1.9 GB" --kind browser
+USE=$full check "no engineer takes the room the others' runs need" \
+  air "$(L 10 55 normal 10 24)" "$ids" "$five" "NO ROOM:" "needs 1.5 GB beside 2.7 GB kept"
 USE=$bundled check "what a phone run owes falls by the CPU it uses now" pro "$(L 25 75)" "" "${phone/1024000 0.0 node playwright/1024000 40.0 node playwright}" \
   "ROOM:" "once 0.6 owed" --kind test
 USE=$'501 1000 40\n502 1000 79' check "a phone run still bundling owes a browser's CPU" pro "$(L 25 75)" "" "$phone" "NO ROOM:" "once 3.0 owed" --kind test
@@ -96,7 +126,7 @@ USE=$bundled check "nothing starts beside a phone run while the load reads OVER"
 USE=$'500 0 1\n501 2000 1' check "a run's compressed memory is taken off what it owes" air "$(L 16 50 normal 10 24)" "" \
 "500 1 0 0.0 bash heavy-run.sh browser
 501 500 512000 0.0 camoufox" "ROOM:" "owes 0.8 GB to 0 engineers and 1 heavy runs" --kind test
-USE='100 1536 1' check "an engineer's compressed memory is taken off what it owes" air "$(L 16 50 normal 10 24)" "e1" \
+USE='100 1024 1' check "an engineer's compressed memory is taken off what it owes" air "$(L 16 55 normal 10 24)" "e1" \
   "100 1 512000 1.0 claude e1" "ROOM:" "owes 0.5 GB to 1 engineers"
 sleep 60 & p=$!
 read -r pid mb cpu <<<"$(ps -o pid= -p $p | /usr/bin/python3 "$here/proc-use.py")"; kill $p

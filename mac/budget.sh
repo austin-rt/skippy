@@ -5,12 +5,14 @@
 # does. --load takes a load.sh line already read, and load.sh is read otherwise.
 # Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory or Docker's VM) or memory pressure is above
 # normal, nor on the small Mac during a call (call.py). Past those gates, work starts light and grows, so several starts on one
-# good reading would grow together: each running engineer still owes the room it may grow into, up to 2 GB, and each
-# heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A flow run on a test
-# phone (phone-run.sh) owes less CPU once it has bundled the app (phone_run, below). A newcomer starts
+# good reading would grow together: each running engineer still owes the room it may grow into, up to 1.5 GB, its heavy runs
+# aside (to a heavy run, the engineers owe 1.5 GB together at most), and each heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A
+# flow run on a test phone (phone-run.sh) owes less CPU once it has bundled the app (phone_run, below). A newcomer starts
 # when macOS's free memory, less the 20% load.sh keeps free and less what is owed, holds its memory, and the CPU left
 # under load.sh's OVER line, less what is owed, holds its CPU. A heavy run with no other heavy run going needs only the
-# gates, so one always moves.
+# gates, so one always moves. An engineer also leaves the memory of two browser runs, the ones going counted, and always of
+# one more, so that the engineers a Mac holds can run a test beside phone runs, which go on for an hour.
+# The line names each heavy run going by its kind and the session that started it.
 # BUDGET_MAC, BUDGET_ROSTER, BUDGET_SESSIONS, BUDGET_CLAIMS, BUDGET_PS (a `ps -axo pid=,ppid=,rss=,%cpu=,command=`
 # listing), BUDGET_USE (proc-use.py's lines for it), BUDGET_LOAD and BUDGET_CALL (1 on a call) are for the tests.
 set -u
@@ -34,10 +36,11 @@ mac=${BUDGET_MAC:-$mac}
 # What each kind needs at its peak: memory in MB by physical footprint, and CPU in hundredths of a core, measured on the large Mac.
 # A test run takes the four workers VITEST_MAX_WORKERS allows. A native build takes
 # about 8 GB (measured on the runners) and every core it is given. Docker runs in colima's VM, whose memory and
-# CPU load.sh reads, so it costs nothing here.
+# CPU load.sh reads, so it costs nothing here. An engineer's cost leaves out its heavy runs, which load.sh's size for a
+# session includes.
 cost() {
   case $1 in
-    engineer)  echo "2048 0";;
+    engineer)  echo "1536 0";;
     test)      echo "1200 400";;
     site)      echo "1000 200";;
     browser)   echo "2800 300";;
@@ -92,14 +95,25 @@ phone_run() {
 running() { awk -v p="$1" '$1 == p {found = 1} END {exit !found}' "$snap"; }
 
 engineers=$(jq -r '.engineers[]?.sessionId // empty' "$roster" 2>/dev/null)
-owed_mb=0 owed_cpu=0 n=0 runs=0
+read -r engineer_mb _ <<<"$(cost engineer)"
+read -r browser_mb _ <<<"$(cost browser)"
+owed_mb=0 owed_cpu=0 n=0 runs=0 runs_mb=0 names="" going=""
 for f in "$sessions"/*.json; do
   [ -f "$f" ] || continue
-  p=$(jq -r '.pid // empty' "$f"); sid=$(jq -r '.sessionId // empty' "$f")
-  [ -n "$sid" ] && grep -qxF "$sid" <<<"$engineers" && [ "$sid" != "$except" ] && [ -n "$p" ] && running "$p" || continue
+  IFS=$'\t' read -r p sid name <<<"$(jq -r '[.pid // "-", .sessionId // "-", .name // "a session with no name"] | @tsv' "$f")"
+  names+="$p $name"$'\n'
+  grep -qxF -- "$sid" <<<"$engineers" && [ "$sid" != "$except" ] && running "$p" || continue
   read -r mb _ <<<"$(usage "$p" 1)"
-  n=$((n + 1)); [ "$mb" -lt 2048 ] && owed_mb=$((owed_mb + 2048 - mb))
+  n=$((n + 1)); [ "$mb" -lt "$engineer_mb" ] && owed_mb=$((owed_mb + engineer_mb - mb))
 done
+# Engineers do not all grow at once: the small Mac's four grew by 1.5 GB together at most. So a heavy run
+# leaves room for one engineer's growth, while a new engineer leaves it for each, since it stays for hours.
+[ "$kind" != engineer ] && [ "$owed_mb" -gt "$engineer_mb" ] && owed_mb=$engineer_mb
+# The name of the session above a heavy run, or nothing for one started over SSH, which has no session here.
+owner() {
+  awk -v p="$1" 'FILENAME == ARGV[1] {x = $1; sub(/^[^ ]* /, ""); if (x != "") name[x] = $0; next} {pp[$1] = $2}
+    END {while (p > 1 && p in pp && !(p in name)) p = pp[p]; if (p in name) print name[p]}' <(printf '%s' "$names") "$snap"
+}
 # A claim is a file named <arrival>-<heavy-run.sh pid>, its first line the run's kind.
 for f in "$claims"/*; do
   [ -f "$f" ] || continue
@@ -111,7 +125,8 @@ for f in "$claims"/*; do
   # until its live processes have spent two minutes of CPU, and one core after that: past its bundling a run peaked at 0.6
   # cores. A Metro started again has spent none.
   case $k in browser | test) [ "$spent" -ge 120 ] && phone_run "$p" && c_cpu=100;; esac
-  runs=$((runs + 1))
+  runs=$((runs + 1)) runs_mb=$((runs_mb + c_mb))
+  who=$(owner "$p"); going+="${going:+, }$k${who:+ of $who}"
   [ "$mb" -lt "$c_mb" ] && owed_mb=$((owed_mb + c_mb - mb))
   [ "$cpu" -lt "$c_cpu" ] && owed_cpu=$((owed_cpu + c_cpu - cpu))
 done
@@ -124,8 +139,11 @@ cpu_need=$need_cpu; [ "$cpu_need" -gt 400 ] && cpu_need=400
 room_cpu=$((cores * (95 - busy) - owed_cpu))
 gb() { awk -v m="$1" 'BEGIN {printf "%.1f", m / 1024}'; }
 co() { awk -v c="$1" 'BEGIN {printf "%.1f", c / 100}'; }
-what="an engineer"; [ "$kind" = engineer ] || what="a $kind run"
-line="$what needs $(gb "$need_mb") GB and $(co "$cpu_need") cores. The $mac has $(gb "$free_mb") GB free, keeps $(gb "$floor_mb") GB free and owes $(gb "$owed_mb") GB to $n engineers and $runs heavy runs, leaving $(gb "$room_mb") GB, and has $(co "$room_cpu") cores under 95% busy once $(co "$owed_cpu") owed are taken off"
+if [ "$kind" = engineer ]; then
+  kept_mb=$((2 * browser_mb - runs_mb)); [ "$kept_mb" -lt "$browser_mb" ] && kept_mb=$browser_mb
+  what="an engineer needs $(gb "$need_mb") GB beside $(gb "$kept_mb") GB kept for heavy runs"; need_mb=$((need_mb + kept_mb))
+else what="a $kind run needs $(gb "$need_mb") GB"; fi
+line="$what and $(co "$cpu_need") cores. The $mac has $(gb "$free_mb") GB free, keeps $(gb "$floor_mb") GB free and owes $(gb "$owed_mb") GB to $n engineers and $runs heavy runs${going:+ ($going)}, leaving $(gb "$room_mb") GB, and has $(co "$room_cpu") cores under 95% busy once $(co "$owed_cpu") owed are taken off"
 if [ "$kind" != engineer ] && [ "$runs" = 0 ]; then echo "ROOM: no other heavy run is going and the load reads OK. $line"
 elif [ "$room_mb" -ge "$need_mb" ] && [ "$room_cpu" -ge "$cpu_need" ]; then echo "ROOM: $line"
 else echo "NO ROOM: $line"; fi
