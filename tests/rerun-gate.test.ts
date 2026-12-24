@@ -141,7 +141,7 @@ void describe('the hook as a command', () => {
   });
   // The jobs of every attempt, in the two pages gh reads them in. Job 1 ran past its limit, and someone stopped job 2.
   const pages = JSON.stringify([
-    { jobs: [listed(1, 'e2e', 1, 'cancelled'), listed(2, 'e2e', 2, 'cancelled')] },
+    { jobs: [listed(1, 'e2e', 1, 'cancelled'), listed(2, 'static', 2, 'cancelled')] },
     { jobs: [listed(3, 'e2e', 3, 'failure'), listed(4, 'static', 3, 'failure')] },
   ]);
   /** What the hook prints for a rerun when gh answers for that run or job with this. */

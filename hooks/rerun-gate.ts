@@ -83,6 +83,8 @@ export function failuresOf(jobs: readonly Job[], name?: string): number {
   }));
 }
 
+const objects = (listed: unknown): Record<string, unknown>[] => [listed].flat().filter(isObject);
+
 const lookUp: Lookup = ({ repo, target }, cwd) => {
   const read = (under: string, ...flags: string[]): unknown => JSON.parse(execFileSync('gh',
     ['api', `repos/${repo}/${under}`, ...flags],
@@ -91,10 +93,10 @@ const lookUp: Lookup = ({ repo, target }, cwd) => {
   if (!isObject(answer)) throw new Error('gh api answered no object');
   const isJob = target.startsWith('jobs/');
   const run = isJob ? `runs/${String(answer['run_id'])}` : target;
-  const pages = read(`actions/${run}/jobs?filter=all&per_page=100`, '--paginate', '--slurp') as { jobs: Record<string, unknown>[] }[];
+  const pages = objects(read(`actions/${run}/jobs?filter=all&per_page=100`, '--paginate', '--slurp'));
   const cutOff = (job: Record<string, unknown>): boolean => job['conclusion'] === 'cancelled'
-    && (read(`check-runs/${String(job['id'])}/annotations`) as Record<string, unknown>[]).some((note) => text(note['message']).includes(CUT_OFF));
-  const jobs = pages.flatMap((page) => page.jobs).map((job) => ({
+    && objects(read(`check-runs/${String(job['id'])}/annotations`)).some((note) => text(note['message']).includes(CUT_OFF));
+  const jobs = pages.flatMap((page) => objects(page['jobs'])).map((job) => ({
     name: text(job['name']), attempt: Number(job['run_attempt']), conclusion: cutOff(job) ? 'timed_out' : text(job['conclusion']),
     startedAt: text(job['started_at']), endedAt: text(job['completed_at']),
   }));
