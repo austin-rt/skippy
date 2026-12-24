@@ -368,6 +368,17 @@ check "the oldest holder goes ahead of an earlier waiter on a full Mac" "$(run $
 reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"
 check "a waiter that gives up leaves no ticket" "$(run $$ true)$(tickets)" 30
 
+# A load check that counts its readings.
+counted() { printf '#!/bin/bash\necho x >> "%s/loadreads"\necho "%s: test"\n' "$t" "$1" > "$t/load.sh"; rm -f "$t/loadreads"; }
+loadreads() { cat "$t/loadreads" 2>/dev/null | wc -l | tr -d ' '; }
+reset; counted OK; ticket $queued $other 0
+check "a run behind an earlier one waits without reading the load" "$(run $$ true) $(loadreads)" "3 0"
+reset; counted OK; ticket $queued $other 1
+check "a device behind an earlier device waits without reading the load" "$(run $$ ": xcrun simctl boot C") $(loadreads)" "3 0"
+reset; hold $third "simulator $sim" 100; past $sim 100; ticket $queued $other 0
+check "the first device in line has an idle one taken down though a plain run is ahead of it" \
+  "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "3 0"
+
 # Probes that read the Mac itself, through stand-ins: docker and adb answer at once, and xcrun hangs past the limit.
 mkdir -p "$t/probe" "$t/late"
 printf '#!/bin/bash\n' > "$t/probe/docker"
@@ -469,6 +480,22 @@ HEAVY_WAIT=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "echo second >> 
 until [ "$(checktickets)" = 2 ]; do sleep 0.1; done
 kill $holder; wait $first $second
 check "check waiters start in the order they arrived" "$(tr '\n' ' ' < "$t/order")" "first second "
+
+# A ps that counts its calls, for the check that waits behind $queued's ticket.
+mkdir -p "$t/count"; printf '#!/bin/bash\necho x >> "%s/pscalls"\nexec /bin/ps "$@"\n' "$t" > "$t/count/ps"; chmod +x "$t/count/ps"
+pscalls() { wc -l < "$t/pscalls" | tr -d ' '; }
+ahead_ticket() { mkdir -p "$t/lock.check.waiting"; printf '%s 0\n%s\n%s\n' $other "an earlier check" "$2" > "$t/lock.check.waiting/1000000000.000000.$1"; }
+reset; ahead_ticket $queued "$(LC_ALL=C TZ=UTC ps -o lstart= -p $queued)"; : > "$t/pscalls"; rm -f "$t/ran"
+PATH="$t/count:$PATH" HEAVY_WAIT=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/ran" >/dev/null 2>&1 & waiter=$!
+until [ "$(checktickets)" = 2 ]; do sleep 0.1; done; sleep 2; calls=$(pscalls); sleep 4
+check "a check in line reads no process while the one ahead of it lives" "$(($(pscalls) - calls)) $(ran)" "0 unstarted"
+ahead_ticket $queued "Thu Jan  1 00:00:00 1970"; SECONDS=0; wait $waiter
+check "a check in line finds within a minute that the pid ahead of it is another process's now" "$(ran) $([ $SECONDS -lt 60 ] && echo soon || echo late)" "ran soon"
+
+reset; sleep 300 & holder=$!; ahead_ticket $holder "$(LC_ALL=C TZ=UTC ps -o lstart= -p $holder)"; rm -f "$t/ran"
+HEAVY_WAIT=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/ran" >/dev/null 2>&1 & waiter=$!
+until [ "$(checktickets)" = 2 ]; do sleep 0.1; done; sleep 2; kill -9 $holder; SECONDS=0; wait $waiter
+check "a check starts at once when the one ahead of it was killed" "$(ran) $([ $SECONDS -lt 10 ] && echo soon || echo late)" "ran soon"
 
 reset; rm -f "$t/started"
 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/started; perl -e 'sleep 300' -- check-run-$$ | cat" >/dev/null 2>&1 & running=$!

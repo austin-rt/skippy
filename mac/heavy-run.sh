@@ -240,9 +240,19 @@ run_check() {
 }
 # Waits for its turn and an OK load, and returns holding the check lock, or ends the run.
 await_check() {
-  local i=0 told= first pause
+  local i=0 told= first pause pid seen= same=0
   enqueue
   while :; do
+    # A check behind another, or behind the check lock, asks once a second, so it looks with nothing but the shell itself: a
+    # process or more per ticket each time took a tenth of a core for every check in line. While the same live process is
+    # ahead there is nothing new to do. Twice a minute it looks in full, for a pid that another process was given since.
+    for first in "$waiting"/*; do break; done
+    pid=${first##*.}
+    [ "$first" = "$ticket" ] && { pid=; read -r pid < "$lock/run"; } 2>/dev/null
+    if [ -n "$pid" ] && [ "$first $pid" = "$seen" ] && [ $same -lt 30 ] && kill -0 "$pid" 2>/dev/null; then
+      same=$((same + 1)); sleep 1; continue
+    fi
+    seen="$first $pid" same=0
     clear_queue
     for first in "$waiting"/*; do break; done
     if [ "$first" = "$ticket" ] && [ ! -d "$lock" ]; then
@@ -568,12 +578,34 @@ ahead() {
   return 1
 }
 
-# The slot goes to the earliest waiter the rules let run, not to whoever polls first.
+# Prints the command of the earliest waiter that goes before this one whatever the Mac's load and devices are, and fails when
+# there is none: an earlier one of the same sort, a device or not, since the rules let it run whenever they let this one. The
+# session with the oldest held stack goes past the line, so nothing is before it.
+behind() {
+  local f s d
+  [ -s "$mine" ] && [ "$(oldest_holder)" = "$me" ] && return 1
+  for f in "$waiting"/*; do
+    [ "$f" = "$ticket" ] && return 1
+    [ -f "$f" ] && read -r s d < "$f" || continue
+    [ "$d" = "${device:-0}" ] && { sed -n 2p "$f"; return 0; }
+  done
+  return 1
+}
+
+# The slot goes to the earliest waiter the rules let run, not to whoever polls first. Only the first in line of each sort reads
+# the load, Docker and the devices, so a long line costs the Mac what a short one does.
 enqueue
 i=0
 while :; do
   i=$((i + 1))
   clear_stale
+  if first=$(behind); then
+    verdict="WAIT: an earlier waiter goes first: $first" in_use=
+    write_ticket "$verdict; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
+    [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. $holds"
+    [ "$wait_s" = 0 ] && break
+    sleep "$wait_s"; continue
+  fi
   scan_or_stop
   load_verdict=$(limited bash "$load" --top 0); [ $? = 124 ] && { echo "heavy-run: not run. The load check hung"; exit 5; }
   load_verdict=${load_verdict%%$'\n'*}

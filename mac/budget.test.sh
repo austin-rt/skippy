@@ -136,22 +136,36 @@ idle_test() { check "$1" pro "$(L 25 75)" "" "$server" "$2" "$3" --kind test; } 
 # What the last check left on record for the server's claim, or none.
 record() { cat "$dir/claims.idle"/*-500 2>/dev/null || echo none; }
 same() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
-AGE=180 USE='501 1000 17 17.9' idle_test "a run idle since its start three minutes ago owes no CPU" "ROOM:" "once 0.0 owed"
-AGE=179 USE='501 1000 0 0' idle_test "a run that began under three minutes ago owes its CPU, however little it has used" "NO ROOM:" "once 4.0 owed"
+AGE=180 USE=$'500 2 0 0\n501 1000 17 17.9' idle_test "a run idle since its start three minutes ago owes no CPU" "ROOM:" "once 0.0 owed"
+AGE=179 USE=$'500 2 0 0\n501 1000 0 0' idle_test "a run that began under three minutes ago owes its CPU, however little it has used" "NO ROOM:" "once 4.0 owed"
 AGE=900 USE=$'500 2 0 13.0\n501 1000 5 5.0' idle_test "a run whose ended children did the work is not idle" "NO ROOM:" "once 4.0 owed"
 same "a busy run is recorded with the time and what it has spent" "$(record)" "10000 18"
 mkdir -p "$dir/claims.idle"
 echo "9820 100" > "$dir/claims.idle/9100.0-500"
-AGE=900 USE='501 1000 117 117' idle_test "a run idle for three minutes since it was last busy owes no CPU" "ROOM:" "once 0.0 owed"
+AGE=900 USE=$'500 2 0 0\n501 1000 117 117' idle_test "a run idle for three minutes since it was last busy owes no CPU" "ROOM:" "once 0.0 owed"
 echo "9821 100" > "$dir/claims.idle/9100.0-500"
-AGE=900 USE='501 1000 117 117' idle_test "a run last busy under three minutes ago owes its CPU" "NO ROOM:" "once 4.0 owed"
+AGE=900 USE=$'500 2 0 0\n501 1000 117 117' idle_test "a run last busy under three minutes ago owes its CPU" "NO ROOM:" "once 4.0 owed"
 echo "9000 100" > "$dir/claims.idle/9100.0-500"
-AGE=900 USE='501 1000 118 118' idle_test "an idle run that starts to work owes its CPU again" "NO ROOM:" "once 4.0 owed"
+AGE=900 USE=$'500 2 0 0\n501 1000 118 118' idle_test "an idle run that starts to work owes its CPU again" "NO ROOM:" "once 4.0 owed"
 echo "9000 100" > "$dir/claims.idle/9100.0-500"
-AGE=900 USE='501 1000 90 90' idle_test "a run whose total fell was at work" "NO ROOM:" "once 4.0 owed"
+AGE=900 USE=$'500 2 0 0\n501 1000 90 90' idle_test "a run whose total fell was at work" "NO ROOM:" "once 4.0 owed"
 idle_test "the record of a claim that is gone" "NO ROOM:" "once 4.0 owed"
 same "is cleared" "$(record)" none
-AGE=900 USE='501 1000 0 0' check "a phone run idle on the Mac still owes a browser's CPU until it has bundled" pro "$(L 25 75)" "" "$phone" "NO ROOM:" "once 3.0 owed" --kind test
+AGE=900 idle_test "a run whose CPU could not be read owes its CPU" "NO ROOM:" "once 4.0 owed"
+native="${server/heavy-run.sh test/heavy-run.sh native}
+900 1 300000 0.0 java org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.3.1
+901 900 300000 0.0 ninja"
+native_test() { check "$1" pro "$(L 25 75)" "" "$native" "$2" "$3" --kind test; }  # name, verdict, text
+mkdir -p "$dir/claims.idle"
+echo "9000 1000 900" > "$dir/claims.idle/9100.0-500"
+AGE=900 USE=$'500 2 0 0\n501 300 5 5\n900 300 900 900\n901 300 113 113' native_test "a native build whose Gradle daemon works owes every core" "NO ROOM:" "once 8.0 owed"
+echo "9000 1000 900" > "$dir/claims.idle/9100.0-500"
+AGE=900 USE=$'500 2 0 0\n501 300 5 5\n900 300 900 900\n901 300 112 112' native_test "a native build idle with its Gradle daemon owes no CPU" "ROOM:" "once 0.0 owed"
+echo "9000 1000 900,950" > "$dir/claims.idle/9100.0-500"
+AGE=900 USE=$'500 2 0 0\n501 300 5 5\n900 300 900 900\n901 300 112 112' native_test "a native build one of whose daemons ended owes every core" "NO ROOM:" "once 8.0 owed"
+same "a native build is recorded with its daemons" "$(record)" "10000 1017 900"
+AGE=900 USE=$'500 2 0 0\n501 300 5 5' native_test "a native build whose daemon could not be read owes every core" "NO ROOM:" "once 8.0 owed"
+AGE=900 USE=$'500 2 0 0\n501 1000 0 0' check "a phone run idle on the Mac still owes a browser's CPU until it has bundled" pro "$(L 25 75)" "" "$phone" "NO ROOM:" "once 3.0 owed" --kind test
 sleep 60 & p=$!
 read -r pid mb cpu _ <<<"$(ps -o pid= -p $p | /usr/bin/python3 "$here/proc-use.py")"; kill $p
 [ "$pid" = $p ] && [[ $mb =~ ^[0-9]+$ ]] && [ "$cpu" = 0 ] && echo "ok   proc-use.py reads a live process" || { echo "FAIL proc-use.py: $pid $mb $cpu"; fails=$((fails + 1)); }

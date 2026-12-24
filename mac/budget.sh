@@ -79,16 +79,16 @@ snap=$(mktemp); use=$(mktemp); trap 'rm -f "$snap" "$use"' EXIT
 if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS" > "$snap"; else ps -axo pid=,ppid=,rss=,%cpu=,command= > "$snap"; fi
 if [ -n "${BUDGET_USE:-}" ]; then cat "$BUDGET_USE" > "$use"; else /usr/bin/python3 "$here/proc-use.py" < "$snap" > "$use" 2>/dev/null; fi
 # What a process and everything under it use: memory (MB), CPU now (hundredths of a core), the CPU seconds its live processes
-# have spent, and the CPU seconds the whole run has spent, ended processes included. Memory is the larger of resident, which
-# leaves out compressed pages, and footprint, which leaves out shared ones. With $2 set to 1, the subtrees of heavy-run.sh and
-# phone-run.sh are left out, since a heavy run counts on its own.
+# have spent, and the CPU seconds the whole run has spent, ended processes included, or nothing when unread. Memory
+# is the larger of resident, which leaves out compressed pages, and footprint, which leaves out shared ones. With $2 set to 1,
+# the subtrees of heavy-run.sh and phone-run.sh are left out, since a heavy run counts on its own.
 usage() {
   awk -v root="$1" -v cut_heavy="$2" '
     FILENAME == ARGV[1] {foot[$1] = $2; spent[$1] = $3; total[$1] = $4; next}
     {pp[$1] = $2; r[$1] = $3; c[$1] = $4; if (cut_heavy && $1 != root && $0 ~ /heavy-run\.sh|phone-run\.sh|phone_run\.py/) cut[$1] = 1}
     END {for (q in r) {x = q; while (x != "" && x != root && x != 1 && x != 0 && !(x in cut)) x = pp[x]
                        if (x == root) {m += r[q]; u += c[q]; f += foot[q]; s += spent[q]; t += total[q]}}
-         m /= 1024; printf "%d %d %d %d", (m > f ? m : f), u, s, t}' "$use" "$snap"
+         m /= 1024; printf "%d %d %d", (m > f ? m : f), u, s; if (total[root] != "") printf " %d", t}' "$use" "$snap"
 }
 # Whether a heavy run is on a test phone's turn: phone_run.py runs above it.
 phone_run() {
@@ -99,12 +99,14 @@ phone_run() {
 # core, over the last three minutes or more. $claims.idle holds when each run was last seen busy and what it had spent by
 # then. A run not read before counts from its start, which its claim's name begins with, so one just started is never idle.
 idle() {
-  local at="" was=""
-  [ -f "$claims.idle/$1" ] && read -r at was < "$claims.idle/$1"
+  local at="" was="" with="${3:-}"
+  [ -n "$2" ] || return 1
+  [ -f "$claims.idle/$1" ] && read -r at was with < "$claims.idle/$1"
   [ -n "$was" ] || { at=${1%%.*}; was=0; }
-  # A total that fell is a child that ended uncounted, so the run was at work.
-  if [ $(($2 - was)) -ge 18 ] || [ "$2" -lt "$was" ]; then
-    mkdir -p "$claims.idle"; echo "$now $2" > "$claims.idle/$1"; return 1
+  # A total that fell is a child that ended uncounted, so the run was at work. Other daemons than last time ($3) leave the two
+  # totals not comparable, so that counts as work too.
+  if [ $(($2 - was)) -ge 18 ] || [ "$2" -lt "$was" ] || [ "$with" != "${3:-}" ]; then
+    mkdir -p "$claims.idle"; echo "$now $2${3:+ $3}" > "$claims.idle/$1"; return 1
   fi
   [ $((now - at)) -ge 180 ]
 }
@@ -144,7 +146,15 @@ for f in "$claims"/*; do
   # cores. A Metro started again has spent none.
   if phone_run "$p"; then
     case $k in browser | test) [ "$spent" -ge 120 ] && c_cpu=100;; esac
-  elif idle "${f##*/}" "$total"; then c_cpu=0
+  else
+    # A native build works in daemons that are not under it, so it is idle only while they are too.
+    daemons=""
+    if [ "$k" = native ]; then
+      for d in $(awk '/GradleDaemon|KotlinCompileDaemon|BuildService/ {print $1}' "$snap"); do
+        read -r _ _ _ more <<<"$(usage "$d" 0)"; total=${total:+${more:+$((total + more))}}; daemons+="${daemons:+,}$d"
+      done
+    fi
+    idle "${f##*/}" "$total" "$daemons" && c_cpu=0
   fi
   runs=$((runs + 1)) runs_mb=$((runs_mb + c_mb))
   who=$(owner "$p"); going+="${going:+, }$k${who:+ of $who}"
