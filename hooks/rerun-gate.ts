@@ -1,6 +1,6 @@
 // PreToolUse on Bash: holds a second run of a failed GitHub Actions run until someone looked into the failure (AGENTS.md,
 // When a test or a check fails). gh run rerun, and the gh api calls that do the same, name what failed, which of the four
-// causes it was and the evidence in RERUN_WHY. A run that failed twice or more also names the issue or pull request that
+// causes it was and the evidence in RERUN_WHY. Once the same job failed twice, it also names the issue or pull request that
 // holds the cause. A run that did not fail starts again freely. A line that hides the command, as in a script, is out of
 // its scope. Any exception exits 0 with no decision.
 import { execFileSync } from 'node:child_process';
@@ -19,6 +19,8 @@ const API_RERUN = /^\/?repos\/([^/]+\/[^/]+)\/actions\/(runs|jobs)\/([^/]+)\/rer
 const HERE = '{owner}/{repo}';
 // How a run or a job ended when its second run is no answer to a failure.
 const NOT_FAILED = new Set(['success', 'skipped', 'neutral']);
+// How a job ended when it counts as a failure of its own. One that was cancelled may only have been stopped by hand.
+const FAILED = new Set(['failure', 'timed_out']);
 
 export interface Rerun {
   repo: string;
@@ -28,8 +30,16 @@ export interface Rerun {
 }
 
 export interface Tried {
+  conclusion: string;
+  /** How many times the job that failed has failed: the highest count when several did. */
+  failures: number;
+}
+
+export interface Job {
+  name: string;
   attempt: number;
   conclusion: string;
+  startedAt: string;
 }
 
 export type Lookup = (rerun: Rerun, cwd: string) => Tried;
@@ -56,11 +66,28 @@ export function rerunOf(words: Words): Rerun | null {
   return { repo: optionValue(args, '--repo', '-R') ?? HERE, target: job === undefined ? `runs/${String(run)}` : `jobs/${job}`, why };
 }
 
+/** How many times the named job failed over a run's attempts, or, with no name, the jobs that failed in its last attempt. */
+export function failuresOf(jobs: readonly Job[], name?: string): number {
+  const failed = jobs.filter((job) => FAILED.has(job.conclusion));
+  const last = Math.max(...jobs.map((job) => job.attempt));
+  const names = name === undefined ? failed.filter((job) => job.attempt === last).map((job) => job.name) : [name];
+  // An attempt lists each job it did not run again as it ended before, with the same start.
+  return Math.max(0, ...names.map((each) => new Set(failed.filter((job) => job.name === each).map((job) => job.startedAt)).size));
+}
+
 const lookUp: Lookup = ({ repo, target }, cwd) => {
-  const answer: unknown = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/actions/${target}`],
+  const read = (under: string, ...flags: string[]): unknown => JSON.parse(execFileSync('gh',
+    ['api', `repos/${repo}/actions/${under}`, ...flags],
     { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore'] }));
+  const answer = read(target);
   if (!isObject(answer)) throw new Error('gh api answered no object');
-  return { attempt: Number(answer['run_attempt']), conclusion: text(answer['conclusion']) };
+  const isJob = target.startsWith('jobs/');
+  const run = isJob ? `runs/${String(answer['run_id'])}` : target;
+  const pages = read(`${run}/jobs?filter=all&per_page=100`, '--paginate', '--slurp') as { jobs: Record<string, unknown>[] }[];
+  const jobs = pages.flatMap((page) => page.jobs).map((job) => ({
+    name: text(job['name']), attempt: Number(job['run_attempt']), conclusion: text(job['conclusion']), startedAt: text(job['started_at']),
+  }));
+  return { conclusion: text(answer['conclusion']), failures: failuresOf(jobs, isJob ? text(answer['name']) : undefined) };
 };
 
 const RULE = 'AGENTS.md, When a test or a check fails';
@@ -69,9 +96,9 @@ const FORM = `RERUN_WHY="<what failed>: <${CAUSES.join(' | ')}>: <the evidence>"
 /** Why a rerun may not start, or null when it may. */
 export function held(rerun: Rerun, tried: Tried | null): string | null {
   if (tried !== null && NOT_FAILED.has(tried.conclusion)) return null;
-  const twice = tried !== null && tried.attempt > 1;
+  const twice = tried !== null && tried.failures > 1;
   if (twice && !(WHY.test(rerun.why) && TICKET.test(rerun.why))) {
-    return `it has failed ${String(tried.attempt)} times, so running it again proves nothing until its cause is fixed. Fix the cause and `
+    return `it has failed ${String(tried.failures)} times, so running it again proves nothing until its cause is fixed. Fix the cause and `
       + 'push the fix, which starts a new run. When the cause is outside this change, file it with the create-ticket skill, hand it on, and '
       + `name that issue or the pull request that fixes it in the evidence: ${FORM}`;
   }

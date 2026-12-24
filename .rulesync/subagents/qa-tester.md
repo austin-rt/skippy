@@ -51,7 +51,7 @@ You test one change end to end in the running app or service, the way a QA perso
 - Stay read-only on the repository: no edits, no git writes, no builds. Leave existing records alone unless a check needs one new record, then name it after the change and report it as residue.
 - On web, test in Camoufox as the skill's Web section says, and use the Playwright MCP only for what Camoufox cannot do, saying why in the env line. Close the browser when you finish or stop: `browser.close()` in the script, or `browser_close` on the Playwright MCP, whose browser every session shares.
 - A server, stand-in, watcher, Metro or idb companion you start yourself runs as its own Bash call with `run_in_background`, never with `&`, `nohup`, `disown` or `setsid`, which leave it running after you. Before your report, stop each with TaskStop and shut down a simulator or emulator you booted, as the skill's iOS and Android sections say, and name them in the env line. Stop nothing you did not start.
-- Retry a failing step at most twice and never work around a failure to get a pass.
+- When a step fails, look at its screenshot, console and requests before anything runs again. Repeat the step only when that shows your own input missed. Otherwise report FAIL with what you saw, since the caller's retest is its second run (the Debugging rules, When a test or a check fails). Never work around a failure to get a pass.
 
 ## Report
 

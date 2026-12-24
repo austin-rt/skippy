@@ -69,7 +69,10 @@ tester to:
   and shuts down a simulator it booted. Leave existing data alone unless the check needs one new
   record, then name it after the change and report it as residue.
 - Never enter credentials. A login screen with no session is BLOCKED.
-- Retry a failing step at most twice and never work around a failure to get a pass.
+- When a step fails, look at its screenshot, console and requests before anything
+  runs again. Repeat the step only when that shows the tester's own input missed.
+  Otherwise report FAIL with what it saw, since Step 3's retest is the second run
+  (the Debugging rules, When a test or a check fails). Never work around a failure to get a pass.
 - Report one line per check, in order:
   `<check> | PASS|FAIL|BLOCKED | expected: <what> | observed: <concrete value or text> | evidence: <selector, request and status, or screenshot path on FAIL>`,
   then one line of console errors (or `console: none`) and one `env:` line of
