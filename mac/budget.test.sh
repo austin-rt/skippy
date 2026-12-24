@@ -7,7 +7,7 @@ mkdir "$dir/sessions" "$dir/claims"
 L() { echo "${6:-OK}: CPU $1% busy, $2% memory free (pressure ${3:-normal}), 0 swap-ins/s, swap 1.0 GB, load 2.00 on ${4:-8} cores, ${5:-32} GB RAM, Docker VM 4.0 of 7.8 GB free"; }
 # name, Mac, load line, engineers' session ids, process listing (pid ppid rss-kB cpu% command), expected line start,
 # expected text, then budget.sh's arguments. A "claude <id>" line is that session's process, and a "heavy-run.sh <kind>"
-# line a heavy run that claimed that kind.
+# line a heavy run that claimed that kind AGE seconds ago (0 when unset). The time is 10000.
 check() {
   local name=$1 mac=$2 load=$3 ids=$4 ps=$5 want=$6 text=$7; shift 7
   rm -f "$dir/sessions"/*.json "$dir/claims"/*
@@ -16,12 +16,13 @@ check() {
   while read -r pid _ _ _ cmd; do
     case $cmd in
       "claude "*) printf '{"pid":%s,"sessionId":"%s","name":"engineer: %s"}\n' "$pid" "${cmd#claude }" "${cmd#claude }" > "$dir/sessions/${cmd#claude }.json";;
-      *"heavy-run.sh "*) echo "${cmd##* }" > "$dir/claims/1.0-$pid";;
+      *"heavy-run.sh "*) echo "${cmd##* }" > "$dir/claims/$((10000 - ${AGE:-0})).0-$pid";;
     esac
   done <<<"$ps"
   [ -n "${GONE:-}" ] && echo "$GONE" > "$dir/claims/2.0-99999"
-  printf '%s\n' "${USE:-}" > "$dir/use"  # proc-use.py's lines: pid, footprint in MB, CPU seconds used
-  local out; out=$(BUDGET_MAC=$mac BUDGET_LOAD="$load" BUDGET_ROSTER="$dir/roster.json" BUDGET_SESSIONS="$dir/sessions" \
+  # proc-use.py's lines: pid, footprint in MB, CPU seconds used, and those with its ended children's
+  printf '%s\n' "${USE:-}" > "$dir/use"
+  local out; out=$(BUDGET_NOW=10000 BUDGET_MAC=$mac BUDGET_LOAD="$load" BUDGET_ROSTER="$dir/roster.json" BUDGET_SESSIONS="$dir/sessions" \
     BUDGET_CLAIMS="$dir/claims" BUDGET_PS="$dir/ps" BUDGET_USE="$dir/use" BUDGET_CALL=${CALL:-0} bash "$here/budget.sh" "$@")
   if [[ $out == "$want"* && $out == *"$text"* ]]; then echo "ok   $name"; else echo "FAIL $name: $out"; fails=$((fails + 1)); fi
 }
@@ -128,16 +129,44 @@ USE=$'500 0 1\n501 2000 1' check "a run's compressed memory is taken off what it
 501 500 512000 0.0 camoufox" "ROOM:" "owes 0.8 GB to 0 engineers and 1 heavy runs" --kind test
 USE='100 1024 1' check "an engineer's compressed memory is taken off what it owes" air "$(L 16 55 normal 10 24)" "e1" \
   "100 1 512000 1.0 claude e1" "ROOM:" "owes 0.5 GB to 1 engineers"
+# A dev server left up by a test run: idle once it has spent under 18 s of CPU over three minutes.
+server="500 1 1000 0.0 bash heavy-run.sh test
+501 500 1024000 0.0 node storybook"
+idle_test() { check "$1" pro "$(L 25 75)" "" "$server" "$2" "$3" --kind test; }  # name, verdict, text
+# What the last check left on record for the server's claim, or none.
+record() { cat "$dir/claims.idle"/*-500 2>/dev/null || echo none; }
+same() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
+AGE=180 USE='501 1000 17 17.9' idle_test "a run idle since its start three minutes ago owes no CPU" "ROOM:" "once 0.0 owed"
+AGE=179 USE='501 1000 0 0' idle_test "a run that began under three minutes ago owes its CPU, however little it has used" "NO ROOM:" "once 4.0 owed"
+AGE=900 USE=$'500 2 0 13.0\n501 1000 5 5.0' idle_test "a run whose ended children did the work is not idle" "NO ROOM:" "once 4.0 owed"
+same "a busy run is recorded with the time and what it has spent" "$(record)" "10000 18"
+mkdir -p "$dir/claims.idle"
+echo "9820 100" > "$dir/claims.idle/9100.0-500"
+AGE=900 USE='501 1000 117 117' idle_test "a run idle for three minutes since it was last busy owes no CPU" "ROOM:" "once 0.0 owed"
+echo "9821 100" > "$dir/claims.idle/9100.0-500"
+AGE=900 USE='501 1000 117 117' idle_test "a run last busy under three minutes ago owes its CPU" "NO ROOM:" "once 4.0 owed"
+echo "9000 100" > "$dir/claims.idle/9100.0-500"
+AGE=900 USE='501 1000 118 118' idle_test "an idle run that starts to work owes its CPU again" "NO ROOM:" "once 4.0 owed"
+echo "9000 100" > "$dir/claims.idle/9100.0-500"
+AGE=900 USE='501 1000 90 90' idle_test "a run whose total fell was at work" "NO ROOM:" "once 4.0 owed"
+idle_test "the record of a claim that is gone" "NO ROOM:" "once 4.0 owed"
+same "is cleared" "$(record)" none
+AGE=900 USE='501 1000 0 0' check "a phone run idle on the Mac still owes a browser's CPU until it has bundled" pro "$(L 25 75)" "" "$phone" "NO ROOM:" "once 3.0 owed" --kind test
 sleep 60 & p=$!
-read -r pid mb cpu <<<"$(ps -o pid= -p $p | /usr/bin/python3 "$here/proc-use.py")"; kill $p
+read -r pid mb cpu _ <<<"$(ps -o pid= -p $p | /usr/bin/python3 "$here/proc-use.py")"; kill $p
 [ "$pid" = $p ] && [[ $mb =~ ^[0-9]+$ ]] && [ "$cpu" = 0 ] && echo "ok   proc-use.py reads a live process" || { echo "FAIL proc-use.py: $pid $mb $cpu"; fails=$((fails + 1)); }
 spin=$(/usr/bin/python3 -c 'import os, subprocess, sys, time
 while time.process_time() < 2: pass
 held = bytearray(200 << 20)
 for i in range(200): held[i << 20:(i + 1) << 20] = os.urandom(1 << 20)
 print(subprocess.run([sys.executable, sys.argv[1]], input=str(os.getpid()), capture_output=True, text=True).stdout)' "$here/proc-use.py")
-read -r _ mb cpu <<<"$spin"
+read -r _ mb cpu _ <<<"$spin"
 [ "${mb:-0}" -ge 200 ] && [ "$mb" -lt 300 ] && [ "${cpu:-0}" -ge 2 ] && [ "$cpu" -lt 5 ] && echo "ok   proc-use.py gives MB and CPU seconds" || { echo "FAIL proc-use.py units: $spin"; fails=$((fails + 1)); }
+spawned=$(/usr/bin/python3 -c 'import os, subprocess, sys
+subprocess.run([sys.executable, "-c", "import time\nwhile time.process_time() < 2: pass"])
+print(subprocess.run([sys.executable, sys.argv[1]], input=str(os.getpid()), capture_output=True, text=True).stdout)' "$here/proc-use.py")
+read -r _ _ cpu total <<<"$spawned"
+[ "${cpu:-9}" -lt 2 ] && [ "${total%.*}" -ge 2 ] && [ "${total%.*}" -lt 5 ] && echo "ok   proc-use.py counts an ended child's CPU in the total alone" || { echo "FAIL proc-use.py ended child: $spawned"; fails=$((fails + 1)); }
 
 out=$(BUDGET_LOAD="$(L 20 61)" bash "$here/budget.sh" --kind spaceship); rc=$?
 [ "$rc" = 1 ] && [[ $out == *"no kind spaceship"* ]] && echo "ok   an unknown kind is refused" || { echo "FAIL an unknown kind: $rc $out"; fails=$((fails + 1)); }

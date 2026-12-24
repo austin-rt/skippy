@@ -7,14 +7,16 @@
 # normal, nor on the small Mac during a call (call.py). Past those gates, work starts light and grows, so several starts on one
 # good reading would grow together: each running engineer still owes the room it may grow into, up to 1.5 GB, its heavy runs
 # aside (to a heavy run, the engineers owe 1.5 GB together at most), and each heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A
-# flow run on a test phone (phone-run.sh) owes less CPU once it has bundled the app (phone_run, below). A newcomer starts
+# flow run on a test phone (phone-run.sh) owes less CPU once it has bundled the app (phone_run, below), and any other run owes
+# none while it is idle, such as a dev server left up (idle, below). A newcomer starts
 # when macOS's free memory, less the 20% load.sh keeps free and less what is owed, holds its memory, and the CPU left
 # under load.sh's OVER line, less what is owed, holds its CPU. A heavy run with no other heavy run going needs only the
 # gates, so one always moves. An engineer also leaves the memory of two browser runs, the ones going counted, and always of
 # one more, so that the engineers a Mac holds can run a test beside phone runs, which go on for an hour.
 # The line names each heavy run going by its kind and the session that started it.
 # BUDGET_MAC, BUDGET_ROSTER, BUDGET_SESSIONS, BUDGET_CLAIMS, BUDGET_PS (a `ps -axo pid=,ppid=,rss=,%cpu=,command=`
-# listing), BUDGET_USE (proc-use.py's lines for it), BUDGET_LOAD and BUDGET_CALL (1 on a call) are for the tests.
+# listing), BUDGET_USE (proc-use.py's lines for it), BUDGET_LOAD, BUDGET_CALL (1 on a call) and BUDGET_NOW (the time, in
+# seconds) are for the tests.
 set -u
 kind=engineer except="" load=""
 while [ $# -gt 0 ]; do
@@ -76,22 +78,38 @@ read -r need_mb need_cpu <<<"$(cores_cost "$costs")"
 snap=$(mktemp); use=$(mktemp); trap 'rm -f "$snap" "$use"' EXIT
 if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS" > "$snap"; else ps -axo pid=,ppid=,rss=,%cpu=,command= > "$snap"; fi
 if [ -n "${BUDGET_USE:-}" ]; then cat "$BUDGET_USE" > "$use"; else /usr/bin/python3 "$here/proc-use.py" < "$snap" > "$use" 2>/dev/null; fi
-# What a process and everything under it use: memory (MB), CPU now (hundredths of a core) and CPU seconds so far. Memory is
-# the larger of resident, which leaves out compressed pages, and footprint, which leaves out shared ones. With $2 set to 1,
-# the subtrees of heavy-run.sh and phone-run.sh are left out, since a heavy run counts on its own.
+# What a process and everything under it use: memory (MB), CPU now (hundredths of a core), the CPU seconds its live processes
+# have spent, and the CPU seconds the whole run has spent, ended processes included. Memory is the larger of resident, which
+# leaves out compressed pages, and footprint, which leaves out shared ones. With $2 set to 1, the subtrees of heavy-run.sh and
+# phone-run.sh are left out, since a heavy run counts on its own.
 usage() {
   awk -v root="$1" -v cut_heavy="$2" '
-    FILENAME == ARGV[1] {foot[$1] = $2; spent[$1] = $3; next}
+    FILENAME == ARGV[1] {foot[$1] = $2; spent[$1] = $3; total[$1] = $4; next}
     {pp[$1] = $2; r[$1] = $3; c[$1] = $4; if (cut_heavy && $1 != root && $0 ~ /heavy-run\.sh|phone-run\.sh|phone_run\.py/) cut[$1] = 1}
     END {for (q in r) {x = q; while (x != "" && x != root && x != 1 && x != 0 && !(x in cut)) x = pp[x]
-                       if (x == root) {m += r[q]; u += c[q]; f += foot[q]; s += spent[q]}}
-         m /= 1024; printf "%d %d %d", (m > f ? m : f), u, s}' "$use" "$snap"
+                       if (x == root) {m += r[q]; u += c[q]; f += foot[q]; s += spent[q]; t += total[q]}}
+         m /= 1024; printf "%d %d %d %d", (m > f ? m : f), u, s, t}' "$use" "$snap"
 }
 # Whether a heavy run is on a test phone's turn: phone_run.py runs above it.
 phone_run() {
   awk -v p="$1" '{pp[$1] = $2; if ($0 ~ /^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9.]+ +[^ ]*[Pp]ython[0-9.]* [^ ]*phone_run\.py/) phone[$1] = 1}
-    END {while (p in pp && !(p in phone)) p = pp[p]; exit !(p in phone)}' "$snap"
+    END {while (p > 1 && p in pp && !(p in phone)) p = pp[p]; exit !(p in phone)}' "$snap"
 }
+# Whether the run of claim $1, which has spent $2 CPU seconds in all, has been idle: under 18 seconds of CPU, a tenth of a
+# core, over the last three minutes or more. $claims.idle holds when each run was last seen busy and what it had spent by
+# then. A run not read before counts from its start, which its claim's name begins with, so one just started is never idle.
+idle() {
+  local at="" was=""
+  [ -f "$claims.idle/$1" ] && read -r at was < "$claims.idle/$1"
+  [ -n "$was" ] || { at=${1%%.*}; was=0; }
+  # A total that fell is a child that ended uncounted, so the run was at work.
+  if [ $(($2 - was)) -ge 18 ] || [ "$2" -lt "$was" ]; then
+    mkdir -p "$claims.idle"; echo "$now $2" > "$claims.idle/$1"; return 1
+  fi
+  [ $((now - at)) -ge 180 ]
+}
+now=${BUDGET_NOW:-$(date +%s)}
+for f in "$claims.idle"/*; do [ -f "$f" ] && [ ! -f "$claims/${f##*/}" ] && rm -f "$f"; done
 running() { awk -v p="$1" '$1 == p {found = 1} END {exit !found}' "$snap"; }
 
 engineers=$(jq -r '.engineers[]?.sessionId // empty' "$roster" 2>/dev/null)
@@ -120,11 +138,14 @@ for f in "$claims"/*; do
   p=${f##*-}; running "$p" || continue
   k=$(head -1 "$f"); c=$(cost "$k") || continue
   read -r c_mb c_cpu <<<"$(cores_cost "$c")"
-  read -r mb cpu spent <<<"$(usage "$p" 0)"
+  read -r mb cpu spent total <<<"$(usage "$p" 0)"
   # A phone run's browser or app is on the phone. Here it is busy only while Metro bundles the app, so it owes its kind's CPU
   # until its live processes have spent two minutes of CPU, and one core after that: past its bundling a run peaked at 0.6
   # cores. A Metro started again has spent none.
-  case $k in browser | test) [ "$spent" -ge 120 ] && phone_run "$p" && c_cpu=100;; esac
+  if phone_run "$p"; then
+    case $k in browser | test) [ "$spent" -ge 120 ] && c_cpu=100;; esac
+  elif idle "${f##*/}" "$total"; then c_cpu=0
+  fi
   runs=$((runs + 1)) runs_mb=$((runs_mb + c_mb))
   who=$(owner "$p"); going+="${going:+, }$k${who:+ of $who}"
   [ "$mb" -lt "$c_mb" ] && owed_mb=$((owed_mb + c_mb - mb))
