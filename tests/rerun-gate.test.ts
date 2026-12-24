@@ -150,7 +150,7 @@ void describe('the hook as a command', () => {
 case "$*" in
   "api repos/acme/common/actions/${target}") echo '${answer}' ;;
   "api repos/acme/common/actions/runs/12/jobs?filter=all&per_page=100 --paginate --slurp") echo '${pages}' ;;
-  "api repos/acme/common/check-runs/1/annotations") echo '[{"message": "The job has exceeded the maximum execution time of 1h0m0s"}, {"message": "The operation was canceled."}]' ;;
+  "api repos/acme/common/check-runs/1/annotations") echo '[null, {"message": "The job has exceeded the maximum execution time of 1h0m0s"}, {"message": "The operation was canceled."}]' ;;
   "api repos/acme/common/check-runs/2/annotations") echo '[{"message": "The run was canceled by @someone."}]' ;;
   *) exit 1 ;;
 esac
