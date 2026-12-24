@@ -19,8 +19,9 @@ const API_RERUN = /^\/?repos\/([^/]+\/[^/]+)\/actions\/(runs|jobs)\/([^/]+)\/rer
 const HERE = '{owner}/{repo}';
 // How a run or a job ended when its second run is no answer to a failure.
 const NOT_FAILED = new Set(['success', 'skipped', 'neutral']);
-// How a job ended when it counts as a failure of its own. One that was cancelled may only have been stopped by hand.
 const FAILED = new Set(['failure', 'timed_out']);
+// GitHub ends a job past its time limit as cancelled, as it does one stopped by hand, and says which only in its annotations.
+const CUT_OFF = 'exceeded the maximum execution time';
 
 export interface Rerun {
   repo: string;
@@ -40,6 +41,7 @@ export interface Job {
   attempt: number;
   conclusion: string;
   startedAt: string;
+  endedAt: string;
 }
 
 export type Lookup = (rerun: Rerun, cwd: string) => Tried;
@@ -66,26 +68,33 @@ export function rerunOf(words: Words): Rerun | null {
   return { repo: optionValue(args, '--repo', '-R') ?? HERE, target: job === undefined ? `runs/${String(run)}` : `jobs/${job}`, why };
 }
 
-/** How many times the named job failed over a run's attempts, or, with no name, the jobs that failed in its last attempt. */
+/** How many times the named job failed over a run's attempts, or, with no name, the job of its last attempt that failed most. */
 export function failuresOf(jobs: readonly Job[], name?: string): number {
-  const failed = jobs.filter((job) => FAILED.has(job.conclusion));
+  const broke = (job: Job): boolean => FAILED.has(job.conclusion) || job.conclusion === 'cancelled';
   const last = Math.max(...jobs.map((job) => job.attempt));
-  const names = name === undefined ? failed.filter((job) => job.attempt === last).map((job) => job.name) : [name];
+  const names = name === undefined ? jobs.filter((job) => job.attempt === last && broke(job)).map((job) => job.name) : [name];
   // An attempt lists each job it did not run again as it ended before, with the same start.
-  return Math.max(0, ...names.map((each) => new Set(failed.filter((job) => job.name === each).map((job) => job.startedAt)).size));
+  const ran = jobs.filter((job) => !jobs.some((other) => other.attempt < job.attempt && other.name === job.name && other.startedAt === job.startedAt));
+  // A job that waits on others, such as a gate, starts once they ended, and fails because one of them did.
+  const own = ran.filter((job) => FAILED.has(job.conclusion)
+    && !ran.some((other) => other.attempt === job.attempt && broke(other) && other.endedAt <= job.startedAt));
+  return Math.max(0, ...names.map((each) => own.filter((job) => job.name === each).length));
 }
 
 const lookUp: Lookup = ({ repo, target }, cwd) => {
   const read = (under: string, ...flags: string[]): unknown => JSON.parse(execFileSync('gh',
-    ['api', `repos/${repo}/actions/${under}`, ...flags],
+    ['api', `repos/${repo}/${under}`, ...flags],
     { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore'] }));
-  const answer = read(target);
+  const answer = read(`actions/${target}`);
   if (!isObject(answer)) throw new Error('gh api answered no object');
   const isJob = target.startsWith('jobs/');
   const run = isJob ? `runs/${String(answer['run_id'])}` : target;
-  const pages = read(`${run}/jobs?filter=all&per_page=100`, '--paginate', '--slurp') as { jobs: Record<string, unknown>[] }[];
+  const pages = read(`actions/${run}/jobs?filter=all&per_page=100`, '--paginate', '--slurp') as { jobs: Record<string, unknown>[] }[];
+  const cutOff = (job: Record<string, unknown>): boolean => job['conclusion'] === 'cancelled'
+    && (read(`check-runs/${String(job['id'])}/annotations`) as Record<string, unknown>[]).some((note) => text(note['message']).includes(CUT_OFF));
   const jobs = pages.flatMap((page) => page.jobs).map((job) => ({
-    name: text(job['name']), attempt: Number(job['run_attempt']), conclusion: text(job['conclusion']), startedAt: text(job['started_at']),
+    name: text(job['name']), attempt: Number(job['run_attempt']), conclusion: cutOff(job) ? 'timed_out' : text(job['conclusion']),
+    startedAt: text(job['started_at']), endedAt: text(job['completed_at']),
   }));
   return { conclusion: text(answer['conclusion']), failures: failuresOf(jobs, isJob ? text(answer['name']) : undefined) };
 };

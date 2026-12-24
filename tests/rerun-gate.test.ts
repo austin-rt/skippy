@@ -19,8 +19,10 @@ after(() => {
 const WHY = 'RERUN_WHY="search story: slowness: the runner read 97% CPU while it waited"';
 const failedOnce: Tried = { conclusion: 'failure', failures: 1 };
 const failedTwice: Tried = { conclusion: 'failure', failures: 2 };
-const job = (name: string, attempt: number, conclusion: string, startedAt = `2026-12-22T0${String(attempt)}:00:00Z`): Job =>
-  ({ name, attempt, conclusion, startedAt });
+// Each attempt has its own day, and each of its jobs runs for the hour before the one it names, so 2 waits on 1.
+const job = (name: string, attempt: number, conclusion: string, hour = 1, day = attempt): Job => ({
+  name, attempt, conclusion, startedAt: `2026-12-0${String(day)}T0${String(hour - 1)}:00:00Z`, endedAt: `2026-12-0${String(day)}T0${String(hour)}:00:00Z`,
+});
 
 /** The refusal of a command whose run ended as tried says, or null. */
 function refusal(command: string, tried: Tried | Error, cwd = workspace): string | null {
@@ -109,10 +111,19 @@ void describe('how many times a run has failed', () => {
     assert.equal(failuresOf([job('e2e', 1, 'failure'), job('e2e', 2, 'failure'), job('static', 2, 'failure')]), 2);
   });
   void it('counts once a failure that a later attempt lists without running it again', () => {
-    assert.equal(failuresOf([job('e2e', 1, 'failure'), job('e2e', 2, 'failure', '2026-12-22T01:00:00Z')]), 1);
+    assert.equal(failuresOf([job('e2e', 1, 'failure'), job('e2e', 2, 'failure', 1, 1)]), 1);
   });
-  void it('is none when no job failed in the last attempt', () => {
-    assert.equal(failuresOf([job('e2e', 1, 'failure'), job('e2e', 2, 'cancelled')]), 0);
+  void it('leaves out a gate that failed because the job it waits on did', () => {
+    assert.equal(failuresOf([job('e2e', 1, 'failure'), job('gate', 1, 'failure', 2), job('static', 2, 'failure'), job('gate', 2, 'failure', 2)]), 1);
+  });
+  void it('leaves out a gate that failed because the job it waits on was cancelled', () => {
+    assert.equal(failuresOf([job('e2e', 1, 'cancelled'), job('gate', 1, 'failure', 2), job('e2e', 2, 'cancelled'), job('gate', 2, 'failure', 2)]), 0);
+  });
+  void it('counts a job that failed after the ones before it passed', () => {
+    assert.equal(failuresOf([job('build', 1, 'success'), job('e2e', 1, 'failure', 2), job('build', 2, 'success'), job('e2e', 2, 'failure', 2)]), 2);
+  });
+  void it('counts the earlier failures of a job that was cancelled in the last attempt', () => {
+    assert.equal(failuresOf([job('e2e', 1, 'failure'), job('e2e', 2, 'failure'), job('e2e', 3, 'cancelled')]), 2);
   });
   void it("is the named job's own count when the call names one", () => {
     assert.equal(failuresOf([job('e2e', 1, 'failure'), job('e2e', 2, 'failure'), job('static', 2, 'failure')], 'static'), 1);
@@ -122,16 +133,22 @@ void describe('how many times a run has failed', () => {
 void describe('the hook as a command', () => {
   const bin = path.join(workspace, 'bin');
   fs.mkdirSync(bin);
-  const listed = (name: string, attempt: number): object =>
-    ({ name, run_attempt: attempt, conclusion: 'failure', started_at: `2026-12-22T0${String(attempt)}:00:00Z` });
-  // The jobs of every attempt, in the two pages gh reads them in.
-  const pages = JSON.stringify([{ jobs: [listed('e2e', 1), listed('e2e', 2)] }, { jobs: [listed('e2e', 3), listed('static', 3)] }]);
+  const listed = (id: number, name: string, attempt: number, conclusion: string): object => ({
+    id, name, run_attempt: attempt, conclusion, started_at: `2026-12-0${String(attempt)}T00:00:00Z`, completed_at: `2026-12-0${String(attempt)}T01:00:00Z`,
+  });
+  // The jobs of every attempt, in the two pages gh reads them in. Job 1 ran past its limit, and someone stopped job 2.
+  const pages = JSON.stringify([
+    { jobs: [listed(1, 'e2e', 1, 'cancelled'), listed(2, 'e2e', 2, 'cancelled')] },
+    { jobs: [listed(3, 'e2e', 3, 'failure'), listed(4, 'static', 3, 'failure')] },
+  ]);
   /** What the hook prints for a rerun when gh answers for that run or job with this. */
   const run = (asked: string, target: string, answer: string): string => {
     fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 case "$*" in
   "api repos/acme/common/actions/${target}") echo '${answer}' ;;
   "api repos/acme/common/actions/runs/12/jobs?filter=all&per_page=100 --paginate --slurp") echo '${pages}' ;;
+  "api repos/acme/common/check-runs/1/annotations") echo '[{"message": "The job has exceeded the maximum execution time of 1h0m0s"}, {"message": "The operation was canceled."}]' ;;
+  "api repos/acme/common/check-runs/2/annotations") echo '[{"message": "The run was canceled by @someone."}]' ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
@@ -141,8 +158,8 @@ esac
       input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: `${WHY} gh run rerun ${asked} --repo acme/common` } }),
     });
   };
-  void it("reads from GitHub how many times the run's jobs failed", () => {
-    assert.match(run('12', 'runs/12', '{"conclusion": "failure"}'), /has failed 3 times/);
+  void it("reads from GitHub how many times the run's jobs failed, one cut off by its time limit among them", () => {
+    assert.match(run('12', 'runs/12', '{"conclusion": "failure"}'), /has failed 2 times/);
   });
   void it('reads how many times the job it names failed, over the attempts of its run', () => {
     assert.equal(run('-j 34', 'jobs/34', '{"run_id": 12, "name": "static", "conclusion": "failure"}'), '');
