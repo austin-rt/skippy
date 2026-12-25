@@ -84,7 +84,7 @@ playing() {
   phone_run "$1" && awk -v root="$1" '
     function below(p) {while (p in pp && p != root) p = pp[p]; return p == root}
     {pp[$1] = $2; n = split($5, path, "/"); name = path[n]}
-    /^[0-9. ]+\/[^-]*\/java -/ {name = "java"}  # Android Studio has its Java in a folder with a space in its name
+    /^[0-9. ]+\/([^ ]| [^-])*\/java -/ {name = "java"}  # Android Studio has its Java in a folder with a space in its name
     name ~ /^(node|npm|npx|java)$/ && /[ \/]playwright(\/cli\.js)? test( |$)|maestro\.cli\.AppKt (.* )?test( |$)/ && !/ --list( |$)/ {flows[$1] = 1}
     name == "xcodebuild" && (!/ test-without-building( |$)/ || / (build|build-for-testing|test|archive|analyze|install|docbuild)( |$)/) ||
       name == "java" && /gradle-wrapper\.jar|GradleWrapperMain/ {builds[$1] = 1}
