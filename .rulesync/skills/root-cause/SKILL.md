@@ -2,7 +2,7 @@
 name: root-cause
 description: Chase a failure to its true root before fixing anything, then fix the root and unwind the symptom fixes. Use for any failure, delay, wrong behaviour or repeated waste, and whenever the user asks "what's the root", "what's the root of this issue", "why did this happen", "5 whys", "find the root cause", "fix the root", "/root-cause", or rejects a fix as treating a symptom.
 ---
-Version 2026-12-23.
+Version 2026-12-24.
 
 The first mechanism found is almost never the root. Patching it fixes one path and leaves the failure free to come back another way. This skill keeps asking until the answer stops changing, then fixes what it finds.
 
@@ -19,5 +19,6 @@ The first mechanism found is almost never the root. Patching it fixes one path a
    - The answer moves to a different failure from the one in step 1. Go back to step 1's failure.
 6. **When the user corrects an answer, restart from the step they corrected,** with their correction as the new answer to check. Do not defend the old chain or start fixing.
 7. **Fix the root.** Change what the last answer names, with a test or check that would fail without the fix where one can exist.
-8. **Unwind the symptom fixes.** List every fix made earlier for this failure, and remove each one the root fix makes unnecessary. Keep one only when it fixes a separate defect, and name it as kept and why.
-9. **Report.** The chain, one line per step with its evidence, the root, the root fix, what was unwound, and what was kept.
+8. **When two fixes for the same failure have not held, question what both assumed before trying a third.** Before you change anything, and even when the cause already looks clear, write the assumption as one sentence. Name something you could observe that would come out differently if it were false, and go and observe it, with the sentence as a comment at the top of the command that does. If the sentence is false, go back to the first step of the chain that relied on it. If it holds, say what you saw, then go on with the chain.
+9. **Unwind the symptom fixes.** List every fix made earlier for this failure, and remove each one the root fix makes unnecessary. Keep one only when it fixes a separate defect, and name it as kept and why.
+10. **Report.** The chain, one line per step with its evidence, the root, the root fix, what was unwound, and what was kept.
