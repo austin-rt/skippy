@@ -32,7 +32,9 @@
 # $lock.claims until it ends: what a running run may still grow into counts against the next one, so two native builds
 # never start together. A run refused that room holds the ones behind it for HEAVY_PASS seconds, three minutes. After that one
 # that needs less memory or less CPU than each run ahead of it may start when it has room (passes), and budget.sh keeps the
-# turn of those it goes past. A heavy-run.sh inside a run that has its room, such as a script that calls it again, runs its
+# turn of those it goes past. A test phone's turn (phone-run.sh) that builds the app and then plays its flows holds the slot
+# only until the flows play: from then on the next run with room takes it (take_lock), and budget.sh counts the turn as its
+# flows, or as a native build when it builds again, which waits for nothing. A heavy-run.sh inside a run that has its room, such as a script that calls it again, runs its
 # command at once.
 # Each probe (docker, xcrun simctl, adb, the load check) runs under time-limit.sh. One that runs past HEAVY_PROBE_SECONDS
 # is named on stderr, and the run ends with exit 5 before its command starts.
@@ -242,8 +244,10 @@ passes() {
     first=
   done
 }
+# Takes the lock when it is free. A phone's turn that has built the app and plays its flows gives up the slot to a run with room.
 take_lock() {
   local rc=1; guard
+  [ -z "$check" ] && [ -d "$lock" ] && [ "$(limited bash "$budget" --playing "$(cat "$lock/run" 2>/dev/null)")" = yes ] && free_lock
   mkdir "$lock" 2>/dev/null && { started $$ > "$lock/start"; echo $$ > "$lock/run"; echo "$me" > "$lock/pid"; echo "$cmd" > "$lock/what"; rc=0; }
   unguard; return $rc
 }
@@ -532,7 +536,8 @@ compose_targets() {
 under() { case $2 in /*|\$*|\`*) echo "$2" ;; *) (cd "$1" 2>/dev/null && cd "$2" 2>/dev/null && pwd -P) || echo "$1/$2" ;; esac; }
 # Whether the command started what came up while it ran: a device, "<kind> <id>", or a compose project. It did unless the
 # command says otherwise: it starts no device of that kind, or names another device, project or folder. A name that only
-# the shell can work out ($X, a substitution) says nothing.
+# the shell can work out ($X, a substitution) says nothing, and once the slot is gone (take_lock) another run may have
+# started it.
 ours() {
   local want name targets dir at
   case $1 in
@@ -547,15 +552,16 @@ ours() {
     *)
       targets=$(compose_targets)
       grep -qxF "name $1" <<<"$targets" && return
-      grep -qE '^any$|^name .*[$`]' <<<"$targets" && return
+      grep -qE '^any$|^name .*[$`]' <<<"$targets" && has_slot && return
       while read -r dir; do
         dir=$(cd "$dir" 2>/dev/null && pwd -P) && grep -qxF "dir $dir" <<<"$targets" && return
       done < <(limited docker compose ls --format json </dev/null |
         jq -r --arg p "$1" '.[] | select(.Name == $p) | .ConfigFiles | split(",")[] | sub("/[^/]*$"; "")')
       return 1 ;;
   esac
-  [[ -z "$want" || "$want" == -* || "$want" == *[\$\`\\]* || "$want" == "$2" || "$want" == "$name" ]]
+  if [[ -z "$want" || "$want" == -* || "$want" == *[\$\`\\]* ]]; then has_slot; else [[ "$want" == "$2" || "$want" == "$name" ]]; fi
 }
+has_slot() { [ "$(cat "$lock/run" 2>/dev/null)" = $$ ]; }
 # Keeps only the held stacks that are still up ($1).
 prune_held() {
   local f

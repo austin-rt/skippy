@@ -1,11 +1,13 @@
 #!/bin/bash
 # budget.sh [--kind <kind>] [--past "<kind>:<since> ..."] [--except <session id>] [--load <load.sh line>]
 # budget.sh --need <kind>
+# budget.sh --playing <heavy-run.sh pid>
 # Whether this Mac has room for one more engineer, or with --kind for one more heavy run of that kind, as one line:
 # "ROOM: ..." or "NO ROOM: ...". --except leaves out a session that the new one replaces, as a reopen of a running session
 # does. --load takes a load.sh line already read, and load.sh is read otherwise. --past names the runs ahead in heavy-run.sh's
 # line that the new one would go past, each with the time it was first refused room (its turn, below). --need prints what a
-# kind needs to start, in MB and hundredths of a core.
+# kind needs to start, in MB and hundredths of a core. --playing prints yes when that run is a phone's turn past its build and
+# playing its flows (playing, below), which then owes a browser run's cost, whatever its claim says.
 # Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory, critical memory pressure or Docker's VM), nor on
 # the small Mac during a call (call.py), and no engineer while memory pressure reads warn. Past those gates, work starts light and grows, so several starts on one
 # good reading would grow together: each running engineer still owes the room it may grow into, up to 1.5 GB, its heavy runs
@@ -21,15 +23,16 @@
 # listing), BUDGET_USE (proc-use.py's lines for it), BUDGET_LOAD, BUDGET_CALL (1 on a call) and BUDGET_NOW (the time, in
 # seconds) are for the tests.
 set -u
-kind=engineer except="" load="" past="" need=""
+kind=engineer except="" load="" past="" need="" holder=""
 while [ $# -gt 0 ]; do
   case $1 in
     --need) kind=${2:-} need=1; shift 2;;
+    --playing) holder=${2:-0}; shift 2;;
     --past) past=${2:-}; shift 2;;
     --kind) kind=${2:-}; shift 2;;
     --except) except=${2:-}; shift 2;;
     --load) load=${2:-}; shift 2;;
-    *) echo "usage: budget.sh [--kind <kind>] [--past \"<kind>:<since> ...\"] [--except <session id>] [--load <load.sh line>] | --need <kind>"; exit 1;;
+    *) echo "usage: budget.sh [--kind <kind>] [--past \"<kind>:<since> ...\"] [--except <session id>] [--load <load.sh line>] | --need <kind> | --playing <heavy-run.sh pid>"; exit 1;;
   esac
 done
 load=${BUDGET_LOAD:-$load}
@@ -66,6 +69,30 @@ costs=$(cost "$kind") || { echo "budget.sh: no kind $kind"; exit 1; }
 start_need() { local mb cpu; read -r mb cpu <<<"$(cost "$1")"; [ "$cpu" = all ] || [ "$cpu" -gt 400 ] && cpu=400; echo "$mb $cpu"; }
 [ -n "$need" ] && { start_need "$kind"; exit 0; }
 
+snap=$(mktemp); use=$(mktemp); trap 'rm -f "$snap" "$use"' EXIT
+snapshot() { if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS"; else ps -axo pid=,ppid=,rss=,%cpu=,command=; fi > "$snap"; }
+# Whether a heavy run is on a test phone's turn: phone_run.py runs above it.
+phone_run() {
+  awk -v p="$1" '{pp[$1] = $2; if ($0 ~ /^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9.]+ +[^ ]*[Pp]ython[0-9.]* [^ ]*phone_run\.py/) phone[$1] = 1}
+    END {while (p > 1 && p in pp && !(p in phone)) p = pp[p]; exit !(p in phone)}' "$snap"
+}
+# What a phone's turn that also builds the app does now: 0 when it plays its flows, Playwright or Maestro running below it and
+# no build, 2 when a build runs below it, and 1 otherwise. Only a program's own process counts, since a shell's command line
+# names what it has yet to run. xcodebuild's test-without-building builds nothing: it starts WebDriverAgent on the phone for
+# the flows, and playwright's --list plays none.
+playing() {
+  phone_run "$1" && awk -v root="$1" '
+    function below(p) {while (p in pp && p != root) p = pp[p]; return p == root}
+    {pp[$1] = $2; n = split($5, path, "/"); name = path[n]}
+    name ~ /^(node|npm|npx|java)$/ && /[ \/]playwright(\/cli\.js)? test( |$)|maestro\.cli\.AppKt (.* )?test( |$)/ && !/ --list( |$)/ {flows[$1] = 1}
+    name == "xcodebuild" && (!/ test-without-building( |$)/ || / (build|build-for-testing|test|archive|analyze|install|docbuild)( |$)/) ||
+      name == "java" && /gradle-wrapper\.jar|GradleWrapperMain/ {builds[$1] = 1}
+    END {for (p in builds) if (below(p)) exit 2
+         for (p in flows) if (below(p)) exit 0
+         exit 1}' "$snap"
+}
+[ -n "$holder" ] && { snapshot; playing "$holder" && echo yes; exit 0; }
+
 [ -n "$load" ] || load=$(bash "$here/load.sh" --top 0 2>/dev/null)
 load=${load%%$'\n'*}
 verdict=${load%%:*}
@@ -88,8 +115,7 @@ ram_gb=$(sed -n 's/.* \([0-9]*\) GB RAM.*/\1/p' <<<"$load")
 cores_cost() { echo "${1/all/$((cores * 100))}"; }
 read -r need_mb cpu_need <<<"$(start_need "$kind")"
 
-snap=$(mktemp); use=$(mktemp); trap 'rm -f "$snap" "$use"' EXIT
-if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS" > "$snap"; else ps -axo pid=,ppid=,rss=,%cpu=,command= > "$snap"; fi
+snapshot
 if [ -n "${BUDGET_USE:-}" ]; then cat "$BUDGET_USE" > "$use"; else /usr/bin/python3 "$here/proc-use.py" < "$snap" > "$use" 2>/dev/null; fi
 # What a process and everything under it use: memory (MB), CPU now (hundredths of a core), the CPU seconds its live processes
 # have spent, and the CPU seconds the whole run has spent, ended processes included, or nothing when unread. Memory
@@ -102,11 +128,6 @@ usage() {
     END {for (q in r) {x = q; while (x != "" && x != root && x != 1 && x != 0 && !(x in cut)) x = pp[x]
                        if (x == root) {m += r[q]; u += c[q]; f += foot[q]; s += spent[q]; t += total[q]}}
          m /= 1024; printf "%d %d %d", (m > f ? m : f), u, s; if (total[root] != "") printf " %d", t}' "$use" "$snap"
-}
-# Whether a heavy run is on a test phone's turn: phone_run.py runs above it.
-phone_run() {
-  awk -v p="$1" '{pp[$1] = $2; if ($0 ~ /^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9.]+ +[^ ]*[Pp]ython[0-9.]* [^ ]*phone_run\.py/) phone[$1] = 1}
-    END {while (p > 1 && p in pp && !(p in phone)) p = pp[p]; exit !(p in phone)}' "$snap"
 }
 # The most CPU, in hundredths of a core, that the run of claim $1 has used lately: over the last three minutes or more, since
 # its last reading, or now ($3). $2 is the CPU seconds it has spent in all. Fails while there are not three minutes to go by,
@@ -161,7 +182,9 @@ owner() {
 for f in "$claims"/*; do
   [ -f "$f" ] || continue
   p=${f##*-}; running "$p" || continue
-  k=$(head -1 "$f"); c=$(cost "$k") || continue
+  k=$(head -1 "$f")
+  case $k in browser | test) ;; *) playing "$p"; case $? in 0) k=browser;; 2) k=native;; esac;; esac
+  c=$(cost "$k") || continue
   read -r c_mb c_cpu <<<"$(cores_cost "$c")"
   read -r mb cpu spent total <<<"$(usage "$p" 0)"
   # A phone run's browser or app is on the phone. Here it is busy only while Metro bundles the app, so it owes its kind's CPU

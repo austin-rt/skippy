@@ -8,7 +8,7 @@ unset HEAVY_RUN_HELD  # set when heavy-run.sh runs this file, and each run below
 export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held HEAVY_LOAD=$t/load.sh HEAVY_STACKS=$t/stacks HEAVY_WAIT=0 HEAVY_BUDGET=$t/budget.sh
 load() { printf '#!/bin/bash\necho "%s: test"\n' "$1" > "$t/load.sh"; }
 # The room check logs its arguments and answers "$1: test". Asked for a kind's need, it answers what budget.sh does.
-budget() { printf '#!/bin/bash\n[ "$1" = --need ] && exec bash "%s/budget.sh" "$@"\necho "$*" >> %s/budget.log\necho "%s: test"\n' "$here" "$t" "$1" > "$t/budget.sh"; }
+budget() { printf '#!/bin/bash\n[[ $1 == --need || $1 == --playing ]] && exec bash "%s/budget.sh" "$@"\necho "$*" >> %s/budget.log\necho "%s: test"\n' "$here" "$t" "$1" > "$t/budget.sh"; }
 reset() { rm -rf "$t/lock" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
 budget ROOM
 # A live pid that is not this shell, standing in for another session. It has to outlive the whole file, which takes minutes.
@@ -147,6 +147,13 @@ reset; check "a simulator another session boots during an expo run for Android i
   "$(holds "expo run:android" "simulator SIM-B")" ""
 reset; check "a simulator another session boots during a stack start is not held" \
   "$(holds "docker compose -p app up -d" app "simulator SIM-B")" "app "
+# Once another run has the slot, only what the command names itself is its own.
+gone="echo $other > $t/lock/run"
+reset; check "a simulator that comes up after the slot went to another run is not held by a name only the shell can work out" \
+  "$(holds "expo run:ios --device \"\$IOS_DEVICE\"; $gone" "simulator SIM-B")" ""
+reset; check "and one the command names is" "$(holds "xcrun simctl boot SIM-A; $gone" "${two[@]}")" "simulator SIM-A "
+reset; check "a stack that comes up after the slot went to another run is not held by a name only the shell can work out" \
+  "$(holds "docker compose -p \"\$STACK\" up -d; $gone" app)" ""
 reset; check "a stack is held by its project name, and one whose name begins with it is not" \
   "$(holds "docker compose -p app up -d" app app-db)" "app "
 reset; check "a stack whose project is named docker-compose is held" \
@@ -638,6 +645,28 @@ reset; mkdir -p "$t/lock.claims"; printf 'native\nThu Jan  1 00:00:00 1970\n' > 
 check "a claim whose run ended is cleared" "$(run $$ true) $(ls "$t/lock.claims" | wc -l | tr -d ' ')" "0 0"
 reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"; LC_ALL=C TZ=UTC ps -o lstart= -p $other > "$t/lock/start"; budget "NO ROOM"
 check "a heavy-run.sh inside a run that has its room runs at once" "$(HEAVY_RUN_HELD=1 run $$ "exit 6") $([ -e "$t/budget.log" ] && echo read || echo unread)" "6 unread"
+
+# A phone's turn that holds the slot: $t/turn/phone_run.py runs a script, the slot's holder, whose one program stands in for
+# the flows or the build. $1 is the lock it holds.
+mkdir -p "$t/turn"; printf 'import subprocess, sys\nsubprocess.run(["bash", sys.argv[1]])\n' > "$t/turn/phone_run.py"
+echo 'setTimeout(() => {}, 300000)' | tee "$t/turn/playwright" > "$t/turn/expo"
+phone_turn() {
+  rm -f "$t/turn/pid"; printf 'echo $$ > %s/turn/pid\n%s\n' "$t" "$2" > "$t/turn/run.sh"
+  python3 "$t/turn/phone_run.py" "$t/turn/run.sh" & turn=$!
+  within 10 '[ -s "$t/turn/pid" ] && pgrep -P "$(cat "$t/turn/pid")" >/dev/null'; holder=$(cat "$t/turn/pid"); holdlock "$1" $holder
+}
+end_turn() { pkill -P $holder; wait $turn; } 2>/dev/null
+reset; phone_turn "$t/lock" "node $t/turn/playwright test; exit"
+check "a run takes the slot of a phone's turn that plays its flows, which goes on" \
+  "$(run $$ "cat $t/lock/what > $t/kind")$(cat "$t/kind") $(ps -p $holder >/dev/null && echo playing) $(lockstate)" "0cat $t/lock/what > $t/kind playing free"
+reset; budget "NO ROOM"; holdlock "$t/lock" $holder
+check "a run with no room leaves that turn the slot" "$(run $$ true) $(lockstate)" "3 held"
+reset; holdlock "$t/lock.check" $holder
+check "a check still waits for a turn of flows alone to free the check lock" "$(crun $$ true)" 3
+end_turn
+reset; phone_turn "$t/lock" "node $t/turn/expo run:ios; exit"
+check "a run waits while a phone's turn still builds" "$(run $$ true) $(lockstate)" "3 held"
+end_turn
 
 # A run goes past ones ahead of it that were refused room three minutes ago or more and need more than it does.
 reset() { rm -rf "$t/lock" "$t/lock.waiting" "$t/lock.claims" "$t/budget.log" "$t/lock.check" "$t/lock.check.waiting" "$t/held" "$t/held.since" "$t/held.devices"

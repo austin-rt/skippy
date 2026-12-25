@@ -26,6 +26,7 @@ check() {
     BUDGET_CLAIMS="$dir/claims" BUDGET_PS="$dir/ps" BUDGET_USE="$dir/use" BUDGET_CALL=${CALL:-0} bash "$here/budget.sh" "$@")
   if [[ $out == "$want"* && $out == *"$text"* ]]; then echo "ok   $name"; else echo "FAIL $name: $out"; fails=$((fails + 1)); fi
 }
+same() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
 three="100 1 512000 1.0 claude e1
 200 1 512000 1.0 claude e2
 300 1 512000 1.0 claude e3"
@@ -123,6 +124,30 @@ USE=$bundled check "what a phone run owes falls by the CPU it uses now" pro "$(L
 USE=$'501 1000 40\n502 1000 79' check "a phone run still bundling owes a browser's CPU" pro "$(L 25 75)" "" "$phone" "NO ROOM:" "once 3.0 owed" --kind test
 USE=$bundled check "a native build on a phone's turn owes every core" pro "$(L 10 75)" "" "${phone/heavy-run.sh browser/heavy-run.sh native}" \
   "NO ROOM:" "once 8.0 owed" --kind native
+# A phone's turn that builds the app and then plays its flows: only what runs below it says which of the two it does.
+turn="${phone%%$'\n'*}
+500 400 0 0.0 bash heavy-run.sh native
+501 500 9000 0.0 bash -c npx expo run:ios && npx playwright test
+502 501 2048000 0.0"
+turn_test() { USE=${USED:-$'501 9 0\n502 2000 120'} check "$1" pro "$(L 25 75)" "" "$2" "$3" "$4" --kind test; }  # name, listing, verdict, text
+turn_test "a phone's turn past its build owes what its flows do" "$turn node /a/node_modules/.bin/playwright test -c native.ts" "ROOM:" "owes 0.8 GB to 0 engineers and 1 heavy runs (browser), leaving 16.8 GB, and has 4.6 cores under 95% busy once 1.0 owed"
+USED=$'501 9 0\n502 2000 119' turn_test "its flows owe a browser's CPU until they have bundled the app" "$turn node /a/node_modules/.bin/playwright test" "NO ROOM:" "once 3.0 owed"
+turn_test "flows that Maestro plays count the same" "$turn /usr/bin/java -classpath /a/* maestro.cli.AppKt --device x test flow.yaml" "ROOM:" "once 1.0 owed"
+turn_test "a turn that names its flows and still builds owes every core" "$turn node /a/node_modules/.bin/expo run:ios" "NO ROOM:" "once 8.0 owed"
+playing="$turn npm exec playwright test
+503 502 9000 0.0"
+turn_test "WebDriverAgent started for the flows is no build" "$playing /X/xcodebuild test-without-building -xctestrun x" "ROOM:" "once 1.0 owed"
+turn_test "an Xcode build beside its flows owes every core" "$playing /X/xcodebuild build-for-testing test-without-building -scheme x" "NO ROOM:" "once 8.0 owed"
+turn_test "a turn claimed as an install that builds again owes a native build's cost" "${playing/heavy-run.sh native/heavy-run.sh install} /X/xcodebuild build -scheme x" "NO ROOM:" "(native), leaving"
+turn_test "a Gradle build beside its flows owes every core" "$playing /j/java -classpath /a/gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleDebug" "NO ROOM:" "once 8.0 owed"
+turn_test "a listing of the flows plays none" "$turn node /a/node_modules/.bin/playwright test --list" "NO ROOM:" "once 8.0 owed"
+turn_test "another run's flows say nothing of it" "$turn node /a/node_modules/.bin/expo run:ios
+600 1 9000 0.0 node /b/node_modules/.bin/playwright test" "NO ROOM:" "once 8.0 owed"
+turn_test "a build and flows off a phone's turn owe every core" "${turn#*$'\n'} node /a/node_modules/.bin/playwright test" "NO ROOM:" "once 8.0 owed"
+printf '%s\n' "$playing /X/xcodebuild test-without-building" > "$dir/ps"
+same "--playing says yes of a turn that plays its flows, whatever the load" "$(BUDGET_PS="$dir/ps" BUDGET_LOAD="OVER: x" bash "$here/budget.sh" --playing 500)" yes
+printf '%s\n' "$turn node /a/node_modules/.bin/expo run:ios" > "$dir/ps"
+same "and nothing of one that builds" "$(BUDGET_PS="$dir/ps" bash "$here/budget.sh" --playing 500)" ""
 USE=$bundled check "a browser on the Mac owes its CPU however long it runs" pro "$(L 25 75)" "" "${phone#*$'\n'}" "NO ROOM:" "once 3.0 owed" --kind test
 USE=$bundled check "a session whose prompt names phone_run.py is no phone run" pro "$(L 25 75)" "" \
   "400 1 9000 0.0 /opt/claude --prompt read python phone_run.py
@@ -141,7 +166,6 @@ idle_test() { check "$1" pro "$(L 25 75)" "" "$server" "$2" "$3" --kind test; } 
 # What the last check left on record for the server's claim, or none.
 record() { cat "$dir/claims.idle"/*-500 2>/dev/null || echo none; }
 recorded() { mkdir -p "$dir/claims.idle"; echo "$1" > "$dir/claims.idle/9100.0-500"; }
-same() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
 AGE=180 USE=$'500 2 0 0\n501 1000 17 17.9' idle_test "a run idle since its start three minutes ago owes no CPU" "ROOM:" "once 0.0 owed"
 AGE=4000 USE=$'500 2 0 0\n501 1000 300 300' idle_test "a run other than a build that averaged under a tenth of a core for an hour owes no CPU" "ROOM:" "once 0.0 owed"
 AGE=179 USE=$'500 2 0 0\n501 1000 0 0' idle_test "a run that began under three minutes ago owes its CPU, however little it has used" "NO ROOM:" "once 4.0 owed"
