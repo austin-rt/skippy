@@ -11,8 +11,8 @@ load() { printf '#!/bin/bash\necho "%s: test"\n' "$1" > "$t/load.sh"; }
 budget() { printf '#!/bin/bash\n[ "$1" = --need ] && exec bash "%s/budget.sh" "$@"\necho "$*" >> %s/budget.log\necho "%s: test"\n' "$here" "$t" "$1" > "$t/budget.sh"; }
 reset() { rm -rf "$t/lock" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
 budget ROOM
-# A live pid that is not this shell, standing in for another session.
-sleep 300 & other=$!; trap 'kill $other 2>/dev/null; rm -rf "$t"' EXIT
+# A live pid that is not this shell, standing in for another session. It has to outlive the whole file, which takes minutes.
+sleep 3600 & other=$!; trap 'kill $other 2>/dev/null; rm -rf "$t"' EXIT
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
 run() { HEAVY_SESSION=$1 bash "$here/heavy-run.sh" "${@:2}" >/dev/null 2>&1; printf %s $?; }
 
@@ -218,7 +218,7 @@ check "another session's emu kill is refused while the emulator is held" "$(run 
 reset; mkdir -p "$t/bin"; printf '#!/bin/bash\necho 0\n' > "$t/bin/adb"; chmod +x "$t/bin/adb"
 check "an emulator that never boots fails the launch" "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=1 run $$ ": emulator -avd test_pixel")" 1
 
-sleep 300 & third=$!; trap 'kill $other $third 2>/dev/null; rm -rf "$t"' EXIT
+sleep 3600 & third=$!; trap 'kill $other $third 2>/dev/null; rm -rf "$t"' EXIT
 hold() { mkdir -p "$t/held" "$t/held.since"; echo "$2" >> "$t/held/$1"; echo "$3" > "$t/held.since/$1"; echo "$2" >> "$t/stacks"; }
 
 reset; rm -rf "$t/held.since"; hold $other "simulator A" 100; hold $$ "simulator B" 200; load FULL
@@ -335,7 +335,7 @@ check "a short job frees the lock when it ends" "$(run $$ "true"; [ -d "$t/lock"
 
 # Waiters take the slot in the order they asked for it. A ticket is named <arrival time>.<waiter pid> and holds the
 # waiter's session and whether its command is a device, the command, and the waiter's start time.
-sleep 300 & queued=$!; trap 'kill $other $third $queued 2>/dev/null; rm -rf "$t"' EXIT
+sleep 3600 & queued=$!; trap 'kill $other $third $queued 2>/dev/null; rm -rf "$t"' EXIT
 ticket() {  # pid session device [start time], the start time read from the pid when not given
   mkdir -p "$t/lock.waiting"
   printf '%s %s\n%s\n%s\n' "$2" "$3" "waiting command" "${4-$(LC_ALL=C TZ=UTC ps -o lstart= -p "$1")}" > "$t/lock.waiting/1000000000.000000.$1"
