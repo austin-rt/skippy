@@ -76,7 +76,7 @@ phone_run() {
   awk -v p="$1" '{pp[$1] = $2; if ($0 ~ /^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9.]+ +[^ ]*[Pp]ython[0-9.]* [^ ]*phone_run\.py/) phone[$1] = 1}
     END {while (p > 1 && p in pp && !(p in phone)) p = pp[p]; exit !(p in phone)}' "$snap"
 }
-# What a phone's turn that also builds the app does now: 0 when it plays its flows, Playwright or Maestro running below it and
+# What a phone's turn does now: 0 when it plays its flows, Playwright or Maestro running below it and
 # no build, 2 when a build runs below it, and 1 otherwise. Only a program's own process counts, since a shell's command line
 # names what it has yet to run. xcodebuild's test-without-building builds nothing: it starts WebDriverAgent on the phone for
 # the flows, and playwright's --list plays none.
@@ -84,6 +84,7 @@ playing() {
   phone_run "$1" && awk -v root="$1" '
     function below(p) {while (p in pp && p != root) p = pp[p]; return p == root}
     {pp[$1] = $2; n = split($5, path, "/"); name = path[n]}
+    /^[0-9. ]+\/[^-]*\/java -/ {name = "java"}  # Android Studio has its Java in a folder with a space in its name
     name ~ /^(node|npm|npx|java)$/ && /[ \/]playwright(\/cli\.js)? test( |$)|maestro\.cli\.AppKt (.* )?test( |$)/ && !/ --list( |$)/ {flows[$1] = 1}
     name == "xcodebuild" && (!/ test-without-building( |$)/ || / (build|build-for-testing|test|archive|analyze|install|docbuild)( |$)/) ||
       name == "java" && /gradle-wrapper\.jar|GradleWrapperMain/ {builds[$1] = 1}
@@ -183,7 +184,7 @@ for f in "$claims"/*; do
   [ -f "$f" ] || continue
   p=${f##*-}; running "$p" || continue
   k=$(head -1 "$f")
-  case $k in browser | test) ;; *) playing "$p"; case $? in 0) k=browser;; 2) k=native;; esac;; esac
+  playing "$p"; case $?$k in 0test) ;; 0*) k=browser;; 2*) k=native;; esac
   c=$(cost "$k") || continue
   read -r c_mb c_cpu <<<"$(cores_cost "$c")"
   read -r mb cpu spent total <<<"$(usage "$p" 0)"

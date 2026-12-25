@@ -140,6 +140,9 @@ turn_test "WebDriverAgent started for the flows is no build" "$playing /X/xcodeb
 turn_test "an Xcode build beside its flows owes every core" "$playing /X/xcodebuild build-for-testing test-without-building -scheme x" "NO ROOM:" "once 8.0 owed"
 turn_test "a turn claimed as an install that builds again owes a native build's cost" "${playing/heavy-run.sh native/heavy-run.sh install} /X/xcodebuild build -scheme x" "NO ROOM:" "(native), leaving"
 turn_test "a Gradle build beside its flows owes every core" "$playing /j/java -classpath /a/gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleDebug" "NO ROOM:" "once 8.0 owed"
+turn_test "a Gradle build on a Java whose path has a space owes every core" "$playing /A/Android Studio.app/jbr/bin/java -classpath /a/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleDebug" "NO ROOM:" "once 8.0 owed"
+turn_test "a turn claimed as a browser run owes a native build's cost while it builds" "${playing/heavy-run.sh native/heavy-run.sh browser} /X/xcodebuild build -scheme x" "NO ROOM:" "(native), leaving"
+turn_test "a turn of flows claimed as a test run keeps a test run's cost" "${turn/heavy-run.sh native/heavy-run.sh test} node /a/node_modules/.bin/playwright test" "" "(test), leaving"
 turn_test "a listing of the flows plays none" "$turn node /a/node_modules/.bin/playwright test --list" "NO ROOM:" "once 8.0 owed"
 turn_test "another run's flows say nothing of it" "$turn node /a/node_modules/.bin/expo run:ios
 600 1 9000 0.0 node /b/node_modules/.bin/playwright test" "NO ROOM:" "once 8.0 owed"
