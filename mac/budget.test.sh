@@ -32,7 +32,12 @@ three="100 1 512000 1.0 claude e1
 check "three light engineers each owe what they may grow into" pro "$(L 20 61)" "e1 e2 e3" "$three" \
   "ROOM:" "has 19.5 GB free, keeps 6.4 GB free and owes 3.0 GB to 3 engineers and 0 heavy runs, leaving 10.1 GB"
 check "nothing starts while the load reads FULL" pro "$(L 50 61 normal 8 32 FULL)" "e1" "$three" "NO ROOM:" "load reads FULL: CPU 50%"
-check "nothing starts while memory pressure is above normal" pro "$(L 20 61 warn)" "e1" "$three" "NO ROOM:" "memory pressure is warn"
+check "no engineer starts while memory pressure is above normal" pro "$(L 20 61 warn)" "e1" "$three" "NO ROOM:" "memory pressure is warn"
+# The small Mac: warn, 23% busy, 46% free.
+check "a browser run that fits starts at warn" air "$(L 23 46 warn 10 24)" "e1" "$three" "ROOM: a browser" "" --kind browser
+check "a native build that does not fit waits at warn, with nothing else going" air "$(L 23 46 warn 10 24)" "" "" "NO ROOM: a native" "" --kind native
+check "a Mac that swaps starts nothing at warn" air "$(L 23 46 warn 10 24 FULL)" "" "" "NO ROOM:" "load reads FULL" --kind browser
+check "nothing starts while pressure could not be read" air "$(L 23 46 'level 3' 10 24)" "" "" "NO ROOM:" "memory pressure is level 3" --kind browser
 CALL=1 check "the small Mac starts nothing during a call" air "$(L 20 61 normal 10 24)" "e1" "$three" "NO ROOM:" "this Mac is on a call"
 CALL=1 check "the large Mac ignores the call reading" pro "$(L 20 61)" "e1" "$three" "ROOM:" ""
 # 50% of 32 GB is 16384 MB, less the 6553 MB floor: 2695 owed leaves exactly 7136, an engineer's 1536 beside the 5600 of

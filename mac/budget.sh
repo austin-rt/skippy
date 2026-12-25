@@ -6,15 +6,15 @@
 # does. --load takes a load.sh line already read, and load.sh is read otherwise. --past names the runs ahead in heavy-run.sh's
 # line that the new one would go past, each with the time it was first refused room (its turn, below). --need prints what a
 # kind needs to start, in MB and hundredths of a core.
-# Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory or Docker's VM) or memory pressure is above
-# normal, nor on the small Mac during a call (call.py). Past those gates, work starts light and grows, so several starts on one
+# Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory, critical memory pressure or Docker's VM), nor on
+# the small Mac during a call (call.py), and no engineer while memory pressure reads warn. Past those gates, work starts light and grows, so several starts on one
 # good reading would grow together: each running engineer still owes the room it may grow into, up to 1.5 GB, its heavy runs
 # aside (to a heavy run, the engineers owe 1.5 GB together at most), and each heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A
 # flow run on a test phone (phone-run.sh) owes less CPU once it has bundled the app (phone_run, below), and any other run owes
 # only what its last minutes show it to use (peak, below), so one left idle, such as a dev server, owes none. A newcomer starts
 # when macOS's free memory, less the 20% load.sh keeps free and less what is owed, holds its memory, and the CPU left
 # under load.sh's OVER line, less what is owed, holds its CPU. A heavy run with no other heavy run going needs only the
-# gates, so one always moves. An engineer also leaves the memory of two browser runs, the ones going counted, and always of
+# gates, so one always moves, except at warn, where its memory has to fit. An engineer also leaves the memory of two browser runs, the ones going counted, and always of
 # one more, so that the engineers a Mac holds can run a test beside phone runs, which go on for an hour.
 # The line names each heavy run going by its kind and the session that started it.
 # BUDGET_MAC, BUDGET_ROSTER, BUDGET_SESSIONS, BUDGET_CLAIMS, BUDGET_PS (a `ps -axo pid=,ppid=,rss=,%cpu=,command=`
@@ -71,7 +71,10 @@ load=${load%%$'\n'*}
 verdict=${load%%:*}
 if [ "$verdict" != OK ]; then echo "NO ROOM: the $mac's load reads ${load:-nothing}"; exit 0; fi
 pressure=$(sed -n 's/.*(pressure \([^)]*\)).*/\1/p' <<<"$load")
-[ "$pressure" = normal ] || { echo "NO ROOM: the $mac's memory pressure is ${pressure:-unread}: $load"; exit 0; }
+# Warn is how full the compressor is, which idle processes fill and keep full for hours. The small Mac at warn ran two browsers of
+# 4.2 GB with nothing swapped out and under 110 swap-ins a second, where load.sh reads FULL at 1000.
+# So a heavy run whose memory fits starts at warn, and an engineer, which stays for hours, waits for normal.
+[ "$pressure" = normal ] || { [ "$pressure" = warn ] && [ "$kind" != engineer ]; } || { echo "NO ROOM: the $mac's memory pressure is ${pressure:-unread}: $load"; exit 0; }
 if [ "$mac" = air ]; then
   call=${BUDGET_CALL:-$(/usr/bin/python3 "$here/call.py" 2>/dev/null)}
   [ "$call" = 1 ] && { echo "NO ROOM: this Mac is on a call (a microphone is in use), so nothing new starts there"; exit 0; }
@@ -219,6 +222,6 @@ else what="a $kind run needs $(gb "$need_mb") GB"; fi
 line="$what and $(co "$cpu_need") cores. The $mac has $(gb "$free_mb") GB free, keeps $(gb "$floor_mb") GB free and owes $(gb "$owed_mb") GB to $n engineers and $runs heavy runs${going:+ ($going)}, leaving $(gb "$room_mb") GB, and has $(co "$room_cpu") cores under 95% busy once $(co "$owed_cpu") owed are taken off"
 turn=$(due)
 if [ -n "$turn" ]; then echo "NO ROOM: a $turn run ahead is due its turn once the runs that went past it end. $line"
-elif [ "$kind" != engineer ] && [ "$runs" = 0 ]; then echo "ROOM: no other heavy run is going and the load reads OK. $line"
+elif [ "$kind" != engineer ] && [ "$runs" = 0 ] && [ "$pressure" = normal ]; then echo "ROOM: no other heavy run is going and the load reads OK. $line"
 elif [ "$room_mb" -ge "$need_mb" ] && [ "$room_cpu" -ge "$cpu_need" ]; then echo "ROOM: $line"
 else echo "NO ROOM: $line"; fi
