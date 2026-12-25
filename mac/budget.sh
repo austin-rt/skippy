@@ -1,14 +1,17 @@
 #!/bin/bash
-# budget.sh [--kind <kind>] [--except <session id>] [--load <load.sh line>]
+# budget.sh [--kind <kind>] [--past "<kind>:<since> ..."] [--except <session id>] [--load <load.sh line>]
+# budget.sh --need <kind>
 # Whether this Mac has room for one more engineer, or with --kind for one more heavy run of that kind, as one line:
 # "ROOM: ..." or "NO ROOM: ...". --except leaves out a session that the new one replaces, as a reopen of a running session
-# does. --load takes a load.sh line already read, and load.sh is read otherwise.
+# does. --load takes a load.sh line already read, and load.sh is read otherwise. --past names the runs ahead in heavy-run.sh's
+# line that the new one would go past, each with the time it was first refused room (its turn, below). --need prints what a
+# kind needs to start, in MB and hundredths of a core.
 # Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory or Docker's VM) or memory pressure is above
 # normal, nor on the small Mac during a call (call.py). Past those gates, work starts light and grows, so several starts on one
 # good reading would grow together: each running engineer still owes the room it may grow into, up to 1.5 GB, its heavy runs
 # aside (to a heavy run, the engineers owe 1.5 GB together at most), and each heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A
 # flow run on a test phone (phone-run.sh) owes less CPU once it has bundled the app (phone_run, below), and any other run owes
-# none while it is idle, such as a dev server left up (idle, below). A newcomer starts
+# only what its last minutes show it to use (peak, below), so one left idle, such as a dev server, owes none. A newcomer starts
 # when macOS's free memory, less the 20% load.sh keeps free and less what is owed, holds its memory, and the CPU left
 # under load.sh's OVER line, less what is owed, holds its CPU. A heavy run with no other heavy run going needs only the
 # gates, so one always moves. An engineer also leaves the memory of two browser runs, the ones going counted, and always of
@@ -18,13 +21,15 @@
 # listing), BUDGET_USE (proc-use.py's lines for it), BUDGET_LOAD, BUDGET_CALL (1 on a call) and BUDGET_NOW (the time, in
 # seconds) are for the tests.
 set -u
-kind=engineer except="" load=""
+kind=engineer except="" load="" past="" need=""
 while [ $# -gt 0 ]; do
   case $1 in
+    --need) kind=${2:-} need=1; shift 2;;
+    --past) past=${2:-}; shift 2;;
     --kind) kind=${2:-}; shift 2;;
     --except) except=${2:-}; shift 2;;
     --load) load=${2:-}; shift 2;;
-    *) echo "usage: budget.sh [--kind <kind>] [--except <session id>] [--load <load.sh line>]"; exit 1;;
+    *) echo "usage: budget.sh [--kind <kind>] [--past \"<kind>:<since> ...\"] [--except <session id>] [--load <load.sh line>] | --need <kind>"; exit 1;;
   esac
 done
 load=${BUDGET_LOAD:-$load}
@@ -39,11 +44,13 @@ mac=${BUDGET_MAC:-$mac}
 # A test run takes the four workers VITEST_MAX_WORKERS allows. A native build takes
 # about 8 GB (measured on the runners) and every core it is given. Docker runs in colima's VM, whose memory and
 # CPU load.sh reads, so it costs nothing here. An engineer's cost leaves out its heavy runs, which load.sh's size for a
-# session includes.
+# session includes. A single is one process's work, a type check or one test file: a type
+# check of web-app or api took 1.1 GB and 1.6 cores.
 cost() {
   case $1 in
     engineer)  echo "1536 0";;
     test)      echo "1200 400";;
+    single)    echo "1100 160";;
     site)      echo "1000 200";;
     browser)   echo "2800 300";;
     install)   echo "1000 210";;
@@ -55,6 +62,9 @@ cost() {
   esac
 }
 costs=$(cost "$kind") || { echo "budget.sh: no kind $kind"; exit 1; }
+# What a kind needs to start. load.sh's FULL line keeps four cores free for one more check run, so no run needs more CPU.
+start_need() { local mb cpu; read -r mb cpu <<<"$(cost "$1")"; [ "$cpu" = all ] || [ "$cpu" -gt 400 ] && cpu=400; echo "$mb $cpu"; }
+[ -n "$need" ] && { start_need "$kind"; exit 0; }
 
 [ -n "$load" ] || load=$(bash "$here/load.sh" --top 0 2>/dev/null)
 load=${load%%$'\n'*}
@@ -73,7 +83,7 @@ ram_gb=$(sed -n 's/.* \([0-9]*\) GB RAM.*/\1/p' <<<"$load")
 [ -n "$busy" ] && [ -n "$free_pct" ] && [ -n "$cores" ] && [ -n "$ram_gb" ] ||
   { echo "NO ROOM: the $mac's load line could not be read: $load"; exit 0; }
 cores_cost() { echo "${1/all/$((cores * 100))}"; }
-read -r need_mb need_cpu <<<"$(cores_cost "$costs")"
+read -r need_mb cpu_need <<<"$(start_need "$kind")"
 
 snap=$(mktemp); use=$(mktemp); trap 'rm -f "$snap" "$use"' EXIT
 if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS" > "$snap"; else ps -axo pid=,ppid=,rss=,%cpu=,command= > "$snap"; fi
@@ -95,20 +105,30 @@ phone_run() {
   awk -v p="$1" '{pp[$1] = $2; if ($0 ~ /^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9.]+ +[^ ]*[Pp]ython[0-9.]* [^ ]*phone_run\.py/) phone[$1] = 1}
     END {while (p > 1 && p in pp && !(p in phone)) p = pp[p]; exit !(p in phone)}' "$snap"
 }
-# Whether the run of claim $1, which has spent $2 CPU seconds in all, has been idle: under 18 seconds of CPU, a tenth of a
-# core, over the last three minutes or more. $claims.idle holds when each run was last seen busy and what it had spent by
-# then. A run not read before counts from its start, which its claim's name begins with, so one just started is never idle.
-idle() {
-  local at="" was="" with="${3:-}"
+# The most CPU, in hundredths of a core, that the run of claim $1 has used lately: over the last three minutes or more, since
+# its last reading, or now ($3). $2 is the CPU seconds it has spent in all. Fails while there are not three minutes to go by,
+# or when they are unread. $claims.idle holds two readings of each run, each its time and what the run had spent by then: the
+# later is under three minutes old while anything reads it, and the earlier is the one before. A run not read before counts
+# from its start, which its claim's name begins with.
+peak() {
+  local at="" was="" at2="" was2="" with="" f=$claims.idle/$1
   [ -n "$2" ] || return 1
-  [ -f "$claims.idle/$1" ] && read -r at was with < "$claims.idle/$1"
-  [ -n "$was" ] || { at=${1%%.*}; was=0; }
-  # A total that fell is a child that ended uncounted, so the run was at work. Other daemons than last time ($3) leave the two
-  # totals not comparable, so that counts as work too.
-  if [ $(($2 - was)) -ge 18 ] || [ "$2" -lt "$was" ] || [ "$with" != "${3:-}" ]; then
-    mkdir -p "$claims.idle"; echo "$now $2${3:+ $3}" > "$claims.idle/$1"; return 1
+  [ -f "$f" ] && read -r at was at2 was2 with < "$f"
+  # Written by an older budget.sh: only two readings make a record.
+  [ -n "$was2" ] || { at=${1%%.*} was=0 at2=$at was2=0 with=${4:-}; }
+  # A total that fell is a child that ended uncounted. Other daemons than last time ($4) leave the totals not comparable.
+  if [ "$2" -lt "$was2" ] || [ "$with" != "${4:-}" ]; then
+    mkdir -p "$claims.idle"; echo "$now $2 $now $2 ${4:-}" > "$f"; return 1
   fi
-  [ $((now - at)) -ge 180 ]
+  [ $((now - at2)) -ge 180 ] && { mkdir -p "$claims.idle"; echo "$at2 $was2 $now $2 ${4:-}" > "$f"; }
+  [ $((now - at)) -ge 180 ] || return 1
+  local most=$((($2 - was) * 100 / (now - at))) since=0
+  [ $((now - at2)) -ge 10 ] && since=$((($2 - was2) * 100 / (now - at2)))
+  [ "$since" -gt "$most" ] && most=$since
+  [ "$3" -gt "$most" ] && most=$3
+  # Over a long time unread, the average hides what a native build did lately, so any 18 seconds of CPU keep it from idle.
+  [ "$5" = native ] && [ "$most" -lt 10 ] && [ $(($2 - was)) -ge 18 ] && most=10
+  echo "$most"
 }
 now=${BUDGET_NOW:-$(date +%s)}
 for f in "$claims.idle"/*; do [ -f "$f" ] && [ ! -f "$claims/${f##*/}" ] && rm -f "$f"; done
@@ -117,7 +137,7 @@ running() { awk -v p="$1" '$1 == p {found = 1} END {exit !found}' "$snap"; }
 engineers=$(jq -r '.engineers[]?.sessionId // empty' "$roster" 2>/dev/null)
 read -r engineer_mb _ <<<"$(cost engineer)"
 read -r browser_mb _ <<<"$(cost browser)"
-owed_mb=0 owed_cpu=0 n=0 runs=0 runs_mb=0 names="" going=""
+owed_mb=0 owed_cpu=0 n=0 runs=0 runs_mb=0 names="" going="" held=""
 for f in "$sessions"/*.json; do
   [ -f "$f" ] || continue
   IFS=$'\t' read -r p sid name <<<"$(jq -r '[.pid // "-", .sessionId // "-", .name // "a session with no name"] | @tsv' "$f")"
@@ -154,20 +174,42 @@ for f in "$claims"/*; do
         read -r _ _ _ more <<<"$(usage "$d" 0)"; total=${total:+${more:+$((total + more))}}; daemons+="${daemons:+,}$d"
       done
     fi
-    idle "${f##*/}" "$total" "$daemons" && c_cpu=0
+    # Under a tenth of a core is idle. A run that works owes twice its peak, since a peak over minutes hides shorter bursts, and
+    # never more than its kind's cost. A native build owes every core until it is idle, so that a quiet step of one, such as a
+    # link, never lets a second start.
+    if most=$(peak "${f##*/}" "$total" "$cpu" "$daemons" "$k"); then
+      if [ "$most" -lt 10 ]; then c_cpu=0
+      elif [ "$k" != native ] && [ $((most * 2)) -lt "$c_cpu" ]; then c_cpu=$((most * 2)); fi
+    fi
   fi
   runs=$((runs + 1)) runs_mb=$((runs_mb + c_mb))
   who=$(owner "$p"); going+="${going:+, }$k${who:+ of $who}"
   [ "$mb" -lt "$c_mb" ] && owed_mb=$((owed_mb + c_mb - mb))
   [ "$cpu" -lt "$c_cpu" ] && owed_cpu=$((owed_cpu + c_cpu - cpu))
+  held+="${f##*/} $k $((mb > c_mb ? mb : c_mb)) $((cpu > c_cpu ? cpu : c_cpu))"$'\n'
 done
 
 ram_mb=$((ram_gb * 1024))
 free_mb=$((free_pct * ram_mb / 100)) floor_mb=$((ram_mb / 5))
 room_mb=$((free_mb - floor_mb - owed_mb))
-# load.sh's FULL line keeps four cores free for one more check run, so a run never needs more than that to start.
-cpu_need=$need_cpu; [ "$cpu_need" -gt 400 ] && cpu_need=400
 room_cpu=$((cores * (95 - busy) - owed_cpu))
+# A run that others go past keeps its turn: nothing more goes past it once it would have room but for the runs that started
+# after it was first refused. One of those counts until it has run a quarter as long as the refused run has waited. So a long
+# one, such as a browser run, holds no line behind it for good, and the longer a run waits the more of them count, until it
+# starts. A single ends within minutes, so to a single only the singles among those count: it may go past while a longer run
+# still holds the turn up. The first of the runs in --past that is due its turn, or nothing.
+due() {
+  local ahead since at k mb cpu had_mb had_cpu left want_mb want_cpu
+  for ahead in $past; do
+    since=${ahead#*:} had_mb=$room_mb had_cpu=$room_cpu left=$runs
+    while read -r at k mb cpu; do
+      [ -n "$at" ] && [ $(((now - ${at%%.*}) * 4)) -lt $((now - since)) ] && { [ "$kind" != single ] || [ "$k" = single ]; } || continue
+      had_mb=$((had_mb + mb)) had_cpu=$((had_cpu + cpu)) left=$((left - 1))
+    done <<<"$held"
+    read -r want_mb want_cpu <<<"$(start_need "${ahead%%:*}")"
+    [ "$left" -le 0 ] || { [ "$had_mb" -ge "$want_mb" ] && [ "$had_cpu" -ge "$want_cpu" ]; } && { echo "${ahead%%:*}"; return; }
+  done
+}
 gb() { awk -v m="$1" 'BEGIN {printf "%.1f", m / 1024}'; }
 co() { awk -v c="$1" 'BEGIN {printf "%.1f", c / 100}'; }
 if [ "$kind" = engineer ]; then
@@ -175,6 +217,8 @@ if [ "$kind" = engineer ]; then
   what="an engineer needs $(gb "$need_mb") GB beside $(gb "$kept_mb") GB kept for heavy runs"; need_mb=$((need_mb + kept_mb))
 else what="a $kind run needs $(gb "$need_mb") GB"; fi
 line="$what and $(co "$cpu_need") cores. The $mac has $(gb "$free_mb") GB free, keeps $(gb "$floor_mb") GB free and owes $(gb "$owed_mb") GB to $n engineers and $runs heavy runs${going:+ ($going)}, leaving $(gb "$room_mb") GB, and has $(co "$room_cpu") cores under 95% busy once $(co "$owed_cpu") owed are taken off"
-if [ "$kind" != engineer ] && [ "$runs" = 0 ]; then echo "ROOM: no other heavy run is going and the load reads OK. $line"
+turn=$(due)
+if [ -n "$turn" ]; then echo "NO ROOM: a $turn run ahead is due its turn once the runs that went past it end. $line"
+elif [ "$kind" != engineer ] && [ "$runs" = 0 ]; then echo "ROOM: no other heavy run is going and the load reads OK. $line"
 elif [ "$room_mb" -ge "$need_mb" ] && [ "$room_cpu" -ge "$cpu_need" ]; then echo "ROOM: $line"
 else echo "NO ROOM: $line"; fi

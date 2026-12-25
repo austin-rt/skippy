@@ -129,41 +129,69 @@ USE=$'500 0 1\n501 2000 1' check "a run's compressed memory is taken off what it
 501 500 512000 0.0 camoufox" "ROOM:" "owes 0.8 GB to 0 engineers and 1 heavy runs" --kind test
 USE='100 1024 1' check "an engineer's compressed memory is taken off what it owes" air "$(L 16 55 normal 10 24)" "e1" \
   "100 1 512000 1.0 claude e1" "ROOM:" "owes 0.5 GB to 1 engineers"
-# A dev server left up by a test run: idle once it has spent under 18 s of CPU over three minutes.
+# A test run is charged by what its last three minutes or more show, on two earlier readings: time, CPU seconds, twice.
 server="500 1 1000 0.0 bash heavy-run.sh test
 501 500 1024000 0.0 node storybook"
 idle_test() { check "$1" pro "$(L 25 75)" "" "$server" "$2" "$3" --kind test; }  # name, verdict, text
 # What the last check left on record for the server's claim, or none.
 record() { cat "$dir/claims.idle"/*-500 2>/dev/null || echo none; }
+recorded() { mkdir -p "$dir/claims.idle"; echo "$1" > "$dir/claims.idle/9100.0-500"; }
 same() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
 AGE=180 USE=$'500 2 0 0\n501 1000 17 17.9' idle_test "a run idle since its start three minutes ago owes no CPU" "ROOM:" "once 0.0 owed"
+AGE=4000 USE=$'500 2 0 0\n501 1000 300 300' idle_test "a run other than a build that averaged under a tenth of a core for an hour owes no CPU" "ROOM:" "once 0.0 owed"
 AGE=179 USE=$'500 2 0 0\n501 1000 0 0' idle_test "a run that began under three minutes ago owes its CPU, however little it has used" "NO ROOM:" "once 4.0 owed"
-AGE=900 USE=$'500 2 0 13.0\n501 1000 5 5.0' idle_test "a run whose ended children did the work is not idle" "NO ROOM:" "once 4.0 owed"
-same "a busy run is recorded with the time and what it has spent" "$(record)" "10000 18"
-mkdir -p "$dir/claims.idle"
-echo "9820 100" > "$dir/claims.idle/9100.0-500"
-AGE=900 USE=$'500 2 0 0\n501 1000 117 117' idle_test "a run idle for three minutes since it was last busy owes no CPU" "ROOM:" "once 0.0 owed"
-echo "9821 100" > "$dir/claims.idle/9100.0-500"
-AGE=900 USE=$'500 2 0 0\n501 1000 117 117' idle_test "a run last busy under three minutes ago owes its CPU" "NO ROOM:" "once 4.0 owed"
-echo "9000 100" > "$dir/claims.idle/9100.0-500"
-AGE=900 USE=$'500 2 0 0\n501 1000 118 118' idle_test "an idle run that starts to work owes its CPU again" "NO ROOM:" "once 4.0 owed"
-echo "9000 100" > "$dir/claims.idle/9100.0-500"
-AGE=900 USE=$'500 2 0 0\n501 1000 90 90' idle_test "a run whose total fell was at work" "NO ROOM:" "once 4.0 owed"
+AGE=180 USE=$'500 2 0 0\n501 1000 18 18' idle_test "a run past a tenth of a core owes twice that" "ROOM:" "once 0.2 owed"
+AGE=900 USE=$'500 2 0 1260.0\n501 1000 90 90' idle_test "a run whose ended children did the work owes for them" "NO ROOM:" "once 3.0 owed"
+same "a run is recorded with its start and this reading" "$(record)" "9100 0 10000 1350 "
+AGE=900 USE=$'500 2 0 0\n501 1000 2700 2700' idle_test "a run never owes more than its kind" "NO ROOM:" "once 4.0 owed"
+recorded "9400 100 9900 100"
+AGE=900 USE=$'500 2 0 0\n501 1000 200 200' idle_test "a run quiet for minutes that has worked since its last reading owes twice that" "NO ROOM:" "once 2.0 owed"
+same "a reading under three minutes old is kept" "$(record)" "9400 100 9900 100"
+recorded "9400 0 9900 540"
+AGE=900 USE=$'500 2 0 0\n501 1000 540 540' idle_test "a run that has paused owes for the minutes before" "NO ROOM:" "once 1.8 owed"
+recorded "9600 0 9820 100"
+AGE=900 USE=$'500 2 0 0\n501 1000 100 100' idle_test "a run idle for its last reading's three minutes still counts the one before" "ROOM:" "once 0.5 owed"
+same "and moves its readings on" "$(record)" "9820 100 10000 100 "
+AGE=900 USE=$'500 2 0 0\n501 1000 100 100' check "CPU used now is taken off what a working run owes" pro "$(L 25 75)" "" \
+  "${server/1024000 0.0/1024000 100.0}" "ROOM:" "once 1.0 owed" --kind test
+recorded "9000 100 9900 100"
+AGE=900 USE=$'500 2 0 0\n501 1000 90 90' idle_test "a run whose total fell owes its CPU" "NO ROOM:" "once 4.0 owed"
 idle_test "the record of a claim that is gone" "NO ROOM:" "once 4.0 owed"
 same "is cleared" "$(record)" none
 AGE=900 idle_test "a run whose CPU could not be read owes its CPU" "NO ROOM:" "once 4.0 owed"
+# The large Mac: a browser run and a test run an hour in, 30% busy, and one test file waiting.
+AGE=3600 USE=$'500 2 0 0\n501 1000 2000 2000\n600 2 0 0\n601 1000 1000 1000' check "one test file starts beside two runs at work on a Mac at 30% busy" pro "$(L 30 77)" "" \
+"500 1 1000 0.0 bash heavy-run.sh browser
+501 500 1024000 90.0 camoufox
+600 1 1000 0.0 bash heavy-run.sh test
+601 600 1024000 40.0 node" "ROOM: a single run needs 1.1 GB and 1.6 cores" "once 1.3 owed" --kind single
+# A run ahead that was refused room at 6000 keeps its turn from runs under 1000 seconds old. At 25% busy a browser's 3.0 cores
+# leave 2.6, too few for a test run.
+one() { echo "500 1 0 0.0 bash heavy-run.sh $1"; }
+AGE=1000 check "a run goes past one that a run a quarter as old as its wait holds up" pro "$(L 25 75)" "" "$(one browser)" "ROOM: a install" "" --kind install --past "test:6000"
+AGE=999 check "none goes past one that only a newer run which went past it holds up" pro "$(L 25 75)" "" "$(one browser)" \
+  "NO ROOM: a test run ahead is due its turn" "" --kind install --past "test:6000"
+AGE=500 check "a single still goes past it while that run is a longer one" pro "$(L 25 75)" "" "$(one browser)" "ROOM: a single" "" --kind single --past "test:6000"
+AGE=500 check "a single waits once only singles hold the turn up" pro "$(L 40 75)" "" "$(one single)" "NO ROOM: a test run ahead is due its turn" "" --kind single --past "test:6000"
+AGE=500 check "with nothing ahead a single starts beside another" pro "$(L 40 75)" "" "$(one single)" "ROOM: a single" "" --kind single
+AGE=500 check "each run ahead keeps its turn" pro "$(L 40 75)" "" "$(one single)" "NO ROOM: a test run ahead is due its turn" "" --kind single --past "native:9900 test:6000"
+AGE=500 check "a run too large for the Mac's free memory gets its turn once those that went past it end" air "$(L 16 45 normal 10 24)" "" "$(one single)" \
+  "NO ROOM: a native run ahead is due its turn" "" --kind single --past "native:6000"
+AGE=2000 check "a run that builds nothing starts with 5 GB left where a native build does not" air "$(L 16 41 normal 10 24)" "" "$(one docker)" "ROOM: a test" "leaving 5.0 GB" --kind test --past "native:9000"
+AGE=2000 check "a native build does not start with 5 GB left" air "$(L 16 41 normal 10 24)" "" "$(one docker)" "NO ROOM: a native run needs 8.0 GB and 4.0 cores" "leaving 5.0 GB" --kind native
+same "a kind's need is its cost, with four cores at most" "$(for k in single test emulator native; do bash "$here/budget.sh" --need $k; done | tr '\n' ',')" "1100 160,1200 400,3600 400,8192 400,"
 native="${server/heavy-run.sh test/heavy-run.sh native}
 900 1 300000 0.0 java org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.3.1
 901 900 300000 0.0 ninja"
 native_test() { check "$1" pro "$(L 25 75)" "" "$native" "$2" "$3" --kind test; }  # name, verdict, text
-mkdir -p "$dir/claims.idle"
-echo "9000 1000 900" > "$dir/claims.idle/9100.0-500"
+recorded "9000 1000 9820 1000 900"
 AGE=900 USE=$'500 2 0 0\n501 300 5 5\n900 300 900 900\n901 300 113 113' native_test "a native build whose Gradle daemon works owes every core" "NO ROOM:" "once 8.0 owed"
-echo "9000 1000 900" > "$dir/claims.idle/9100.0-500"
+recorded "9000 1000 9820 1000 900"
 AGE=900 USE=$'500 2 0 0\n501 300 5 5\n900 300 900 900\n901 300 112 112' native_test "a native build idle with its Gradle daemon owes no CPU" "ROOM:" "once 0.0 owed"
-echo "9000 1000 900,950" > "$dir/claims.idle/9100.0-500"
+recorded "9000 1000 9820 1000 900,950"
 AGE=900 USE=$'500 2 0 0\n501 300 5 5\n900 300 900 900\n901 300 112 112' native_test "a native build one of whose daemons ended owes every core" "NO ROOM:" "once 8.0 owed"
-same "a native build is recorded with its daemons" "$(record)" "10000 1017 900"
+same "a native build is recorded with its daemons" "$(record)" "10000 1017 10000 1017 900"
+AGE=4000 USE=$'500 2 0 0\n501 300 5 5\n900 300 13 13\n901 300 0 0' native_test "a native build unread for an hour that used 18 seconds of CPU owes every core" "NO ROOM:" "once 8.0 owed"
 AGE=900 USE=$'500 2 0 0\n501 300 5 5' native_test "a native build whose daemon could not be read owes every core" "NO ROOM:" "once 8.0 owed"
 AGE=900 USE=$'500 2 0 0\n501 1000 0 0' check "a phone run idle on the Mac still owes a browser's CPU until it has bundled" pro "$(L 25 75)" "" "$phone" "NO ROOM:" "once 3.0 owed" --kind test
 sleep 60 & p=$!

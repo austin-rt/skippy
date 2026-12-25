@@ -7,8 +7,8 @@ fails=0
 unset HEAVY_RUN_HELD  # set when heavy-run.sh runs this file, and each run below would then start at once
 export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held HEAVY_LOAD=$t/load.sh HEAVY_STACKS=$t/stacks HEAVY_WAIT=0 HEAVY_BUDGET=$t/budget.sh
 load() { printf '#!/bin/bash\necho "%s: test"\n' "$1" > "$t/load.sh"; }
-# The room check logs its arguments and answers "$1: test".
-budget() { printf '#!/bin/bash\necho "$*" >> %s/budget.log\necho "%s: test"\n' "$t" "$1" > "$t/budget.sh"; }
+# The room check logs its arguments and answers "$1: test". Asked for a kind's need, it answers what budget.sh does.
+budget() { printf '#!/bin/bash\n[ "$1" = --need ] && exec bash "%s/budget.sh" "$@"\necho "$*" >> %s/budget.log\necho "%s: test"\n' "$here" "$t" "$1" > "$t/budget.sh"; }
 reset() { rm -rf "$t/lock" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
 budget ROOM
 # A live pid that is not this shell, standing in for another session.
@@ -586,6 +586,46 @@ for case in "browser:--check : ~/.local/bin/browser-python shots.py" "test:--che
   reset; HEAVY_SESSION=$$ bash "$here/heavy-run.sh" ${case#*:} >/dev/null 2>&1
   check "a ${case%%:*} run asks for a ${case%%:*} room" "$(cut -d' ' -f2 "$t/budget.log")" "${case%%:*}"
 done
+# The script ends at its first line, so what it names is read and never run.
+printf 'process.exit(0);\nspawn(\n  "xcodebuild",\n  ["test-without-building", "-xctestrun", "x"]);\n' > "$t/proxy.mjs"
+while IFS='|' read -r want line; do  # kind|command
+  reset; HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "$line" >/dev/null 2>&1
+  check "its room is a $want's: ${line//$t\//}" "$(cut -d' ' -f2 "$t/budget.log")" "$want"
+done <<KINDS
+single|: npx tsc --noEmit -p .
+test|: npx eslint .
+single|: npm run -s typecheck
+single|: node --test test/credentials.test.ts > $t/out.log 2>&1
+single|: node --import tsx --test --test-reporter spec a.test.ts; echo "exit \$?"
+single|: npx vitest run "src/a.test.tsx" || true
+single|: bash ~/.claude/skills/team-system/scripts/time-limit.sh 300 npx tsc -p . | tee $t/out.log
+single|: npm --prefix app run typecheck
+test|: npm --prefix app run test
+test|: node --test 'infra/*.test.ts'
+test|: node --test a.test.ts b.test.ts
+test|: node --test
+test|: node --test test a.test.ts
+test|: npx vitest run src/a.test.ts src/components
+test|: npx vitest --run src/components src/a.test.ts
+test|: npx vitest run --bail $t src/a.test.ts
+test|: npx tsc -p . && : npm test
+test|: npx tsc -p . && : pnpm build
+test|: npx tsc -p . && : make check
+site|: npx tsc -p . && : npx astro build
+install|: npx tsc -p . && : npm ci
+test|node $t/proxy.mjs off
+test|: xcodebuild -xctestrun x test-without-building
+native|: xcodebuild build test-without-building -scheme App
+native|: xcodebuild test-without-building build-for-testing
+native|: xcodebuild test-without-building; : xcodebuild -scheme App build
+KINDS
+# What `npm test` runs is in the package.json of the folder it runs in.
+npm_kind() { mkdir -p "$t/pkg"; echo "{\"scripts\":{\"test\":\"$1\"}}" > "$t/pkg/package.json"; reset
+  (cd "$t/pkg" && HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "$2" >/dev/null 2>&1); cut -d' ' -f2 "$t/budget.log"; }
+check "one file named to a test script that is a runner alone is a single's" "$(npm_kind "jest --passWithNoTests" ": npm test -- src/a.test.ts")" single
+check "that script with no file named is a test's" "$(npm_kind "jest --passWithNoTests" ": npm test")" test
+check "one file named to a script that names its own files is a test's" "$(npm_kind "node --test b.test.ts" ": npm test -- a.test.ts")" test
+check "a test script run after a cd is a test's" "$(npm_kind "jest" "cd $t; : npm test -- a.test.ts")" test
 reset; budget "NO ROOM"
 check "a heavy command waits while its kind has no room" "$(run $$ true) $(ls "$t/lock.claims" 2>/dev/null | wc -l | tr -d ' ')" "3 0"
 reset; budget "NO ROOM"
@@ -598,6 +638,66 @@ reset; mkdir -p "$t/lock.claims"; printf 'native\nThu Jan  1 00:00:00 1970\n' > 
 check "a claim whose run ended is cleared" "$(run $$ true) $(ls "$t/lock.claims" | wc -l | tr -d ' ')" "0 0"
 reset; mkdir -p "$t/lock"; echo $other > "$t/lock/run"; LC_ALL=C TZ=UTC ps -o lstart= -p $other > "$t/lock/start"; budget "NO ROOM"
 check "a heavy-run.sh inside a run that has its room runs at once" "$(HEAVY_RUN_HELD=1 run $$ "exit 6") $([ -e "$t/budget.log" ] && echo read || echo unread)" "6 unread"
+
+# A run goes past ones ahead of it that were refused room three minutes ago or more and need more than it does.
+reset() { rm -rf "$t/lock" "$t/lock.waiting" "$t/lock.claims" "$t/budget.log" "$t/lock.check" "$t/lock.check.waiting" "$t/held" "$t/held.since" "$t/held.devices"
+  : > "$t/stacks"; load OK; budget ROOM; }
+# The ticket of the live run $2 in line $1 (lock or lock.check), the $3rd to arrive, a device when $4 is 1: its kind, MB, CPU
+# and when it was refused room, or a ticket with no such line when $5 is empty.
+ahead_of() { mkdir -p "$t/$1.waiting"
+  { printf '%s %s\n%s\n%s\n%s\n' $other "$4" "run $3" "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$2")" "NO ROOM: test"; [ -z "$5" ] || echo "$5"; } > "$t/$1.waiting/100000000$3.000000.$2"; }
+ago() { echo $(($(date +%s) - $1)); }
+one="npx tsc -p ."  # a single, 1100 MB and 1.6 cores
+past() { crun $$ ": $one"; grep -o -- '--past.*' "$t/budget.log" 2>/dev/null | sed -E 's/:[0-9]+/:T/g; s/^/ /'; }
+reset; ahead_of lock.check $queued 1 0 "native 8192 400 $(ago 181)"
+check "a smaller check goes past one refused three minutes ago, and says so to the room check" "$(past)" "0 --past native:T"
+reset; ahead_of lock.check $queued 1 0 "native 8192 400 $(ago 181)"
+check "a test run goes past a build that needs more memory and as much CPU" "$(crun $$ ": npx vitest run")" 0
+reset; ahead_of lock.check $queued 1 0 "native 8192 400 $(ago 170)"
+check "it waits until those three minutes are up" "$(past)" 3
+reset; ahead_of lock.check $queued 1 0 "native 8192 400 0"
+check "it waits behind one that was not refused room" "$(past)" 3
+reset; ahead_of lock.check $queued 1 0 "single 1100 160 $(ago 900)"
+check "it waits behind one that needs as little" "$(past)" 3
+reset; ahead_of lock.check $queued 1 0 "site 1000 200 $(ago 900)"
+check "it goes past one that needs less memory and more CPU" "$(past)" "0 --past site:T"
+reset; ahead_of lock.check $queued 1 0 ""
+check "it waits behind a ticket that does not say what its run needs" "$(past)" 3
+reset; ahead_of lock.check $queued 1 0 "test 1200 400 $(ago 900)"; ahead_of lock.check $third 2 0 "native 8192 400 0"
+check "it goes past one not refused that needs all a refused one does" "$(past)" "0 --past test:T"
+reset; ahead_of lock.check $queued 1 0 "native 8192 400 $(ago 900)"; ahead_of lock.check $third 2 0 "test 1200 400 0"
+check "it waits behind one not refused that needs less than the refused one" "$(past)" 3
+reset; ahead_of lock.check $queued 1 0 "native 8192 400 $(ago 900)"; ahead_of lock.check $third 2 0 "test 1200 400 $(ago 5)"
+check "it goes past each once that one was refused too" "$(past)" "0 --past native:T test:T"
+reset; ahead_of lock.check $queued 1 0 "native 8192 400 $(ago 900)"; load FULL
+check "it goes past none on a full Mac" "$(past)" 3
+reset; ahead_of lock $queued 1 0 "native 8192 400 $(ago 181)"
+check "a smaller install goes past a build refused room" "$(run $$ ": npm ci") $(grep -c -- '--past native:' "$t/budget.log")" "0 1"
+reset; ahead_of lock $queued 1 0 "native 8192 400 $(ago 170)"
+check "an install waits until the build's three minutes are up" "$(run $$ ": npm ci")" 3
+reset; ahead_of lock $queued 1 1 "emulator 3600 400 $(ago 181)"
+check "an install goes past a device refused room" "$(run $$ ": npm ci")" 0
+reset; ahead_of lock $queued 1 0 "native 8192 400 $(ago 5)"
+check "a check says which earlier build waiting for the slot was refused room" "$(past)" "0 --past native:T"
+reset; ahead_of lock $queued 1 0 "native 8192 400 0"
+check "it says nothing of a build that was not refused room" "$(past)" 0
+reset; ahead_of lock $queued 1 0 "native 8192 400 $(ago 5)"; perl -pi -e 's/^NO ROOM: test/another command runs/' "$t/lock.waiting"/*
+check "it says nothing of a build that waits for the slot by now" "$(past)" 0
+reset; ahead_of lock $queued 1 0 "native 8192 400 $(ago 5)"; mv "$t/lock.waiting"/* "$t/lock.waiting/9999999999.000000.$queued"
+check "it says nothing of a build that came after it" "$(past)" 0
+reset; ahead_of lock.check $queued 1 0 "browser 2800 300 $(ago 5)"
+check "a build says which earlier check was refused room" "$(run $$ ": ./gradlew x") $(grep -c -- '--past browser:' "$t/budget.log")" "0 1"
+reset; budget "NO ROOM"; HEAVY_WAIT=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check ": npx vitest run" >/dev/null 2>&1 & waiter=$!
+within 10 'grep -qE "^test 1200 400 [1-9]" "$t/lock.check.waiting"/*.$waiter 2>/dev/null'; at=$(sed -n 5p "$t/lock.check.waiting"/*.$waiter); sleep 3
+check "a refused run's ticket gives its need and keeps the time it was first refused" \
+  "$([ -n "$at" ] && [ "$(sed -n 5p "$t/lock.check.waiting"/*.$waiter)" = "$at" ] && echo kept)" kept
+HEAVY_WAIT=1 HEAVY_PASS=6 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check ": $one" >/dev/null 2>&1 & small=$!
+printf '#!/bin/bash\n[ "$1" = --need ] && exec bash "%s/budget.sh" "$@"\n[ "$2" = single ] && echo "ROOM: test" || echo "NO ROOM: test"\n' "$here" > "$t/budget.sh"
+SECONDS=0; wait $small
+check "a check waiting in line starts within a minute once it may go past, while the larger one waits" \
+  "$([ $SECONDS -lt 60 ] && echo soon || echo late) $(checktickets)" "soon 1"
+budget ROOM; wait $waiter
+check "the larger one starts once it has room" "$(checktickets)" 0
 
 # heavy-queue.sh show lists each run waiting here, with the verdict the run acted on. $other is a session with a name,
 # and $third one without.

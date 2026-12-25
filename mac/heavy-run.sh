@@ -2,7 +2,7 @@
 # heavy-run.sh [--check [--rerun]] <command...>
 # Runs one heavy command (an install, a build, an image or a stack) when the Mac has room: it waits until the load
 # check says OK and no other heavy command is running, runs the command, and frees the lock. One command at a time on
-# the Mac. Waiters take the slot in the order they arrived, the earliest one the rules let run first. Exits with the
+# the Mac. Waiters take the slot in the order they arrived, the earliest one the rules and its room let run first. Exits with the
 # command's own status. heavy-gate.py sends heavy commands here.
 # With --check, the command is a check run (a test run, a site build, a browser) and never holds or waits on that slot:
 # it reads only the load check, starts once it says OK, and frees its own lock 15 seconds later or when the command ends,
@@ -30,7 +30,9 @@
 # a test run, a site build, an install or Docker, named by its command or the script it runs. It reads that room and,
 # finding it, writes its claim under one lock, so two runs never start on the same room, and its claim stays in
 # $lock.claims until it ends: what a running run may still grow into counts against the next one, so two native builds
-# never start together. A heavy-run.sh inside a run that has its room, such as a script that calls it again, runs its
+# never start together. A run refused that room holds the ones behind it for HEAVY_PASS seconds, three minutes. After that one
+# that needs less memory or less CPU than each run ahead of it may start when it has room (passes), and budget.sh keeps the
+# turn of those it goes past. A heavy-run.sh inside a run that has its room, such as a script that calls it again, runs its
 # command at once.
 # Each probe (docker, xcrun simctl, adb, the load check) runs under time-limit.sh. One that runs past HEAVY_PROBE_SECONDS
 # is named on stderr, and the run ends with exit 5 before its command starts.
@@ -61,7 +63,46 @@ cmd="$*"
 export HEAVY_RUN_HELD=1
 budget=${HEAVY_BUDGET:-$(dirname "$0")/budget.sh}  # HEAVY_BUDGET is for heavy-run.test.sh
 claims=${HEAVY_LOCK:-~/.cache/heavy-run.lock}.claims  # budget.sh reads them from the same path
+pass_s=${HEAVY_PASS:-180}                      # HEAVY_PASS is for heavy-run.test.sh
 claim=
+# Whether the command $1 does one process's work at a time: type checks and runs of one named test file, beside nothing but the
+# shell's own small commands. Anything else in it, known or not, makes it no single: a lint of api takes 2 GB.
+single() {
+  local text part word words last files any=
+  local start='^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|([^[:space:]]*/)?(time|env|npx|bunx|npm|pnpm|yarn|bun|node|c8)|((ba)?sh[[:space:]]+)?[^[:space:]]*/time-limit\.sh[[:space:]]+[0-9]+|(--prefix|--filter|--dir|-C)[[:space:]]+[^[:space:]]+|:|exec|run|-[^[:space:]]+)[[:space:]]+)*([^[:space:]]*/)?'
+  local runner="$start(vitest|jest|node[[:space:]]+(.*[[:space:]])?--test)([[:space:]]|\$)"
+  local light="$start(tsc|typecheck|type-check)([[:space:]]|\$)"
+  local small='^[[:space:]]*((cd|echo|printf|set|export|exit|true|sleep|tee|head|tail|grep|sed|cat|wc)([[:space:]].*)?|:|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|#.*)?[[:space:]]*$'
+  text=$(sed -E 's/[0-9]*[<>]+&?[[:space:]]*[^][:space:];&|()<>]*//g' <<<"$1")
+  # A package's test script that is a runner alone, such as web-app's, runs only the file named after it. One that names
+  # its own files, such as api's, runs the whole suite. With a cd in the command, this folder's package.json is not its own.
+  local npm_test='(npm|pnpm|yarn)[[:space:]]+(run[[:space:]]+)?test([[:space:]]+--)?([[:space:]]|$)'
+  local moves='(^|[[:space:];&|(])cd[[:space:]]'
+  if ! [[ $text =~ $moves ]] && [[ $text =~ $npm_test ]]; then
+    word=${BASH_REMATCH[0]} part=$(jq -r '.scripts.test // empty' package.json 2>/dev/null)
+    [[ $part =~ ^(jest|vitest)([[:space:]]+(run|-[^[:space:]]+))*$ ]] && text=${text/"$word"/$part }
+  fi
+  while IFS= read -r part; do
+    part=${part//[\"\']/}
+    if [[ $part =~ $runner ]]; then
+      files=0 last=
+      read -ra words <<<"${part#"${BASH_REMATCH[0]}"}"
+      for word in "${words[@]}"; do
+        if [[ $word == *[*?{]* ]]; then return 1
+        elif [[ $word =~ \.(test|spec)\.[cm]?[jt]sx?$ ]]; then files=$((files + 1))
+        elif [[ $word == -* || $word == run ]]; then :
+        # A word after an option is that option's value, unless it is a folder, whose every test would run.
+        elif [[ $last != -* || $last == --run || $last == --coverage || $word == */ ]] || [ -d "$word" ]; then return 1
+        fi
+        last=$word
+      done
+      [ $files = 1 ] || return 1; any=1
+    elif [[ $part =~ $light ]]; then any=1
+    elif ! [[ $part =~ $small ]]; then return 1
+    fi
+  done < <(tr ';&|()' '\n' <<<"$text")
+  [ -n "$any" ]
+}
 # What the run is, for its room (budget.sh): the costliest kind its command, or the script it runs, names.
 run_kind() {
   local text=$cmd w f
@@ -74,10 +115,18 @@ run_kind() {
   local test='vitest|jest|c8[[:space:]]|node[[:space:]]+--test|(^|[[:space:]:])(test|e2e|coverage)([[:space:]:]|$)'
   local site='(astro|next|vite|storybook)[[:space:]]+build|run[[:space:]]+build|(make|expo)[[:space:]]+export|export-web'
   local install='(npm|pnpm|yarn|bun)[[:space:]]+(ci|install|i|add)([[:space:]]|$)|pod[[:space:]]+install|prebuild'
+  # xcodebuild's test-without-building starts what is built already, so with no build action beside it, it is no build.
+  local started=$'xcodebuild([^[:alnum:]]+|[^;&|\n]*[[:space:]])test-without-building[^;&|\n]*'
+  local builds=$'[[:space:]"\'](build|build-for-testing|test|archive|analyze|install|docbuild)([[:space:]"\']|$)'
+  while [[ $text =~ $started ]]; do
+    f=${BASH_REMATCH[0]}; [[ $f =~ $builds ]] && { echo native; return; }
+    text=${text/"$f"/}
+  done
   if [[ $text =~ $native ]]; then echo native
   elif [[ $text =~ $emulator ]]; then echo emulator
   elif [[ $text =~ simctl[[:space:]]+boot ]]; then echo simulator
   elif [[ $text =~ browser-python|camoufox|playwright ]]; then echo browser
+  elif single "$cmd"; then echo single
   elif [[ $text =~ $test ]]; then echo test
   elif [[ $text =~ $site ]]; then echo site
   elif [[ $text =~ $install ]]; then echo install
@@ -155,31 +204,71 @@ clear_queue() {
 # so another waiter never reads it half written and clears it as a dead one's.
 write_ticket() {
   local now=${1//$'\n'/ }
-  [ -e "$ticket" ] && [ "$now" = "$holds" ] && return
-  holds=$now
-  printf '%s %s\n%s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" "$holds" > "$waiting/.new-$$" &&
-    mv "$waiting/.new-$$" "$ticket"
+  [ -e "$ticket" ] && [ "$now $refused" = "$holds $wrote" ] && return
+  holds=$now wrote=$refused
+  printf '%s %s\n%s\n%s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" "$holds" "$rkind $need_mb $need_cpu $refused" \
+    > "$waiting/.new-$$" && mv "$waiting/.new-$$" "$ticket"
 }
 # First come, first served: a ticket per waiter, named <arrival time>.<waiter pid>, holding its session and whether its
-# command is a device, the command, the waiter's start time, and what holds it, which heavy-queue.sh show reads.
+# command is a device, the command, the waiter's start time, what holds it, which heavy-queue.sh show reads, and its kind,
+# the memory and CPU it needs, and when it was first refused that room, or 0.
 enqueue() {
+  refused=0 wrote= past=
+  [ -n "${need_cpu:-}" ] || read -r need_mb need_cpu <<<"$(limited bash "$budget" --need "$rkind")"
+  # With its need unread it goes past nothing.
+  [[ ${need_mb:-} =~ ^[0-9]+$ && ${need_cpu:-} =~ ^[0-9]+$ ]] || need_mb=999999 need_cpu=9999
   ticket=$waiting/$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
   write_ticket "its first load check"
   trap 'rm -f "$ticket" "$waiting/.new-$$"; drop_claim; [ -n "${record:-}" ] && rm -f "$record" "$record.handle"; guard; [ "$(cat "$lock/run" 2>/dev/null)" = $$ ] && free_lock; unguard' EXIT
+}
+# Whether this run may look for room past the waiters ahead of it, whose tickets are $@ in order. The first has been refused
+# room for $pass_s, each needs more than this run in memory or in CPU, and each was refused room itself or needs all that a
+# refused one ahead of it does. $past gets the refused ones, for budget.sh to keep their turn.
+passes() {
+  local f mb cpu since kind small known i first=1 now; local refusals=()
+  past= now=$(date +%s)
+  for f; do
+    since=; { read -r _; read -r _; read -r _; read -r _; read -r kind mb cpu since; } 2>/dev/null < "$f"
+    [ -e "$f" ] || continue  # it started or ended meanwhile
+    [ -n "$since" ] && { [ "$need_mb" -lt "$mb" ] || [ "$need_cpu" -lt "$cpu" ]; } || { past=; return 1; }
+    if [ "$since" -gt 0 ]; then
+      [ -n "$first" ] && [ $((now - since)) -lt "$pass_s" ] && return 1
+      refusals+=("$mb $cpu"); past+="${past:+ }$kind:$since"
+    else
+      known=
+      for i in "${refusals[@]}"; do [ "$mb" -ge "${i% *}" ] && [ "$cpu" -ge "${i#* }" ] && known=1; done
+      [ -n "$known" ] || { past=; return 1; }
+    fi
+    first=
+  done
 }
 take_lock() {
   local rc=1; guard
   mkdir "$lock" 2>/dev/null && { started $$ > "$lock/start"; echo $$ > "$lock/run"; echo "$me" > "$lock/pid"; echo "$cmd" > "$lock/what"; rc=0; }
   unguard; return $rc
 }
+# The runs in the other line, the slot's or the checks', that came before this one and wait for room, as budget.sh's --past
+# takes them: both lines start on the same room. One that waits for the slot or a device by now has no turn to keep here.
+other_turns() {
+  local f held kind mb cpu since other turns=
+  if [ -n "$check" ]; then other=${lock%.check}.waiting; else other=$lock.check.waiting; fi
+  for f in "$other"/*; do
+    [ -f "$f" ] && [[ ${f##*/} < ${ticket##*/} ]] && kill -0 "${f##*.}" 2>/dev/null || continue
+    since=; { read -r _; read -r _; read -r _; read -r held; read -r kind mb cpu since; } 2>/dev/null < "$f"
+    [ "${since:-0}" -gt 0 ] && [ "${held%%:*}" = "NO ROOM" ] && turns+="${turns:+ }$kind:$since"
+  done
+  echo "$turns"
+}
 # Reads the room for this run's kind from the load line $1 and, finding it, writes this run's claim, both under the claims
 # lock, with budget.sh's line in $room. With $2 set, the run skips the room check, as the oldest holder does.
 claim_room() {
-  local rc=1; room=
+  local rc=1 turns; room=
+  turns=$(other_turns); turns=$past${past:+${turns:+ }}$turns
   exec 8>>"$claims.guard"; perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or exit 1; flock($f, LOCK_EX) or exit 1'
   if [ -z "${2:-}" ]; then
-    room=$(limited bash "$budget" --kind "$rkind" --load "$1"); [ $? = 124 ] && room="NO ROOM: the room check hung"
+    room=$(limited bash "$budget" --kind "$rkind" --load "$1" ${turns:+--past "$turns"}); [ $? = 124 ] && room="NO ROOM: the room check hung"
     room=${room%%$'\n'*}; room=${room:-NO ROOM: the room check gave no answer}
+    [ "${room%%:*}" != ROOM ] && [ "$refused" = 0 ] && refused=$(date +%s)
   fi
   if [ -n "${2:-}" ] || [ "${room%%:*}" = ROOM ]; then
     mkdir -p "$claims"; claim=$claims/$(perl -MTime::HiRes=time -e 'printf "%.6f", time')-$$
@@ -240,22 +329,25 @@ run_check() {
 }
 # Waits for its turn and an OK load, and returns holding the check lock, or ends the run.
 await_check() {
-  local i=0 told= first pause pid seen= same=0
+  local i=0 told= first pause pid seen= same=0 passing= f ahead
   enqueue
   while :; do
     # A check behind another, or behind the check lock, asks once a second, so it looks with nothing but the shell itself: a
     # process or more per ticket each time took a tenth of a core for every check in line. While the same live process is
-    # ahead there is nothing new to do. Twice a minute it looks in full, for a pid that another process was given since.
+    # ahead there is nothing new to do. Twice a minute it looks in full, for a pid that another process was given since and
+    # for a turn to go past the ones ahead.
     for first in "$waiting"/*; do break; done
     pid=${first##*.}
     [ "$first" = "$ticket" ] && { pid=; read -r pid < "$lock/run"; } 2>/dev/null
-    if [ -n "$pid" ] && [ "$first $pid" = "$seen" ] && [ $same -lt 30 ] && kill -0 "$pid" 2>/dev/null; then
+    if [ -z "$passing" ] && [ -n "$pid" ] && [ "$first $pid" = "$seen" ] && [ $same -lt 30 ] && kill -0 "$pid" 2>/dev/null; then
       same=$((same + 1)); sleep 1; continue
     fi
     seen="$first $pid" same=0
     clear_queue
-    for first in "$waiting"/*; do break; done
-    if [ "$first" = "$ticket" ] && [ ! -d "$lock" ]; then
+    ahead=(); for f in "$waiting"/*; do [ "$f" = "$ticket" ] && break; ahead+=("$f"); done
+    first=${ahead[0]:-$ticket} passing= past=
+    [ "$first" != "$ticket" ] && passes "${ahead[@]}" && passing=1
+    if { [ -n "$passing" ] || [ "$first" = "$ticket" ]; } && [ ! -d "$lock" ]; then
       i=$((i + 1))
       verdict=$(limited bash "$load" --top 0); [ $? = 124 ] && { echo "heavy-run: not run. The load check hung"; exit 5; }
       verdict=${verdict%%$'\n'*}
@@ -270,11 +362,12 @@ await_check() {
       [ "${verdict%%:*}" = OK ] && verdict=${room:-$verdict}
       write_ticket "$verdict"
       [ $((i % 20)) = 1 ] && echo "heavy-run: waiting. $verdict"
-      pause=$wait_s
+      # The load check costs more than a second of CPU, and several can be looking past the first.
+      pause=$((passing ? wait_s * 3 : wait_s))
     else
-      write_ticket "An earlier check goes first: $(if [ "$first" = "$ticket" ]; then cat "$lock/what"; else sed -n 2p "$first"; fi 2>/dev/null)"
+      write_ticket "An earlier check goes first: $(if [ -n "$passing" ] || [ "$first" = "$ticket" ]; then cat "$lock/what"; else sed -n 2p "$first"; fi 2>/dev/null)"
       [ -n "$told" ] || { told=1; echo "heavy-run: waiting. $holds"; }
-      pause=1
+      pause=$((passing ? wait_s : 1))
     fi
     [ "$wait_s" = 0 ] && break
     sleep "$pause"
@@ -566,40 +659,46 @@ verdict_for() {
   fi
   echo "$v"
 }
-# Prints the command of the earliest waiter ahead of this one that the rules let run now, and fails when there is none.
-# A waiter they refuse, such as a device while two are held, does not hold up the ones behind it.
+# Whether a waiter that the rules let run now goes before this one, its command in $first. A waiter they refuse, such as a
+# device while two are held, does not hold up the ones behind it, and neither do the ones this run passes.
 ahead() {
-  local f s d v
+  local f s d v; local allowed=()
+  past=
   for f in "$waiting"/*; do
-    [ "$f" = "$ticket" ] && return 1
+    [ "$f" = "$ticket" ] && break
     [ -f "$f" ] && read -r s d < "$f" || continue
-    v=$(verdict_for "$s" "$d"); [ "${v%%:*}" = OK ] && { sed -n 2p "$f"; return 0; }
+    v=$(verdict_for "$s" "$d"); [ "${v%%:*}" = OK ] && allowed+=("$f")
   done
-  return 1
+  [ ${#allowed[@]} = 0 ] && return 1
+  passes "${allowed[@]}" && return 1
+  first=$(sed -n 2p "${allowed[0]}")
 }
 
-# Prints the command of the earliest waiter that goes before this one whatever the Mac's load and devices are, and fails when
-# there is none: an earlier one of the same sort, a device or not, since the rules let it run whenever they let this one. The
-# session with the oldest held stack goes past the line, so nothing is before it.
+# Whether an earlier waiter goes before this one whatever the Mac's load and devices are, its command in $first: one of the
+# same sort, a device or not, since the rules let it run whenever they let this one, unless this run passes it. The session
+# with the oldest held stack goes past the line, so nothing is before it.
 behind() {
-  local f s d
+  local f s d; local same=()
   [ -s "$mine" ] && [ "$(oldest_holder)" = "$me" ] && return 1
   for f in "$waiting"/*; do
-    [ "$f" = "$ticket" ] && return 1
+    [ "$f" = "$ticket" ] && break
     [ -f "$f" ] && read -r s d < "$f" || continue
-    [ "$d" = "${device:-0}" ] && { sed -n 2p "$f"; return 0; }
+    [ "$d" = "${device:-0}" ] && same+=("$f")
   done
-  return 1
+  [ ${#same[@]} = 0 ] && return 1
+  passes "${same[@]}" && return 1
+  first=$(sed -n 2p "${same[0]}")
 }
 
-# The slot goes to the earliest waiter the rules let run, not to whoever polls first. Only the first in line of each sort reads
-# the load, Docker and the devices, so a long line costs the Mac what a short one does.
+# The slot goes to the earliest waiter the rules and its room let run, not to whoever polls first. Only the first in line of
+# each sort, and one that may go past it, reads the load, Docker and the devices, so a long line costs the Mac what a short one
+# does.
 enqueue
 i=0
 while :; do
   i=$((i + 1))
   clear_stale
-  if first=$(behind); then
+  if behind; then
     verdict="WAIT: an earlier waiter goes first: $first" in_use=
     write_ticket "$verdict; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
     [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. $holds"
@@ -618,7 +717,7 @@ while :; do
     fi
   fi
   verdict=$(verdict_for "$me" "${device:-0}")
-  [ "${verdict%%:*}" = OK ] && first=$(ahead) && verdict="WAIT: an earlier waiter goes first: $first"
+  [ "${verdict%%:*}" = OK ] && ahead && verdict="WAIT: an earlier waiter goes first: $first"
   if [ "${verdict%%:*}" = OK ]; then
     skip=; [[ $verdict == "OK: this session holds the oldest run"* ]] && skip=1
     if claim_room "$load_verdict" "$skip"; then

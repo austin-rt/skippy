@@ -176,6 +176,18 @@ class HeavyCommandsGoThroughHeavyRun(unittest.TestCase):
     def test_xcodebuild_through_xcrun(self):
         self.assertEqual(reaches("xcrun xcodebuild -scheme App build"), through_heavy_run("xcrun xcodebuild -scheme App build"))
 
+    def test_an_xcodebuild_that_builds_nothing_runs_as_it_is(self):
+        for line in ("xcodebuild test-without-building -xctestrun x", "xcrun xcodebuild -xctestrun x test-without-building"):
+            self.assertEqual(reaches(line), line)
+
+    def test_an_xcodebuild_that_builds_beside_it_still_goes_through(self):
+        for line in ("xcodebuild build test-without-building -scheme A", "xcodebuild test-without-building build-for-testing -scheme A"):
+            self.assertIn("heavy-run.sh", reaches(line))
+
+    def test_a_node_script_that_starts_what_is_built_runs_as_it_is(self):
+        folder, _ = script("import { spawn } from 'node:child_process';\nspawn(\n  'xcodebuild',\n  ['test-without-building', `id=${device}`],\n);\n", "p.mjs")
+        self.assertEqual(reaches("node p.mjs off", folder), "node p.mjs off")
+
     def test_compose_run(self):
         self.assertEqual(reaches("docker compose run --rm app npm ci"), through_heavy_run("docker compose run --rm app npm ci"))
 

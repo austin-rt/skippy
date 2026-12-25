@@ -92,6 +92,8 @@ def expo_build(plain):
             return plain[i + 1].startswith("run") or plain[i + 1] in ("prebuild", "export")
     return False
 
+XCODE_BUILDS = {"build", "build-for-testing", "test", "archive", "analyze", "install", "docbuild"}
+
 
 def is_heavy(name, args):
     """Whether this tool with these arguments is an install, a build, an image or a stack."""
@@ -108,7 +110,8 @@ def is_heavy(name, args):
     if name in ("npm", "pnpm", "yarn", "bun"):
         return first in ("ci", "install", "i", "add")
     if name == "xcrun":
-        return first == "xcodebuild" or (first == "simctl" and len(plain) > 1 and plain[1] in SIMCTL)
+        return (first == "xcodebuild" and is_heavy(first, args[args.index(first) + 1:])
+                or first == "simctl" and len(plain) > 1 and plain[1] in SIMCTL)
     if name == "emulator":  # an Android emulator launch, by -avd <name> or @<name>; -list-avds only reads
         return "-avd" in args or any(a.startswith("@") for a in args)
     if name == "adb":  # `adb -s <serial> emu kill` takes an emulator down
@@ -127,7 +130,9 @@ def is_heavy(name, args):
         return first == "install"
     if name == "colima":  # stop and delete go through heavy-run.sh, which refuses them while another session holds a slot
         return first in ("start", "stop", "delete")
-    return name in ("xcodebuild", "fastlane")  # heavy-run.sh unlocks iOS signing for both
+    if name == "xcodebuild":  # test-without-building alone starts what is built already, such as WebDriverAgent on a phone
+        return "test-without-building" not in args or bool(XCODE_BUILDS & set(args))
+    return name == "fastlane"  # heavy-run.sh unlocks iOS signing for it and for xcodebuild
 
 
 def heavy(command):
