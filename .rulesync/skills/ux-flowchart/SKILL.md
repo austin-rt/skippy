@@ -13,8 +13,6 @@ description: >-
 targets:
   - '*'
 ---
-Version 2026-12-23.
-
 ## The order new features are built in
 
 Build every new feature in this order.
