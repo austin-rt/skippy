@@ -37,7 +37,8 @@
 # flows, or as a native build when it builds again, which waits for nothing. A heavy-run.sh inside a run that has its room, such as a script that calls it again, runs its
 # command at once.
 # Memory in Docker's VM is held at each docker call instead, wherever in the command it is: one that builds an image or starts
-# a container waits there until the VM has room (shims/docker), and its run gives up the slot while it does.
+# a container waits there until the VM has room (shims/docker). Its run gives up the slot then, and at a container in the
+# foreground, which can stay up for hours.
 # Each probe (docker, xcrun simctl, adb, the load check) runs under time-limit.sh. One that runs past HEAVY_PROBE_SECONDS
 # is named on stderr, and the run ends with exit 5 before its command starts.
 check=; rerun=

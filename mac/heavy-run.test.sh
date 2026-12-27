@@ -67,7 +67,7 @@ check "a live holder's lock is not taken" "$(run $$ true)$(lockstate)" 3held
 # A docker call in a run, with no memory free in Docker's VM and then with plenty. What follows it is still the run.
 mkdir -p "$t/dockerbin"; printf '#!/bin/bash\n' > "$t/dockerbin/docker"; chmod +x "$t/dockerbin/docker"
 slot_after_docker() { PATH=$t/dockerbin:$PATH DOCKER_ROOM_WAIT=0 LOAD_DOCKER_VM="printf '%s\n' 8000000 $1 1 none" \
-  run $$ "docker run alpine; echo \$? \$([ -d $t/lock ] && echo held || echo free) > $t/slot" >/dev/null; cat "$t/slot"; }
+  run $$ "docker run -d alpine; echo \$? \$([ -d $t/lock ] && echo held || echo free) > $t/slot" >/dev/null; cat "$t/slot"; }
 reset; check "a docker call that waits for memory in Docker's VM gives up its run's slot" "$(slot_after_docker 0)" "3 free"
 reset; check "a docker call that has it keeps the slot" "$(slot_after_docker 8000000)" "0 held"
 

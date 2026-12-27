@@ -13,7 +13,7 @@ mkdir "$t/bin" "$t/app" "$t/big app" "$t/web"
 echo '#!/bin/bash
 case "$*" in
   *"config --format json") cat "$T/config.json"; exit;;
-  "image inspect "*) grep -qxF "$3" "$T/images"; exit;;
+  "image inspect "*) [ "${0##*/}" = docker ] && grep -qxF "$3" "$T/images"; exit;;
 esac
 echo "${0##*/} $*" >> "$T/ran"
 case "$*" in *long*) until [ -e "$T/stop" ]; do sleep 0.1; done;; esac
@@ -66,11 +66,17 @@ needs "a compose build needs what its Dockerfiles take together, each counted on
 needs "a compose start with --build needs the same" 6656 docker compose up -d --build
 needs "docker-compose is docker compose" 6656 docker-compose -f stack.yml build
 reset; free 1536; check "a compose start whose images are all there builds nothing" "$(up shop-api shop-web:1 shop-job)" 0
+reset; free 1536; printf '%s\n' shop-api shop-web:1 shop-job > "$t/images"
+check "nor does one through docker-compose" "$(call docker-compose up -d)" 0
 reset; free 5119; check "a compose start with one image missing needs that image's build" "$(up shop-api shop-job)" 3
 reset; free 5120; check "and starts with room for it" "$(up shop-api shop-job)" 0
 needs "a compose start of one service with no build needs 1 GB" 1024 docker compose up -d db
 needs "a compose start needs the build of a service that the one it names depends on" 4608 docker compose up -d --build front
 needs "a compose build of one service needs that one's alone" 2048 docker compose build api
+for option in "--attach db" "--no-attach db" "--exit-code-from db" "--scale db=2"; do
+  # shellcheck disable=SC2086
+  needs "a service that $option gives is not the one to start" 6656 docker compose up --build $option
+done
 needs "docker compose scale is a compose start" 1024 docker compose scale db=2
 needs "docker compose watch builds" 6656 docker compose watch
 reset; sed -i '' 's/big.Dockerfile/huge.Dockerfile/' "$t/config.json"; echo 'ENV NODE_OPTIONS=--max-old-space-size=8192' > "$t/huge.Dockerfile"
@@ -134,6 +140,10 @@ vm 1536; n=0; until [ "$(ran)" = 1 ] || [ $((n += 1)) = 100 ]; do sleep 0.1; don
 check "a call goes past an earlier one that needs more" "$(cat "$t/ran")" "docker run second"
 kill "$first"; wait "$first" 2>/dev/null
 check "a call that is ended while it waits leaves no ticket and starts nothing" "$(ls "$t/lock.docker/waiting" | wc -l | tr -d ' ') $(ran)" "0 1"
+reset; vm 0; waiting docker run first
+check "a build that needs more than the VM has in all fails at once behind a call that waits" \
+  "$(call docker build --build-arg NODE_OPTIONS=--max-old-space-size=8192 app; cut -d. -f1 "$t/err")" "3docker: not run"
+kill "$waiter"; wait "$waiter" 2>/dev/null
 reset; vm 0; waiting docker build app; vm 2560; wait "$waiter"
 check "a call that waited starts once there is room" "$(cat "$t/ran")" "docker build app"
 
@@ -144,6 +154,11 @@ reset; free 0; slot 4242; HEAVY_RUN_HELD=77 call docker build app >/dev/null
 check "and leaves another run's" "$([ -d "$t/lock" ] && echo held || echo free)" held
 reset; slot 4242; HEAVY_RUN_HELD=4242 call docker build app >/dev/null
 check "a call with room keeps its run's slot" "$([ -d "$t/lock" ] && echo held || echo free)" held
+slot_after() { reset; slot 4242; HEAVY_RUN_HELD=4242 call "$@" >/dev/null; [ -d "$t/lock" ] && echo held || echo free; }
+check "a container in the foreground gives it up, since it can run for hours" "$(slot_after docker run --rm postgres)" free
+check "a compose start in the foreground does too" "$(slot_after docker compose up --no-build)" free
+check "a detached container keeps it" "$(slot_after docker run -itd postgres)" held
+check "a detached compose start keeps it" "$(slot_after docker compose up --no-build --detach)" held
 
 reset; going docker build -t long app; free 3000
 check "one that waits for a call that is going names no container to take down" "$(call docker run x; cat "$t/err")" \
