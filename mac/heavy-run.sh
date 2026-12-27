@@ -36,6 +36,8 @@
 # only until the flows play: from then on the next run with room takes it (take_lock), and budget.sh counts the turn as its
 # flows, or as a native build when it builds again, which waits for nothing. A heavy-run.sh inside a run that has its room, such as a script that calls it again, runs its
 # command at once.
+# Memory in Docker's VM is held at each docker call instead, wherever in the command it is: one that builds an image or starts
+# a container waits there until the VM has room (shims/docker), and its run gives up the slot while it does.
 # Each probe (docker, xcrun simctl, adb, the load check) runs under time-limit.sh. One that runs past HEAVY_PROBE_SECONDS
 # is named on stderr, and the run ends with exit 5 before its command starts.
 check=; rerun=
@@ -53,6 +55,7 @@ log=${HEAVY_LOG:-~/Library/Logs/heavy-run.log}
 probe_s=${HEAVY_PROBE_SECONDS:-60}
 limit=$(dirname "$0")/time-limit.sh
 PATH=$PATH:${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools  # a Claude Bash call's PATH often lacks adb
+PATH=$(cd "$(dirname "$0")/../shims" && pwd):$PATH  # docker, which waits for memory in its VM
 since_dir=$held.since                          # when each session's first held stack started, so the oldest is known
 max_devices=${HEAVY_MAX_DEVICES:-1}            # one emulator or simulator per Mac: two beside the rest pushed the large Mac into swap
 device_cpu=${HEAVY_DEVICE_CPU:-60}             # a device starts only below this CPU share, so it lands under load.sh's 80
@@ -62,7 +65,7 @@ waiting=$lock.waiting                          # one ticket per waiter: <arrival
 mkdir -p "$(dirname "$lock")" "$held" "$since_dir" "$waiting" "$seen_dir"
 cmd="$*"
 [ -n "${HEAVY_RUN_HELD:-}" ] && { bash -c "$cmd"; exit $?; }
-export HEAVY_RUN_HELD=1
+export HEAVY_RUN_HELD=$$                       # shims/docker frees this run's slot by it
 budget=${HEAVY_BUDGET:-$(dirname "$0")/budget.sh}  # HEAVY_BUDGET is for heavy-run.test.sh
 claims=${HEAVY_LOCK:-~/.cache/heavy-run.lock}.claims  # budget.sh reads them from the same path
 pass_s=${HEAVY_PASS:-180}                      # HEAVY_PASS is for heavy-run.test.sh

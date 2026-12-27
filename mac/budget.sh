@@ -8,7 +8,7 @@
 # line that the new one would go past, each with the time it was first refused room (its turn, below). --need prints what a
 # kind needs to start, in MB and hundredths of a core. --playing prints yes when that run is a phone's turn past its build and
 # playing its flows (playing, below), which then owes a browser run's cost, whatever its claim says.
-# Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory, critical memory pressure or Docker's VM), nor on
+# Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory or critical memory pressure), nor on
 # the small Mac during a call (call.py), and no engineer while memory pressure reads warn. Past those gates, work starts light and grows, so several starts on one
 # good reading would grow together: each running engineer still owes the room it may grow into, up to 1.5 GB, its heavy runs
 # aside (to a heavy run, the engineers owe 1.5 GB together at most), and each heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A
@@ -45,8 +45,8 @@ mac=${BUDGET_MAC:-$mac}
 
 # What each kind needs at its peak: memory in MB by physical footprint, and CPU in hundredths of a core, measured on the large Mac.
 # A test run takes the four workers VITEST_MAX_WORKERS allows. A native build takes
-# about 8 GB (measured on the runners) and every core it is given. Docker runs in colima's VM, whose memory and
-# CPU load.sh reads, so it costs nothing here. An engineer's cost leaves out its heavy runs, which load.sh's size for a
+# about 8 GB (measured on the runners) and every core it is given. Docker costs nothing here: it runs in Colima's
+# VM, whose size macOS's free memory already leaves out, and shims/docker gives out the memory in it. An engineer's cost leaves out its heavy runs, which load.sh's size for a
 # session includes. A single is one process's work, a type check or one test file: a type
 # check of web-app or api took 1.1 GB and 1.6 cores.
 cost() {

@@ -154,10 +154,6 @@ class HeavyCommandsGoThroughHeavyRun(unittest.TestCase):
     def test_gradlew_assemble(self):
         self.assertEqual(reaches("./gradlew assembleDebug"), through_heavy_run("./gradlew assembleDebug"))
 
-    def test_docker_run(self):
-        command = "docker run --rm -v $PWD:/app node:22 npm ci"
-        self.assertEqual(reaches(command), through_heavy_run(command))
-
     def test_eas_local_build(self):
         self.assertEqual(reaches("eas build --local -p ios"), through_heavy_run("eas build --local -p ios"))
 
@@ -270,6 +266,13 @@ class LightCommandsRunAsTheyAre(unittest.TestCase):
 
 
 class ChecksGoThroughHeavyRunCheck(unittest.TestCase):
+    def test_docker_run(self):
+        self.assertEqual(reaches("docker run --rm --name pg postgres:16"), checked("docker run --rm --name pg postgres:16"))
+
+    def test_a_script_that_runs_a_container(self):
+        folder, _ = script("docker run --rm postgres:16\n")
+        self.assertEqual(reaches("bash run.sh", folder), checked("bash run.sh"))
+
     def test_vitest(self):
         self.assertEqual(reaches("npx vitest run src"), rerun("npx vitest run src"))
 

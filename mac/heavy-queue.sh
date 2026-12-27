@@ -4,8 +4,9 @@
 #   heavy-queue.sh show                                  prints {slots: [{slot, session, what, since}], queue: [...],
 #                                                        running: {what, pid} | null} with running read from heavy-run's lock.
 #                                                        After the entries put in by hand, queue lists each run waiting in
-#                                                        heavy-run.sh, earliest first: {session, what, waited_minutes, holds,
-#                                                        at}, where holds is the verdict that run last acted on
+#                                                        heavy-run.sh, or at a docker call for memory in Docker's VM
+#                                                        (shims/docker), earliest first: {session, what, waited_minutes,
+#                                                        holds, at}, where holds is the verdict that run last acted on
 #   heavy-queue.sh go SLOT SESSION WHAT                  gives SLOT to SESSION and takes SESSION out of the queue; exit 5
 #                                                        when another session holds SLOT, 3 when the load rules refuse
 #   heavy-queue.sh done SLOT                             frees SLOT
@@ -29,7 +30,7 @@ case "$cmd" in
       running=$(jq -n --arg w "$(cat "$lock/what" 2>/dev/null)" --arg p "$pid" '{what: $w, pid: $p}')
     fi
     # A ticket is <arrival time>.<waiter pid> (heavy-run.sh, enqueue). One whose waiter died is left for heavy-run.sh to clear.
-    waiters=$(for f in "$lock.waiting"/* "$lock.check.waiting"/*; do
+    waiters=$(for f in "$lock.waiting"/* "$lock.check.waiting"/* "$lock.docker/waiting"/*; do
       ticket=$(cat "$f" 2>/dev/null); [ -n "$ticket" ] || continue
       { read -r s _; read -r what; IFS= read -r start; read -r holds; } <<<"$ticket"
       p=${f##*.}; [ "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null)" = "$start" ] || continue

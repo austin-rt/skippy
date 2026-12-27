@@ -3,8 +3,8 @@
 
 Installs, builds, images, stacks and devices (npm ci, docker build, make build and the like) write tens of thousands of
 files and fill the Mac every session shares, so they go through heavy-run.sh, which runs one at a time once the load
-check says OK. Check runs (a test runner, a site build, a browser, or a script that runs one) take every core for
-minutes, so they go through `heavy-run.sh --check`, which waits for the same OK but starts any number of them beside
+check says OK. Check runs (a test runner, a site build, a browser, a container, or a script that runs one) can take every
+core for minutes, so they go through `heavy-run.sh --check`, which waits for the same OK but starts any number of them beside
 each other and beside a build. A check that stands alone and is safe to start again (a test runner that stays on the
 Mac, a site build) also gets --rerun, so heavy-run.sh can stop it once the Mac reads OVER and start it again with room.
 Everything else (lint, tsc, git, gh) runs at once.
@@ -63,7 +63,7 @@ PACKAGE_RUNNERS = {"npx", "bunx", "pnpx", "corepack"}
 # A package script whose name says it tests, builds or exports: test, test:unit, e2e, coverage, build, export.
 SCRIPT_NAMES = ("test", "e2e", "coverage", "build", "export")
 MAKE_TARGETS = ("test", "check", "e2e", "coverage", "export")
-CHECK_TOOLS = TEST_RUNNERS | SITE_BUILDERS | PACKAGE_MANAGERS | PACKAGE_RUNNERS | {"playwright", "make"}
+CHECK_TOOLS = TEST_RUNNERS | SITE_BUILDERS | PACKAGE_MANAGERS | PACKAGE_RUNNERS | {"playwright", "make", "docker"}
 # A package manager's options that take the next word as their value, so that word is not its command.
 VALUE_OPTIONS = {"--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "-w", "--workspace"}
 NODE_VALUE_OPTIONS = {"--import", "--require", "-r", "--loader", "--experimental-loader", "--conditions", "-C"}
@@ -121,7 +121,7 @@ def is_heavy(name, args):
     if name == "gradlew":  # assembleDebug, :app:bundleRelease, build, installDebug
         return any(a.rsplit(":", 1)[-1].startswith(GRADLE_BUILDS) for a in plain)
     if name == "docker":
-        return first in ("build", "run") or plain[:2] == ["buildx", "build"] or (first == "compose" and bool(COMPOSE & set(plain[1:])))
+        return first == "build" or plain[:2] == ["buildx", "build"] or (first == "compose" and bool(COMPOSE & set(plain[1:])))
     if name == "docker-compose":
         return bool(COMPOSE & set(plain))
     if name == "make":
@@ -170,6 +170,8 @@ def is_check(name, args, cwd, depth):
         return CHECKED if first == "test" else None
     if name in SITE_BUILDERS:
         return CHECKED if first == "build" else None
+    if name == "docker":  # a container can stay up for hours, such as a test's Postgres, so it holds no slot
+        return CHECKED if first == "run" else None
     if name == "make":
         return CHECKED if any(p.startswith(MAKE_TARGETS) for p in plain) else None
     if name in PACKAGE_RUNNERS:  # npx vitest, corepack pnpm test

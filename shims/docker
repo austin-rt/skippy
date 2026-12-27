@@ -1,0 +1,172 @@
+#!/bin/bash
+# docker, and docker-compose through a link: a call that builds an image or starts a container waits until Docker's VM has the
+# memory for it, then runs as it was given, through the next docker on PATH. Every other call runs at once.
+# This folder is first on PATH in every session's Bash calls (settings.json, SessionStart) and in all that heavy-run.sh
+# runs, so a build waits however deep in scripts, a Makefile or a program its call is.
+# The VM is shared by every session's containers and has no swap: one that runs out kills processes in all of them. A call
+# starts when the VM's free memory, less 0.5 GB and less what the calls going still owe, holds what it needs:
+#   an image build    what its Dockerfile names as Node's heap limit (--max-old-space-size) and 0.5 GB more, IMAGE_MB at least.
+#                     It owes all of that until it ends, since its last step can be its largest
+#   a compose start   1 GB, which it owes for three minutes, while its stack grows. One that builds is an image build first
+#   a container       1 GB, which it owes for three minutes while its docker call runs
+# Calls go in the order they came, except that one goes past any that need more than it does. One that waits gives up
+# heavy-run.sh's slot, and heavy-queue.sh show lists it with what holds it.
+# DOCKER_ROOM_WAIT is for docker-room.test.sh, where 0 gives up a wait at once with exit 3, and so is LOAD_DOCKER_VM (load.sh).
+IMAGE_MB=1536
+here=$(cd "$(dirname "$0")" && pwd)
+name=${0##*/} real=
+IFS=:; for d in $PATH; do [ -x "$d/$name" ] && [ ! "$d" -ef "$here" ] && { real=$d/$name; break; }; done; unset IFS
+[ -n "$real" ] || { echo "$name: command not found" >&2; exit 127; }
+[ -n "${DOCKER_ROOM_HELD:-}" ] && exec "$real" "$@"
+
+# The command among the words, such as "build" or "compose up", and the words before it.
+sub='' value='' before=()
+[ "$name" = docker-compose ] && sub="compose "
+for word; do
+  if [ -n "$value" ]; then value=
+  else
+    case $word in
+      -c | --context | -H | --host | --config | -l | --log-level | --builder | -f | --file | -p | --project-name | --project-directory | \
+        --profile | --env-file | --ansi | --parallel | --progress) value=1;;
+      -*) ;;
+      compose | buildx | builder | image | container) sub="$word ";;
+      *) sub+=$word; break;;
+    esac
+  fi
+  before+=("$word")
+done
+
+words="$*"
+# What the images of the Dockerfiles on stdin, one per line, take to build, in MB: "<together> <the largest>". The call's own
+# words are read too, since a build argument can set the limit.
+images_mb() {
+  local file heap mb all=0 most=0
+  while IFS= read -r file; do
+    heap=$({ cat "$file"; echo "$words"; } 2>/dev/null | grep -oE 'max[-_]old[-_]space[-_]size[= ][0-9]+' | grep -oE '[0-9]+$' | sort -n | tail -1)
+    mb=$((heap ? heap + 512 : 0)); [ $mb -lt $IMAGE_MB ] && mb=$IMAGE_MB
+    all=$((all + mb)); [ $mb -gt $most ] && most=$mb
+  done
+  echo "$all $most"
+}
+# The Dockerfiles that a compose call builds, one per line: each service's with a build, and with $1 set, only those whose
+# image is missing.
+compose_builds() {
+  local image file
+  "$real" "${before[@]}" config --format json 2>/dev/null </dev/null | jq -r '.name as $p | .services | to_entries[] |
+    select(.value.build) | "\(.value.image // "\($p)-\(.key)")\t\(.value.build.context)/\(.value.build.dockerfile // "Dockerfile")"' |
+    while IFS=$'\t' read -r image file; do
+      [ -n "$1" ] && "$real" image inspect "$image" >/dev/null 2>&1 </dev/null || echo "$file"
+    done | sort -u
+}
+# What the call has to have free ($need, in MB). It owes that for $hold seconds, or with 0 for as long as it runs, and with
+# $lives set only while its docker call runs. $next is what it owes for three minutes after that.
+what='' need=1024 hold=180 lives=1 next=0 files=''
+case $sub in
+  build | "image build" | "builder build" | "buildx build" | "buildx bake")
+    what="an image build" hold=0
+    read -r _ need <<<"$({ echo; for word; do
+      word=${word#--file=}; [ -d "$word" ] && word=$word/Dockerfile; [ -f "$word" ] && echo "$word"
+    done; } | images_mb)";;
+  "compose build" | "compose up" | "compose run" | "compose create" | "compose start")
+    what="a compose start" lives=0
+    case "$sub $words " in
+      "compose start"* | *" --no-build "*) ;;
+      "compose build"* | *" --build "*) files=$(compose_builds "");;
+      *) files=$(compose_builds missing);;
+    esac
+    # A start in the foreground goes on for hours after its build, so what it builds counts for ten minutes at most.
+    [ -n "$files" ] && what="a compose build" hold=600 lives=1 next=1024 && read -r need _ <<<"$(images_mb <<<"$files")"
+    [ "$sub" = "compose build" ] && what="a compose build" hold=0 lives=1 next=0;;
+  run | start | "container run" | "container start") what="a container";;
+  *) exec "$real" "$@";;
+esac
+
+lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}
+dir=$lock.docker
+wait_s=${DOCKER_ROOM_WAIT:-10}
+mkdir -p "$dir/claims" "$dir/waiting"
+# A flock on the file $1, held until unguard, which the kernel releases when its holder dies.
+guard() { exec 9>>"$1"; perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX) or exit 1'; }
+unguard() { exec 9>&-; }
+# A process's start time, the same whatever time zone and locale the reader runs in. exec keeps it, so a claim made here is
+# its docker call's.
+started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null; }
+live() { local at; at=$(started "$1"); [ -n "$at" ] && [ "$at" = "$2" ]; }
+# Written whole and then moved in, so a reader never takes a file half written for a dead call's.
+put() { printf '%s\n' "${@:2}" > "$dir/.new-$$" && mv "$dir/.new-$$" "$1"; }
+# The Claude session this runs under, the nearest `claude` process above it, for heavy-queue.sh show.
+session() {
+  local p=$$
+  while [ "${p:-1}" -gt 1 ]; do
+    [ "$(basename -- "$(ps -o comm= -p "$p" 2>/dev/null)")" = claude ] && { echo "$p"; return; }
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+  done
+  echo $$
+}
+# What the calls going still owe, into $owed, and how many they are, into $going. A claim is a file <arrival>.<pid> with the
+# line "<MB> <until> <lives> <next>", <until> in seconds since 1970 or 0 for no end, and its process's start time.
+count_owed() {
+  local f mb until lives next at now; owed=0 going=0 now=$(date +%s)
+  for f in "$dir/claims"/*; do
+    [ -f "$f" ] || continue
+    { read -r mb until lives next; IFS= read -r at; } < "$f"
+    if [ "$lives" = 1 ] && ! live "${f##*.}" "$at"; then
+      [ "$next" -gt 0 ] || { rm -f "$f"; continue; }
+      mb=$next; put "$f" "$mb $((now + 180)) 0 0" "$at"
+    elif [ "$until" -gt 0 ] && [ "$until" -le "$now" ]; then
+      [ "$lives" = 1 ] || rm -f "$f"
+      continue
+    fi
+    owed=$((owed + mb)) going=$((going + 1))
+  done
+}
+# Whether a call that came earlier waits and needs no more than this one, with what it is in $first.
+behind() {
+  local f at mb kind
+  for f in "$dir/waiting"/*; do
+    [[ ${f##*/} < $arrival ]] || return 1
+    { read -r _; read -r _; IFS= read -r at; read -r _; read -r mb kind; } 2>/dev/null < "$f" || continue
+    live "${f##*.}" "$at" || { rm -f "$f"; continue; }
+    [ "$mb" -le "$need" ] && { first=$kind; return; }
+  done
+  return 1
+}
+gb() { awk -v m="$1" 'BEGIN {printf "%.1f", m / 1024}'; }
+# Whether the VM has room for this call, with why not in $holds. A VM that is stopped or cannot be read holds nothing: docker
+# itself says what is wrong. One that does not answer in time is taken for one with no memory left.
+room() {
+  local vm rc free first
+  behind && { holds="NO ROOM in Docker's VM: $first that came earlier goes first"; return 1; }
+  count_owed
+  vm=$(bash "$here/../scripts/load.sh" --docker-vm); rc=$?
+  read -r _ free _ <<<"$vm"
+  [ $rc = 124 ] && { holds="NO ROOM in Docker's VM: it did not answer in 10 seconds"; return 1; }
+  [[ $free =~ ^[0-9]+$ ]] || return 0
+  free=$((free / 1024))
+  [ $((free - 512 - owed)) -ge "$need" ] && return 0
+  holds="NO ROOM in Docker's VM: $what needs $(gb "$need") GB. The VM has $(gb $free) GB free, keeps 0.5 GB free and owes $(gb $owed) GB to $going docker calls going"
+  [ $going = 0 ] && holds+=". Only containers taken down make room: docker stats --no-stream shows what each one holds"
+  return 1
+}
+
+arrival=$(perl -MTime::HiRes=time -e 'printf "%.6f", time').$$
+ticket=$dir/waiting/$arrival me='' i=0
+trap 'rm -f "$ticket" "$dir/.new-$$"' EXIT
+while :; do
+  guard "$dir/guard"
+  if room; then
+    put "$dir/claims/$arrival" "$need $((hold ? $(date +%s) + hold : 0)) $lives $next" "$(started $$)"
+    rm -f "$ticket"; unguard
+    DOCKER_ROOM_HELD=1 exec "$real" "$@"
+  fi
+  # A ticket as heavy-run.sh's write_ticket makes them. It names no word of the call but its command, since the rest can carry a secret.
+  me=${me:-$(session)}
+  put "$ticket" "$me 0" "docker $sub in $PWD" "$(started $$)" "$holds" "$need $what"
+  unguard
+  if [ $i = 0 ] && [ -n "${HEAVY_RUN_HELD:-}" ]; then
+    guard "$lock.guard"; [ "$(cat "$lock/run" 2>/dev/null)" = "$HEAVY_RUN_HELD" ] && rm -r "$lock"; unguard
+  fi
+  [ $((i % 30)) = 0 ] && echo "docker: waiting. $holds" >&2
+  [ "$wait_s" = 0 ] && exit 3
+  i=$((i + 1)); sleep "$wait_s"
+done
