@@ -9,15 +9,11 @@ Local scripts, run with a Python that has [Playwright](https://playwright.dev/py
 
 ## Unlock
 
-The vault is the `~/.config/bitwarden-cli-personal` profile. When `bw status` says locked, unlock it with the master password the user gave, keeping the key in the scratchpad and out of the chat:
+The vault is the `~/.config/bitwarden-cli-personal` profile.
 
 ```bash
-export BITWARDENCLI_APPDATA_DIR=~/.config/bitwarden-cli-personal
-BW_PW='<master password>' bw unlock --passwordenv BW_PW --raw > "$SCRATCH/.bws"
-export BW_SESSION=$(cat "$SCRATCH/.bws")
+export BW_SESSION="$(security find-generic-password -s bw-session -w)"
 ```
-
-Lock it again (`bw lock`) and delete the key file when the task is done.
 
 ## npm sign-in
 
