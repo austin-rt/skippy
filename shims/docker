@@ -12,8 +12,8 @@
 #   a container       1 GB, which it owes the same way while its docker call runs
 # A restart needs nothing, since it gives back what it takes. A call that needs more than the VM has in all fails with exit 3.
 # Calls go in the order they came, except that one goes past any that need more than it does. One that waits gives up
-# heavy-run.sh's slot, and heavy-queue.sh show lists it with what holds it. One that goes on for as long as its containers do,
-# such as a test's Postgres for hours, gives up the slot as it starts.
+# heavy-run.sh's slot, and heavy-queue.sh show lists it with what holds it. A container that stays in the
+# foreground, such as a test's Postgres for hours, gives up the slot too.
 # DOCKER_ROOM_WAIT is for docker-room.test.sh, where 0 gives up a wait at once with exit 3, and so is LOAD_DOCKER_VM (load.sh).
 IMAGE_MB=2048  # web-app's image took 1992 MB, the most of those measured that name no heap limit
 here=$(cd "$(dirname "$0")" && pwd)
@@ -42,11 +42,34 @@ for word; do
   fi
   before+=("$word")
 done
+words="$*"
+
+lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}
+# A flock on the file $1, held until unguard, which the kernel releases when its holder dies.
+guard() { exec 9>>"$1"; perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX) or exit 1'; }
+unguard() { exec 9>&-; }
+# Gives up heavy-run.sh's slot, when the run this call is part of holds it.
+free_slot() {
+  [ -n "${HEAVY_RUN_HELD:-}" ] || return
+  guard "$lock.guard"; [ "$(cat "$lock/run" 2>/dev/null)" = "$HEAVY_RUN_HELD" ] && rm -r "$lock"; unguard
+}
+# The calls that can go on for as long as their containers do.
+stays='' detached='[[:space:]](-[a-zA-Z]*d[a-zA-Z]*|--detach|--detach=true|--wait)[[:space:]]'
+case $sub in
+  run | start | "container run" | "container start" | "compose run") stays=1;;
+  "compose up" | "compose watch") [[ " $words " =~ $detached ]] || stays=1;;
+esac
+# Runs docker in this process's place. One that stays and still runs after HEAVY_CHECK_HOLD seconds, as long as a check holds
+# its own lock, gives up the slot.
+go() {
+  [ -n "$stays" ] && [ -n "${HEAVY_RUN_HELD:-}" ] && ( (for ((s = 0; s < ${HEAVY_CHECK_HOLD:-15}; s++)); do sleep 1; kill -0 $$ || exit; done
+    free_slot) </dev/null >/dev/null 2>&1 &)
+  exec "$real" "$@"
+}
 # Another daemon, such as a server's or the runners' VM, has its own memory.
-case $where in '' | default | colima | */.colima/default/* | */.colima/docker.sock | */var/run/docker.sock) ;; *) exec "$real" "$@";; esac
+case $where in '' | default | colima | */.colima/default/* | */.colima/docker.sock | */var/run/docker.sock) ;; *) go "$@";; esac
 after=("${@:${#before[@]}+2}")
 
-words="$*"
 # What the images of the Dockerfiles on stdin, one per line, take to build, in MB: "<together> <the largest>". The call's own
 # words are read too, since a build argument can set the limit.
 images_mb() {
@@ -77,11 +100,6 @@ compose_builds() {
       [ -n "$1" ] && DOCKER_ROOM_HELD=1 docker image inspect "$image" >/dev/null 2>&1 </dev/null || echo "$file"
     done | sort -u
 }
-# Whether the call goes on for as long as its containers do.
-stays='' detached='[[:space:]](-[itPq]*d[itPq]*|--detach(=true)?|--wait)[[:space:]]'
-case $sub in
-  run | "container run" | "compose up" | "compose run" | "compose watch") [[ " $words " =~ $detached ]] || stays=1;;
-esac
 # What the call has to have free ($need, in MB). It owes that for $hold seconds, or with 0 for as long as it runs, and with
 # $lives set only while its docker call runs. $next is what it owes for three minutes after that.
 what='' need=1024 hold=180 lives=1 next=0 files=''
@@ -109,18 +127,9 @@ case $sub in
   *) exec "$real" "$@";;
 esac
 
-lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}
 dir=$lock.docker
 wait_s=${DOCKER_ROOM_WAIT:-10}
 mkdir -p "$dir/claims" "$dir/waiting"
-# A flock on the file $1, held until unguard, which the kernel releases when its holder dies.
-guard() { exec 9>>"$1"; perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX) or exit 1'; }
-unguard() { exec 9>&-; }
-# Gives up heavy-run.sh's slot, when the run this call is part of holds it.
-free_slot() {
-  [ -n "${HEAVY_RUN_HELD:-}" ] || return
-  guard "$lock.guard"; [ "$(cat "$lock/run" 2>/dev/null)" = "$HEAVY_RUN_HELD" ] && rm -r "$lock"; unguard
-}
 # A process's start time, the same whatever time zone and locale the reader runs in. exec keeps it, so a claim made here is
 # its docker call's.
 started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null; }
@@ -194,8 +203,7 @@ while :; do
   if room; then
     put "$dir/claims/$arrival" "$need $((hold ? $(date +%s) + hold : 0)) $lives $next" "$(started $$)"
     rm -f "$ticket"; unguard
-    [ -n "$stays" ] && free_slot
-    DOCKER_ROOM_HELD=1 exec "$real" "$@"
+    export DOCKER_ROOM_HELD=1; go "$@"
   fi
   # A ticket as heavy-run.sh's write_ticket makes them. It names no word of the call but its command, since the rest can carry a secret.
   me=${me:-$(session)}

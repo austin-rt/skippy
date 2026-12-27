@@ -154,11 +154,17 @@ reset; free 0; slot 4242; HEAVY_RUN_HELD=77 call docker build app >/dev/null
 check "and leaves another run's" "$([ -d "$t/lock" ] && echo held || echo free)" held
 reset; slot 4242; HEAVY_RUN_HELD=4242 call docker build app >/dev/null
 check "a call with room keeps its run's slot" "$([ -d "$t/lock" ] && echo held || echo free)" held
-slot_after() { reset; slot 4242; HEAVY_RUN_HELD=4242 call "$@" >/dev/null; [ -d "$t/lock" ] && echo held || echo free; }
-check "a container in the foreground gives it up, since it can run for hours" "$(slot_after docker run --rm postgres)" free
-check "a compose start in the foreground does too" "$(slot_after docker compose up --no-build)" free
-check "a detached container keeps it" "$(slot_after docker run -itd postgres)" held
-check "a detached compose start keeps it" "$(slot_after docker compose up --no-build --detach)" held
+# What a call that goes on does to its run's slot, given up two seconds in here, and three seconds after a call that ended.
+slot_after() { reset; slot 4242; (cd "$t" && HEAVY_CHECK_HOLD=2 HEAVY_RUN_HELD=4242 exec "$@") >/dev/null 2>&1 & sleep 4; lockstate; touch "$t/stop"; }
+lockstate() { [ -d "$t/lock" ] && echo held || echo free; }
+check "a container in the foreground gives it up, since it can run for hours" "$(slot_after docker run --rm long)" free
+check "so does one whose own command has a -d" "$(slot_after docker run --rm postgres long -d /data)" free
+check "so does one started again and attached to" "$(slot_after docker start -a long)" free
+check "so does one of another daemon" "$(slot_after docker --context runners run long)" free
+check "so does a compose start in the foreground" "$(slot_after docker compose -p long up --no-build)" free
+check "a call that ends sooner, such as a detached container, keeps it" "$(slot_after docker run -dp 5432:5432 postgres)" held
+check "a detached compose start keeps it however long it takes" "$(slot_after docker compose -p long up --no-build -d)" held
+check "an image build keeps it however long it takes" "$(slot_after docker build -t long app)" held
 
 reset; going docker build -t long app; free 3000
 check "one that waits for a call that is going names no container to take down" "$(call docker run x; cat "$t/err")" \
