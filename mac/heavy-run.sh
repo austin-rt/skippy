@@ -303,6 +303,10 @@ note() {
   for w in "${words[@]}"; do [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break; done
   mkdir -p "$(dirname "$log")"; echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $w (session $me): $2" >> "$log"
 }
+# Docker's images, build cache and anonymous volumes pile up, so each run that used Docker purges them once it ends.
+prune_docker() {
+  [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash ~/.claude/disk-guard/prune.sh >/dev/null 2>&1 & }
+}
 # A check run starts as this script's child, so ending its whole task with TaskStop ends the command, and ending this
 # script alone ends the command and every process it started, such as each side of a pipe. A --rerun run stopped twice
 # or fewer is recorded, and the newest recorded one stops itself after two OVER readings in a row, into $stopped.
@@ -389,7 +393,7 @@ if [ -n "$check" ]; then
     [ "$stops" -gt 0 ] && note restarted "$verdict"
     run_check; rc=$?
     drop_claim
-    [ -n "$stopped" ] || exit $rc
+    [ -n "$stopped" ] || { prune_docker; exit $rc; }
     stops=$((stops + 1)); note stopped "$stopped"
     echo "heavy-run: stopped at OVER ($stopped). It starts again from the beginning once there is room."
   done
@@ -610,7 +614,7 @@ record_started() {
 run_cmd() {
   local before rc emulator booted
   scan_or_stop; before=$stacks
-  # Event-driven upkeep in place of timers: unlock iOS signing right before an iOS build, prune Docker after Docker work.
+  # Event-driven upkeep in place of a timer: unlock iOS signing right before an iOS build.
   [[ "$cmd" =~ (xcodebuild|expo[[:space:]]+run:ios|eas[[:space:]]+build|fastlane) ]] && [ -z "${HEAVY_STACKS:-}" ] && ~/.local/bin/ios-signing-unlock
   if [ -n "$emulator_launch" ]; then
     bash -c "$cmd" >/dev/null 2>&1 & emulator=$!
@@ -638,7 +642,7 @@ run_cmd() {
   else
     bash -c "$cmd"; rc=$?
   fi
-  [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash ~/.claude/disk-guard/prune.sh >/dev/null 2>&1 & }
+  prune_docker
   record_started "$before"
   [ -s "$mine" ] && echo "heavy-run: $(tr '\n' ' ' < "$mine")stays held by this session until it takes it down through heavy-run.sh (docker compose down, xcrun simctl shutdown)"
   return $rc

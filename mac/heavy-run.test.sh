@@ -6,10 +6,11 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 fails=0
 unset HEAVY_RUN_HELD  # set when heavy-run.sh runs this file, and each run below would then start at once
 export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held HEAVY_LOAD=$t/load.sh HEAVY_STACKS=$t/stacks HEAVY_WAIT=0 HEAVY_BUDGET=$t/budget.sh
+export LOAD_DOCKER_VM="printf '%s\n' 8000000 8000000 1 none"  # Docker's VM with plenty of memory free (load.sh)
 load() { printf '#!/bin/bash\necho "%s: test"\n' "$1" > "$t/load.sh"; }
 # The room check logs its arguments and answers "$1: test". Asked for a kind's need, it answers what budget.sh does.
 budget() { printf '#!/bin/bash\n[[ $1 == --need || $1 == --playing ]] && exec bash "%s/budget.sh" "$@"\necho "$*" >> %s/budget.log\necho "%s: test"\n' "$here" "$t" "$1" > "$t/budget.sh"; }
-reset() { rm -rf "$t/lock" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
+reset() { rm -rf "$t/lock" "$t/lock.docker" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; }
 budget ROOM
 # A live pid that is not this shell, standing in for another session. It has to outlive the whole file, which takes minutes.
 sleep 3600 & other=$!; trap 'kill $other 2>/dev/null; rm -rf "$t"' EXIT
@@ -461,6 +462,19 @@ check "a check lock whose run died is reclaimed" "$(crun $$ true)$(checklock)" 0
 reset; rm -f "$t/ran"
 check "a check reads no device or Docker probe, so one that hangs does not stop it" \
   "$(probed_check() { env -u HEAVY_STACKS PATH="$t/probe:$PATH" HEAVY_PROBE_SECONDS=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/ran" >/dev/null 2>&1; echo "exit $?"; }; probed_check) $(ran)" "exit 0 ran"
+
+# The purge of Docker's disk after a run, through a stand-in in a home folder of its own.
+mkdir -p "$t/home/.claude/disk-guard"; echo "touch $t/pruned" > "$t/home/.claude/disk-guard/prune.sh"
+pruned() {
+  reset; rm -f "$t/pruned"
+  env -u HEAVY_STACKS HOME="$t/home" PATH="$t/dockerbin:$t/nodevices:$PATH" HEAVY_SESSION=$$ bash "$here/heavy-run.sh" "$@" >/dev/null 2>&1
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$t/pruned" ] && break; sleep 0.1; done
+  [ -e "$t/pruned" ] && echo pruned || echo left
+}
+mkdir -p "$t/nodevices"; cp "$t/probe/adb" "$t/nodevices/"; printf '#!/bin/bash\n' > "$t/nodevices/xcrun"; chmod +x "$t/nodevices/xcrun"
+check "a build that used Docker purges its disk once it ends" "$(pruned "docker build .")" pruned
+check "a check that used Docker purges its disk once it ends" "$(pruned --check "docker run alpine")" pruned
+check "a check that used no Docker leaves its disk alone" "$(pruned --check true)" left
 
 reset; rm -f "$t/started"
 HEAVY_CHECK_HOLD=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/started; sleep 4" >/dev/null 2>&1 & running=$!

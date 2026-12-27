@@ -49,7 +49,6 @@ STATEFUL = {"source", ".", "alias", "declare", "typeset", "local", "readonly", "
 RUNNER_ARGUMENT = re.compile(r"-.*|\d+[smhd]?")
 # down, stop and kill go through heavy-run.sh too, which refuses them on a stack another session started and holds.
 STACK = {"up", "build", "down", "stop", "kill"}
-COMPOSE = STACK | {"run"}
 TOOLS = {"npm", "pnpm", "yarn", "bun", "npx", "docker", "docker-compose", "make", "xcodebuild", "pod", "colima", "xcrun",
          "corepack", "emulator", "adb", "gradlew", "fastlane", "eas", "bundle"}
 # boot is recorded against its session in heavy-run.sh; shutdown, erase and delete go through it so another session's simulator stays up.
@@ -63,7 +62,7 @@ PACKAGE_RUNNERS = {"npx", "bunx", "pnpx", "corepack"}
 # A package script whose name says it tests, builds or exports: test, test:unit, e2e, coverage, build, export.
 SCRIPT_NAMES = ("test", "e2e", "coverage", "build", "export")
 MAKE_TARGETS = ("test", "check", "e2e", "coverage", "export")
-CHECK_TOOLS = TEST_RUNNERS | SITE_BUILDERS | PACKAGE_MANAGERS | PACKAGE_RUNNERS | {"playwright", "make", "docker"}
+CHECK_TOOLS = TEST_RUNNERS | SITE_BUILDERS | PACKAGE_MANAGERS | PACKAGE_RUNNERS | {"playwright", "make", "docker", "docker-compose"}
 # A package manager's options that take the next word as their value, so that word is not its command.
 VALUE_OPTIONS = {"--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "-w", "--workspace"}
 NODE_VALUE_OPTIONS = {"--import", "--require", "-r", "--loader", "--experimental-loader", "--conditions", "-C"}
@@ -95,6 +94,13 @@ def expo_build(plain):
 XCODE_BUILDS = {"build", "build-for-testing", "test", "archive", "analyze", "install", "docbuild"}
 
 
+def stays(plain, args):
+    """Whether this compose call goes on for as long as its containers do, such as a test's Postgres for hours, so it is a
+    check and holds no slot, as docker run is: a run, or an up that is not detached."""
+    verb = next((w for w in plain if w in STACK | {"run"}), "")
+    return verb == "run" or verb == "up" and not {"-d", "--detach", "--wait"} & set(args)
+
+
 def is_heavy(name, args):
     """Whether this tool with these arguments is an install, a build, an image or a stack."""
     plain = [a for a in args if not a.startswith("-")]
@@ -120,10 +126,10 @@ def is_heavy(name, args):
         return first == "build" and "--local" in args
     if name == "gradlew":  # assembleDebug, :app:bundleRelease, build, installDebug
         return any(a.rsplit(":", 1)[-1].startswith(GRADLE_BUILDS) for a in plain)
-    if name == "docker":
-        return first == "build" or plain[:2] == ["buildx", "build"] or (first == "compose" and bool(COMPOSE & set(plain[1:])))
-    if name == "docker-compose":
-        return bool(COMPOSE & set(plain))
+    if name in ("docker", "docker-compose"):
+        if name == "docker-compose" or first == "compose":
+            return bool(STACK & set(plain)) and not stays(plain, args)
+        return first == "build" or plain[:2] == ["buildx", "build"]
     if name == "make":
         return bool({"build", "image", "images", "all"} & set(plain))
     if name == "pod":
@@ -170,8 +176,10 @@ def is_check(name, args, cwd, depth):
         return CHECKED if first == "test" else None
     if name in SITE_BUILDERS:
         return CHECKED if first == "build" else None
-    if name == "docker":  # a container can stay up for hours, such as a test's Postgres, so it holds no slot
-        return CHECKED if first == "run" else None
+    if name == "docker-compose" or name == "docker" and first == "compose":
+        return CHECKED if stays(plain, args) else None
+    if name == "docker":
+        return CHECKED if first == "run" or plain[:2] == ["container", "run"] else None
     if name == "make":
         return CHECKED if any(p.startswith(MAKE_TARGETS) for p in plain) else None
     if name in PACKAGE_RUNNERS:  # npx vitest, corepack pnpm test

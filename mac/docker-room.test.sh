@@ -27,8 +27,8 @@ ran() { wc -l < "$t/ran" | tr -d ' '; }
 # Starts a call that goes on until $t/stop exists, and returns once docker has it.
 going() { local n; n=$(ran); (cd "$t" && exec "$@") >/dev/null 2>&1 & until [ "$(ran)" -gt "$n" ]; do sleep 0.1; done; }
 # What the claims on record hold: MB, seconds left or 0, whether only while the call lives, and what follows.
-claims() { local f mb until lives then; for f in "$t/lock.docker/claims"/*; do
-  [ -f "$f" ] && read -r mb until lives then < "$f" && echo "$mb $((until ? (until - $(date +%s) + 5) / 10 * 10 : 0)) $lives $then"; done; }
+claims() { local f mb until lives after; for f in "$t/lock.docker/claims"/*; do
+  [ -f "$f" ] && read -r mb until lives after < "$f" && echo "$mb $((until ? (until - $(date +%s) + 5) / 10 * 10 : 0)) $lives $after"; done; }
 echo 'FROM node' > "$t/app/Dockerfile"
 printf 'FROM node\nENV NODE_OPTIONS="--max-old-space-size=4096 --openssl-legacy-provider"\n' | tee "$t/big app/Dockerfile" > "$t/big.Dockerfile"
 
@@ -48,50 +48,75 @@ needs "a container needs 1 GB" 1024 docker run --rm postgres:16
 needs "a container started again needs 1 GB" 1024 docker start db
 needs "a container needs 1 GB by docker's long form" 1024 docker container run postgres:16
 needs "a call after docker's own options is read" 1024 docker --context colima run postgres:16
-needs "an image build needs 1.5 GB" 1536 docker build -t app app
+needs "an image build needs 2.0 GB" 2048 docker build -t app app
 for form in "image build" "builder build" "buildx build" "buildx bake"; do
   # shellcheck disable=SC2086
-  needs "docker $form is an image build" 1536 docker $form app
+  needs "docker $form is an image build" 2048 docker $form app
 done
 needs "a build whose Dockerfile gives Node 4 GB of heap needs 4.5 GB" 4608 docker build -t x "big app"
 needs "a Dockerfile named by -f is read" 4608 docker build -f big.Dockerfile app
 needs "a Dockerfile named by --file= is read" 4608 docker build --file=big.Dockerfile app
 needs "a heap limit in a build argument is read" 2560 docker build --build-arg NODE_OPTIONS=--max-old-space-size=2048 app
-needs "a heap limit under 1 GB leaves a build its 1.5 GB" 1536 docker build --build-arg NODE_OPTIONS=--max-old-space-size=512 app
+needs "a heap limit under 1.5 GB leaves a build its 2 GB" 2048 docker build --build-arg NODE_OPTIONS=--max-old-space-size=512 app
 
-echo '{"name":"shop","services":{"db":{"image":"postgres"},"api":{"build":{"context":"'"$t"'/app"}},"web":{"image":"shop-web:1","build":{"context":"'"$t"'","dockerfile":"big.Dockerfile"}},"job":{"build":{"context":"'"$t"'/app"}}}}' > "$t/config.json"
+echo '{"name":"shop","services":{"db":{"image":"postgres"},"api":{"build":{"context":"'"$t"'/app"}},"web":{"image":"shop-web:1","build":{"context":"'"$t"'","dockerfile":"big.Dockerfile"}},"job":{"build":{"context":"'"$t"'/app"}},"front":{"image":"nginx","depends_on":{"web":{"condition":"service_started"}}}}}' > "$t/config.json"
 up() { printf '%s\n' "$@" > "$t/images"; call docker compose -f stack.yml up -d; }
 needs "a compose start needs 1 GB where --no-build says it builds nothing" 1024 docker compose up -d --no-build
-needs "a compose build needs what its Dockerfiles take together, each counted once" 6144 docker compose -p shop build
-needs "a compose start with --build needs the same" 6144 docker compose up -d --build
-needs "docker-compose is docker compose" 6144 docker-compose -f stack.yml build
+needs "a compose build needs what its Dockerfiles take together, each counted once" 6656 docker compose -p shop build
+needs "a compose start with --build needs the same" 6656 docker compose up -d --build
+needs "docker-compose is docker compose" 6656 docker-compose -f stack.yml build
 reset; free 1536; check "a compose start whose images are all there builds nothing" "$(up shop-api shop-web:1 shop-job)" 0
 reset; free 5119; check "a compose start with one image missing needs that image's build" "$(up shop-api shop-job)" 3
 reset; free 5120; check "and starts with room for it" "$(up shop-api shop-job)" 0
+needs "a compose start of one service with no build needs 1 GB" 1024 docker compose up -d db
+needs "a compose start needs the build of a service that the one it names depends on" 4608 docker compose up -d --build front
+needs "a compose build of one service needs that one's alone" 2048 docker compose build api
+needs "docker compose scale is a compose start" 1024 docker compose scale db=2
+needs "docker compose watch builds" 6656 docker compose watch
+reset; sed -i '' 's/big.Dockerfile/huge.Dockerfile/' "$t/config.json"; echo 'ENV NODE_OPTIONS=--max-old-space-size=8192' > "$t/huge.Dockerfile"
+check "a build that needs more than the VM has in all fails, and says so" "$(DOCKER_ROOM_WAIT=1 call docker compose build; cat "$t/err")" \
+  "3docker: not run. a compose build needs 10.5 GB, and Docker's VM has 7.7 GB in all. Build fewer images in one call"
+sed -i '' 's/huge.Dockerfile/big.Dockerfile/' "$t/config.json"
+
+# Daemons of their own memory.
+for other in "--context runners" "--context=runners" "-H ssh://dev" "--host=ssh://dev"; do
+  # shellcheck disable=SC2086
+  reset; free 0; check "docker $other runs at once" "$(call docker $other run x)" 0
+done
+reset; free 0; check "DOCKER_HOST names another daemon" "$(DOCKER_HOST=ssh://dev call docker run x)" 0
+reset; free 0; check "DOCKER_CONTEXT names another daemon" "$(DOCKER_CONTEXT=runners call docker run x)" 0
+reset; free 0; check "Colima's own socket names this one" "$(DOCKER_HOST=unix://$HOME/.colima/default/docker.sock call docker run x)" 3
+mkdir -p "$t/wt/team-system/shims"; cp "$shims/docker" "$t/wt/team-system/shims/docker"
+reset; check "a worktree's copy of this script is not taken for docker" "$(PATH=$shims:$t/wt/team-system/shims:$PATH call docker ps) $(ran)" "0 1"
 
 # What a call that goes on owes the next one.
-reset; going docker build -t long app; free 3583
-check "an image build owes its need while it runs" "$(claims) $(call docker build app)" "1536 0 1 0 3"
-free 3584; check "a second one starts once both fit" "$(call docker build app)" 0
-touch "$t/stop"; wait; free 2048
-check "a build that ended owes nothing" "$(call docker build app) $(claims)" "0 1536 0 1 0"
-reset; call docker compose up -d --no-build >/dev/null; free 2559
+reset; going docker build -t long app; free 4607
+check "an image build owes its need while it runs" "$(claims) $(call docker build app)" "2048 0 1 0 3"
+free 4608; check "a second one starts once both fit" "$(call docker build app)" 0
+touch "$t/stop"; wait; free 2560
+check "a build that ended owes nothing" "$(call docker build app) $(claims)" "0 2048 0 1 0"
+reset; call docker compose up -d --no-build >/dev/null; free 2500
 check "a compose start owes 1 GB for three minutes after its call ended" "$(claims) $(call docker run x)" "1024 180 0 0 3"
 sed -i '' "1s/^1024 [0-9]*/1024 $(date +%s)/" "$t/lock.docker/claims"/*; free 1536
 check "and nothing once they are up" "$(call docker run x)" 0
 reset; call docker run -d x >/dev/null; free 1536
 check "a detached container owes nothing" "$(call docker run x)" 0
-reset; going docker run --name long x; free 2559
+reset; going docker run --name long x; free 2500
 check "a container in the foreground owes 1 GB for its first three minutes" "$(claims) $(call docker run x)" "1024 180 1 0 3"
 sed -i '' "1s/^1024 [0-9]*/1024 $(date +%s)/" "$t/lock.docker/claims"/*; free 1536
 check "and nothing after them, while it runs on" "$(call docker run x)" 0
-reset; going docker compose up --build --name long; claimed=$(claims); touch "$t/stop"; wait; free 2559
-check "a compose start that builds owes the build for ten minutes at most, and then its stack" \
-  "$claimed $(call docker run x) $(claims)" "6144 600 1 1024 3 1024 180 0 0"
+reset; going docker compose up --build --name long; claimed=$(claims); touch "$t/stop"; wait; free 2500
+check "a compose start in the foreground owes its build for fifteen minutes at most, and then its stack" \
+  "$claimed $(call docker run x) $(claims)" "6656 900 1 1024 3 1024 180 0 0"
+reset; going docker compose up -d --build --name long
+check "a detached one owes its build until its call ends" "$(claims)" "6656 0 1 1024"
+reset; call docker compose up -d --no-build >/dev/null; sed -i '' "1s/^1024 [0-9]*/1024 $(($(date +%s) + 90))/" "$t/lock.docker/claims"/*
+check "a start whose three minutes are half over owes half" \
+  "$(free 1990; call docker run x) $(free 2048; call docker run x)" "3 0"
 reset; mkdir -p "$t/lock.docker/claims"; printf '4608 0 1 0\nThu Jan  1 00:00:00 1970\n' > "$t/lock.docker/claims/1.0.$$"; free 1536
 check "a claim whose pid is another process's by now owes nothing" "$(call docker run x)" 0
 reset; going docker build -t long app
-check "docker keeps the claim of the call that became it" "$(claims) $(pgrep -f 'bin/docker build -t long' | head -1)" "1536 0 1 0 $(basename "$t/lock.docker/claims"/* | sed 's/.*\.//')"
+check "docker keeps the claim of the call that became it" "$(claims) $(pgrep -f 'bin/docker build -t long' | head -1)" "2048 0 1 0 $(basename "$t/lock.docker/claims"/* | sed 's/.*\.//')"
 
 # Calls that wait: with DOCKER_ROOM_WAIT 1 they look again every second.
 waiting() { local n; n=$(ls "$t/lock.docker/waiting" 2>/dev/null | wc -l); (cd "$t" && DOCKER_ROOM_WAIT=1 LOAD_DOCKER_VM="cat $t/vm" exec "$@") >/dev/null 2>>"$t/said" & waiter=$!
@@ -101,15 +126,15 @@ reset; vm 0; : > "$t/said"; waiting docker build -t first --secret=abc app; firs
 free 2100; check "a call waits behind an earlier one that needs as little" "$(call docker start third; cat "$t/err")" \
   "3docker: waiting. NO ROOM in Docker's VM: a container that came earlier goes first"
 check "one that waits says what it needs, and what there is" "$(head -1 "$t/said")" \
-  "docker: waiting. NO ROOM in Docker's VM: an image build needs 1.5 GB. The VM has 0.0 GB free, keeps 0.5 GB free and owes 0.0 GB to 0 docker calls going. Only containers taken down make room: docker stats --no-stream shows what each one holds"
-want="[\"docker build in $(cd "$t" && pwd)\",0,\"NO ROOM in Docker's VM: an image build needs 1.5 GB. The VM has 0.0 GB free, keeps 0.5 GB free and owes 0.0 GB to 0 docker calls going. Only containers taken down make room: docker stats --no-stream shows what each one holds\"]"
+  "docker: waiting. NO ROOM in Docker's VM: an image build needs 2.0 GB. The VM has 0.0 GB free, keeps 0.5 GB free and owes 0.0 GB to 0 docker calls going. Only containers taken down make room: docker stats --no-stream shows what each one holds"
+want="[\"docker build in $(cd "$t" && pwd)\",0,\"NO ROOM in Docker's VM: an image build needs 2.0 GB. The VM has 0.0 GB free, keeps 0.5 GB free and owes 0.0 GB to 0 docker calls going. Only containers taken down make room: docker stats --no-stream shows what each one holds\"]"
 check "heavy-queue.sh show lists it, with no word that could carry a secret" \
   "$(HEAVY_QUEUE=$t/queue.json bash "$here/heavy-queue.sh" show | jq -c '.queue[0] | [.what, .waited_minutes, .holds]')" "$want"
 vm 1536; n=0; until [ "$(ran)" = 1 ] || [ $((n += 1)) = 100 ]; do sleep 0.1; done
 check "a call goes past an earlier one that needs more" "$(cat "$t/ran")" "docker run second"
 kill "$first"; wait "$first" 2>/dev/null
 check "a call that is ended while it waits leaves no ticket and starts nothing" "$(ls "$t/lock.docker/waiting" | wc -l | tr -d ' ') $(ran)" "0 1"
-reset; vm 0; waiting docker build app; vm 2048; wait "$waiter"
+reset; vm 0; waiting docker build app; vm 2560; wait "$waiter"
 check "a call that waited starts once there is room" "$(cat "$t/ran")" "docker build app"
 
 slot() { mkdir "$t/lock"; echo "$1" > "$t/lock/run"; }
@@ -122,7 +147,7 @@ check "a call with room keeps its run's slot" "$([ -d "$t/lock" ] && echo held |
 
 reset; going docker build -t long app; free 3000
 check "one that waits for a call that is going names no container to take down" "$(call docker run x; cat "$t/err")" \
-  "3docker: waiting. NO ROOM in Docker's VM: a container needs 1.0 GB. The VM has 2.9 GB free, keeps 0.5 GB free and owes 1.5 GB to 1 docker calls going"
+  "3docker: waiting. NO ROOM in Docker's VM: a container needs 1.0 GB. The VM has 2.9 GB free, keeps 0.5 GB free and owes 2.0 GB to 1 docker calls going"
 
 reset; export LOAD_DOCKER_VM="exit 124"
 check "a VM that does not answer in time holds what needs its memory" "$(call docker run x; cat "$t/err")" \

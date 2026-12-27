@@ -184,9 +184,6 @@ class HeavyCommandsGoThroughHeavyRun(unittest.TestCase):
         folder, _ = script("import { spawn } from 'node:child_process';\nspawn(\n  'xcodebuild',\n  ['test-without-building', `id=${device}`],\n);\n", "p.mjs")
         self.assertEqual(reaches("node p.mjs off", folder), "node p.mjs off")
 
-    def test_compose_run(self):
-        self.assertEqual(reaches("docker compose run --rm app npm ci"), through_heavy_run("docker compose run --rm app npm ci"))
-
     def test_simulator_boot(self):
         command = "xcrun simctl boot 00000001-0000-4000-8000-000000000000"
         self.assertEqual(reaches(command), through_heavy_run(command))
@@ -268,6 +265,18 @@ class LightCommandsRunAsTheyAre(unittest.TestCase):
 class ChecksGoThroughHeavyRunCheck(unittest.TestCase):
     def test_docker_run(self):
         self.assertEqual(reaches("docker run --rm --name pg postgres:16"), checked("docker run --rm --name pg postgres:16"))
+
+    def test_docker_container_run(self):
+        self.assertEqual(reaches("docker container run postgres:16"), checked("docker container run postgres:16"))
+
+    def test_compose_run(self):
+        self.assertEqual(reaches("docker compose run --rm db"), checked("docker compose run --rm db"))
+
+    def test_compose_up_in_the_foreground(self):
+        self.assertEqual(reaches("docker compose -f stack.yml up db"), checked("docker compose -f stack.yml up db"))
+
+    def test_docker_compose_up_in_the_foreground(self):
+        self.assertEqual(reaches("docker-compose up"), checked("docker-compose up"))
 
     def test_a_script_that_runs_a_container(self):
         folder, _ = script("docker run --rm postgres:16\n")

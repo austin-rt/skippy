@@ -7,27 +7,33 @@
 # starts when the VM's free memory, less 0.5 GB and less what the calls going still owe, holds what it needs:
 #   an image build    what its Dockerfile names as Node's heap limit (--max-old-space-size) and 0.5 GB more, IMAGE_MB at least.
 #                     It owes all of that until it ends, since its last step can be its largest
-#   a compose start   1 GB, which it owes for three minutes, while its stack grows. One that builds is an image build first
-#   a container       1 GB, which it owes for three minutes while its docker call runs
+#   a compose start   1 GB, which it owes for three minutes, less by the second, while its stack takes it. One that builds is an
+#                     image build first
+#   a container       1 GB, which it owes the same way while its docker call runs
+# A restart needs nothing, since it gives back what it takes. A call that needs more than the VM has in all fails with exit 3.
 # Calls go in the order they came, except that one goes past any that need more than it does. One that waits gives up
 # heavy-run.sh's slot, and heavy-queue.sh show lists it with what holds it.
 # DOCKER_ROOM_WAIT is for docker-room.test.sh, where 0 gives up a wait at once with exit 3, and so is LOAD_DOCKER_VM (load.sh).
-IMAGE_MB=1536
+IMAGE_MB=2048  # web-app's image, the largest with no heap limit of its own, took 1992 MB
 here=$(cd "$(dirname "$0")" && pwd)
 name=${0##*/} real=
-IFS=:; for d in $PATH; do [ -x "$d/$name" ] && [ ! "$d" -ef "$here" ] && { real=$d/$name; break; }; done; unset IFS
+IFS=:  # past this folder, and past a worktree's copy of it, since two would hand each call to each other for ever
+for d in $PATH; do [[ -x $d/$name && ! $d -ef $here && ${d%/} != */team-system/shims ]] && { real=$d/$name; break; }; done; unset IFS
 [ -n "$real" ] || { echo "$name: command not found" >&2; exit 127; }
 [ -n "${DOCKER_ROOM_HELD:-}" ] && exec "$real" "$@"
 
-# The command among the words, such as "build" or "compose up", and the words before it.
-sub='' value='' before=()
+# The command among the words, such as "build" or "compose up", the words before it, and the daemon the call names, if any.
+sub='' value='' before=() where=${DOCKER_HOST:-${DOCKER_CONTEXT:-}}
 [ "$name" = docker-compose ] && sub="compose "
 for word; do
-  if [ -n "$value" ]; then value=
+  if [ -n "$value" ]; then
+    case $value in -c | --context | -H | --host) where=$word;; esac
+    value=
   else
     case $word in
+      --context=* | --host=*) where=${word#*=};;
       -c | --context | -H | --host | --config | -l | --log-level | --builder | -f | --file | -p | --project-name | --project-directory | \
-        --profile | --env-file | --ansi | --parallel | --progress) value=1;;
+        --profile | --env-file | --ansi | --parallel | --progress) value=$word;;
       -*) ;;
       compose | buildx | builder | image | container) sub="$word ";;
       *) sub+=$word; break;;
@@ -35,6 +41,9 @@ for word; do
   fi
   before+=("$word")
 done
+# Another daemon, such as a server's or the runners' VM, has its own memory.
+case $where in '' | default | colima | */.colima/default/* | */.colima/docker.sock | */var/run/docker.sock) ;; *) exec "$real" "$@";; esac
+after=("${@:${#before[@]}+2}")
 
 words="$*"
 # What the images of the Dockerfiles on stdin, one per line, take to build, in MB: "<together> <the largest>". The call's own
@@ -48,12 +57,16 @@ images_mb() {
   done
   echo "$all $most"
 }
-# The Dockerfiles that a compose call builds, one per line: each service's with a build, and with $1 set, only those whose
-# image is missing.
+# The Dockerfiles that a compose call builds, one per line, of the services it names and those they need, or of all when it
+# names none. With $1 set, only those whose image is missing. With $2 set, a named service's own alone, as compose build does.
 compose_builds() {
   local image file
-  "$real" "${before[@]}" config --format json 2>/dev/null </dev/null | jq -r '.name as $p | .services | to_entries[] |
-    select(.value.build) | "\(.value.image // "\($p)-\(.key)")\t\(.value.build.context)/\(.value.build.dockerfile // "Dockerfile")"' |
+  "$real" "${before[@]}" config --format json 2>/dev/null </dev/null |
+    jq -r --arg after "$(printf '%s\n' "${after[@]}")" --arg own "${2:-}" '.name as $p | .services as $s | ($after | split("\n") | map(sub("=[0-9]+$"; ""))) as $words
+      | [$s | keys[] | select(IN($words[]))] as $named
+      | (if $named == [] then $s | keys elif $own != "" then $named
+         else [$named[] | recurse($s[.].depends_on // {} | keys[])] | unique end)[] as $k | $s[$k] | select(.build)
+      | "\(.image // "\($p)-\($k)")\t\(.build.context)/\(.build.dockerfile // "Dockerfile")"' |
     while IFS=$'\t' read -r image file; do
       [ -n "$1" ] && "$real" image inspect "$image" >/dev/null 2>&1 </dev/null || echo "$file"
     done | sort -u
@@ -67,16 +80,21 @@ case $sub in
     read -r _ need <<<"$({ echo; for word; do
       word=${word#--file=}; [ -d "$word" ] && word=$word/Dockerfile; [ -f "$word" ] && echo "$word"
     done; } | images_mb)";;
-  "compose build" | "compose up" | "compose run" | "compose create" | "compose start")
+  "compose build")
+    what="a compose build" hold=0 files=$(compose_builds "" own)
+    [ -n "$files" ] && read -r need _ <<<"$(images_mb <<<"$files")";;
+  "compose up" | "compose run" | "compose create" | "compose start" | "compose scale" | "compose watch")
     what="a compose start" lives=0
     case "$sub $words " in
       "compose start"* | *" --no-build "*) ;;
-      "compose build"* | *" --build "*) files=$(compose_builds "");;
+      "compose watch"* | *" --build "*) files=$(compose_builds "");;
       *) files=$(compose_builds missing);;
     esac
-    # A start in the foreground goes on for hours after its build, so what it builds counts for ten minutes at most.
-    [ -n "$files" ] && what="a compose build" hold=600 lives=1 next=1024 && read -r need _ <<<"$(images_mb <<<"$files")"
-    [ "$sub" = "compose build" ] && what="a compose build" hold=0 lives=1 next=0;;
+    if [ -n "$files" ]; then
+      what="a compose build" hold=0 lives=1 next=1024; read -r need _ <<<"$(images_mb <<<"$files")"
+      # In the foreground it goes on for hours after its build, so what it builds counts for fifteen minutes at most.
+      case "$sub $words " in "compose create"* | "compose scale"* | *" -d "* | *" --detach "* | *" --wait "*) ;; *) hold=900;; esac
+    fi;;
   run | start | "container run" | "container start") what="a container";;
   *) exec "$real" "$@";;
 esac
@@ -112,11 +130,13 @@ count_owed() {
     { read -r mb until lives next; IFS= read -r at; } < "$f"
     if [ "$lives" = 1 ] && ! live "${f##*.}" "$at"; then
       [ "$next" -gt 0 ] || { rm -f "$f"; continue; }
-      mb=$next; put "$f" "$mb $((now + 180)) 0 0" "$at"
+      mb=$next until=$((now + 180)) next=0; put "$f" "$mb $until 0 0" "$at"
     elif [ "$until" -gt 0 ] && [ "$until" -le "$now" ]; then
       [ "$lives" = 1 ] || rm -f "$f"
       continue
     fi
+    # What a start has taken by now is no longer free in the VM either, so it owes less by the second.
+    [ "$until" -gt 0 ] && [ "$next" = 0 ] && mb=$((mb * (until - now) / 180))
     owed=$((owed + mb)) going=$((going + 1))
   done
 }
@@ -135,14 +155,16 @@ gb() { awk -v m="$1" 'BEGIN {printf "%.1f", m / 1024}'; }
 # Whether the VM has room for this call, with why not in $holds. A VM that is stopped or cannot be read holds nothing: docker
 # itself says what is wrong. One that does not answer in time is taken for one with no memory left.
 room() {
-  local vm rc free first
+  local vm rc total free first
   behind && { holds="NO ROOM in Docker's VM: $first that came earlier goes first"; return 1; }
   count_owed
   vm=$(bash "$here/../scripts/load.sh" --docker-vm); rc=$?
-  read -r _ free _ <<<"$vm"
+  read -r total free _ <<<"$vm"
   [ $rc = 124 ] && { holds="NO ROOM in Docker's VM: it did not answer in 10 seconds"; return 1; }
   [[ $free =~ ^[0-9]+$ ]] || return 0
-  free=$((free / 1024))
+  free=$((free / 1024)) total=$((total / 1024))
+  [ "$need" -gt $((total - 512)) ] && { rm -f "$ticket"
+    echo "docker: not run. $what needs $(gb "$need") GB, and Docker's VM has $(gb $total) GB in all. Build fewer images in one call" >&2; exit 3; }
   [ $((free - 512 - owed)) -ge "$need" ] && return 0
   holds="NO ROOM in Docker's VM: $what needs $(gb "$need") GB. The VM has $(gb $free) GB free, keeps 0.5 GB free and owes $(gb $owed) GB to $going docker calls going"
   [ $going = 0 ] && holds+=". Only containers taken down make room: docker stats --no-stream shows what each one holds"
