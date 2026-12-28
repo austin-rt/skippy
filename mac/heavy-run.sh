@@ -13,17 +13,17 @@
 # is recorded in $lock.reruns. Once a minute, the heavy-run.sh whose run is the newest recorded reads the load check, and
 # after two OVER in a row stops its own run, logs it in ~/Library/Logs/heavy-run.log and waits for room again as a new
 # arrival. A run is stopped twice at most, then runs to its end, and the exit status is its last run's.
-# A stack started detached (`docker compose ... up -d`) or a simulator booted (`xcrun simctl boot`, `expo run:ios`)
-# stays recorded as held by the Claude session that started it, until that session takes it down through here
-# (`docker compose ... down` or `stop`, `xcrun simctl shutdown`) or ends. What another session starts meanwhile is not
-# recorded as held by this one (`ours`). A held stack does not stop other sessions'
+# A stack (shims/docker records it at the docker call, however deep in a script) or a simulator booted (`xcrun simctl boot`,
+# `expo run:ios`) stays recorded as held by the Claude session that started it, until that session takes it down through here
+# (`docker compose ... down` or `stop`, `xcrun simctl shutdown`) or ends. A device that comes up meanwhile and that the
+# command did not start is not recorded as held by it (`ours`). A held stack does not stop other sessions'
 # commands: what it costs shows in the load check, which every new command waits on. The session holding the oldest
 # stack skips the load check, so one run always moves on a full Mac. A device (simulator, emulator, expo run) also needs
 # fewer than HEAVY_MAX_DEVICES emulators and simulators up, however they started, and CPU under HEAVY_DEVICE_CPU.
 # One up longer than HEAVY_DEVICE_MINUTES is taken down for a device waiting behind it. The minutes start again each time
 # a waiting device sees a run use it (device_user): a flow run's IOS_DEVICE or ANDROID_DEVICE, Maestro, xcodebuild, Appium
-# or idb_companion. Otherwise a down from a session that holds nothing is refused (exit 4) while another session holds a
-# stack, so a shared stack or simulator is never taken down under the session using it.
+# or idb_companion. Otherwise a down that reaches what another session holds is refused (exit 4), a device here and a stack in
+# shims/docker, and any other down runs, whatever else is held.
 # An emulator launch (`emulator -avd <name>`) runs until the emulator exits, so start it with the Bash tool's
 # run_in_background and end it with TaskStop or `adb -s <serial> emu kill`.
 # Past the load check, each run needs room for its kind (budget.sh): a native build, an emulator, a simulator, a browser,
@@ -164,15 +164,15 @@ limited() {
 }
 # What can stay up once its command ends, into $stacks: running compose projects, booted simulators and emulators, one
 # per line. A probe that runs past its limit fails the read, since a partial list would undercount the devices up. A device
-# start does not ask Docker, which may not answer, and takes the stacks on record as still up.
+# start does not ask Docker, which may not answer, and takes the stacks on record as still up, as any run does when Docker
+# answers with an error.
 scan() {
   if [ -n "${HEAVY_STACKS:-}" ]; then stacks=$(sort "$HEAVY_STACKS" 2>/dev/null); return; fi
-  local compose sims emus
-  if [ -n "$device" ] && ! [[ "$cmd" =~ $compose_call ]]; then
-    compose=$(cat "$held"/* 2>/dev/null | grep -vE '^(simulator|emulator) ' | sort -u)
-  else
-    compose=$(limited docker compose ls -q); [ $? = 124 ] && return 1
+  local compose sims emus rc=1
+  if [ -z "$device" ] || [[ "$cmd" =~ $compose_call ]]; then
+    compose=$(limited docker compose ls -q); rc=$?; [ $rc = 124 ] && return 1
   fi
+  [ $rc = 0 ] || compose=$(cat "$held"/* 2>/dev/null | grep -vE '^(simulator|emulator) ' | sort -u)
   sims=$(limited xcrun simctl list devices booted); [ $? = 124 ] && return 1
   emus=$(limited adb devices); [ $? = 124 ] && return 1
   stacks=$({ echo "$compose"
@@ -401,12 +401,9 @@ if [ -n "$check" ]; then
 fi
 
 compose_call='(docker[[:space:]]+compose|docker-compose)([[:space:]]|$)'
-word_end='([[:space:]"'"'"'\;&|)>]|$)'
 kind=plain
 if [[ "$cmd" =~ $compose_call ]]; then
-  if [[ "$cmd" =~ [[:space:]](down|stop|kill)([[:space:]]|$) ]]; then kind=down
-  elif [[ "$cmd" =~ [[:space:]]up$word_end ]] && [[ "$cmd" =~ [[:space:]](-d|--detach)$word_end ]]; then kind=up
-  fi
+  [[ "$cmd" =~ [[:space:]](down|stop|kill)([[:space:]]|$) ]] && kind=down
 fi
 simctl='xcrun[[:space:]]+simctl[[:space:]]+'
 if [[ "$cmd" =~ ${simctl}(shutdown|erase|delete)([[:space:]]|$) ]]; then kind=down
@@ -466,20 +463,28 @@ note_devices() {
 # simulator (Maestro's driver, Appium's WebDriverAgent, an xcodebuild UI test), an xcodebuild aimed at a simulator by
 # name, or an instrumentation on the emulator (Maestro, Appium, Espresso). The simulator's own processes (SIMULATOR_UDID
 # in their environment, or a path under /CoreSimulator/), the simulator window, the adb server, heavy-run and a Claude session's prompt name it without running on it. Only the program is
-# printed, since a command line can carry a secret.
+# printed, since a command line can carry a secret. With $3 set to this session's own pids, only another
+# session's processes count: none of those pids, and none that carries this session's id, as what a stopped run left does. A
+# test runner on the device carries no session, so it counts while another session's Maestro, Appium or xcodebuild runs.
 device_user() {
   local env names args found
   env=$(ps -axwwE -o pid=,command= 2>/dev/null); names=$(ps -axo pid=,comm= 2>/dev/null); args=$(ps -axww -o pid=,command= 2>/dev/null)
-  found=$(KIND=$1 DEVICE=$2 awk 'FNR == 1 { f++ }
-    f == 1 { if (index($0, ENVIRON["DEVICE"])) named[$1] = !/ SIMULATOR_UDID=/; next }
+  found=$(KIND=$1 DEVICE=$2 OWN=${3:-} OWN_ID="CLAUDE_CODE_SESSION_ID=${CLAUDE_CODE_SESSION_ID:-none}" awk 'FNR == 1 { f++ }
+    f == 1 { own[$1] = ENVIRON["OWN"] && (index(ENVIRON["OWN"], " " $1 " ") || index($0, ENVIRON["OWN_ID"]))
+      if (index($0, ENVIRON["DEVICE"])) named[$1] = !/ SIMULATOR_UDID=/; next }
     f == 2 { pid = $1; sub(/^ *[0-9]+ /, ""); n = split($0, p, "/"); name[pid] = p[n]; next }
     { pid = $1; sub(/^ *[0-9]+ /, ""); split($0, w, " "); n = split(w[1], p, "/"); prog = p[n]; sim = ENVIRON["KIND"] == "simulator" }
+    sim && index($0, "/CoreSimulator/Devices/" ENVIRON["DEVICE"] "/") && /-Runner\.app\// && ENVIRON["OWN"] { runner = 1; next }
+    own[pid] || prog == "claude" { next }
+    /[Mm]aestro|[Aa]ppium|xcodebuild/ && !/\/CoreSimulator\/|heavy-run\.sh/ { driver = "pid " pid " (" name[pid] ")" }
     sim && index($0, "/CoreSimulator/Devices/" ENVIRON["DEVICE"] "/") && /-Runner\.app\// ||
     sim && prog == "xcodebuild" && /platform=iOS Simulator/ && !/id=/ ||
-    named[pid] && prog != "claude" && !/\/CoreSimulator\/|Simulator\.app\/|DeviceHub\.app\/|heavy-run\.sh|fork-server/ {
-      print "pid " pid " (" name[pid] ")"; exit }' <(echo "$env") <(echo "$names") <(echo "$args"))
-  [ -n "$found" ] && { echo "$found"; return; }
-  [ "$1" = emulator ] && limited adb -s "$2" shell dumpsys activity processes </dev/null | grep -q 'Active instrumentation' &&
+    named[pid] && !/\/CoreSimulator\/|Simulator\.app\/|DeviceHub\.app\/|heavy-run\.sh|fork-server/ {
+      print "pid " pid " (" name[pid] ")"; done = 1; exit }
+    END { if (!done && driver && ENVIRON["OWN"] && (runner || !sim)) print (sim ? "" : "driver ") driver }' \
+    <(echo "$env") <(echo "$names") <(echo "$args"))
+  [[ -n "$found" && "$found" != "driver "* ]] && { echo "$found"; return; }
+  [ "$1" = emulator ] && [[ -n "$found" || -z "${3:-}" ]] && limited adb -s "$2" shell dumpsys activity processes </dev/null | grep -q 'Active instrumentation' &&
     echo "an instrumentation on $2"
 }
 # The device longest past device_minutes since it came up or a waiter last saw a run use it. With none, says what uses the
@@ -502,52 +507,11 @@ take_down() { case $1 in simulator) limited xcrun simctl shutdown "$2" ;; emulat
 named() {
   tr '\n' ' ' <<<"$cmd" | sed -nE "s/.*($1)('([^']*)'|\"([^\"]*)\"|([^][:space:];&|()\"']+)).*/\3\4\5/p"
 }
-# What each compose start in the command takes its project from, one per line: `name <project>`, `dir <folder>` for the
-# folder of its compose file, and `any` for a folder that only the shell can work out.
-compose_targets() {
-  local word name dir prev= inside= project= file= at= base=$PWD
-  set -f
-  for word in $(sed "s/[$]'//g; s/[\"'\\]//g" <<<"$cmd" | tr ';&|()=\n' ' '); do
-    word=${word/#\~/$HOME}; word=${word/#\$HOME/$HOME}
-    case $prev in
-      cd) base=$(under "$base" "$word") ;;
-      COMPOSE_PROJECT_NAME) COMPOSE_PROJECT_NAME=$word ;;
-      COMPOSE_FILE) COMPOSE_FILE=$word ;;
-      -p|--project-name) project=$word ;;
-      -f|--file) file=$word ;;
-      --project-directory) at=$word ;;
-    esac
-    case "$prev $word" in -*) ;; *"docker compose"|*docker-compose) inside=1 project= file= at= ;; esac
-    case $inside$word in
-      1-p?*) project=${word#-p} ;;
-      1-f?*) file=${word#-f} ;;
-      1up)
-        inside= project=${project:-${COMPOSE_PROJECT_NAME:-}} file=${file:-${COMPOSE_FILE:-}}
-        file=${file%%:*}; dir=$(under "$base" "${file:-${at:-.}}")
-        if [ -n "$project" ]; then echo "name $project"
-        elif [[ "$dir" == *[\$\`]* ]]; then echo any
-        else
-          if [ -n "$file" ]; then dir=$(dirname "$dir")
-          else
-            while [[ "$dir" == /*/* ]]; do  # the nearest compose file, from here up
-              for name in compose.yaml compose.yml docker-compose.yml docker-compose.yaml; do [ -e "$dir/$name" ] && break 2; done
-              dir=$(dirname "$dir")
-            done
-          fi
-          echo "dir $(cd "$dir" 2>/dev/null && pwd -P)"
-        fi ;;
-    esac
-    prev=$word
-  done
-}
-# The path $2 as seen from the folder $1. One the shell has yet to work out ($X) stays as it is written.
-under() { case $2 in /*|\$*|\`*) echo "$2" ;; *) (cd "$1" 2>/dev/null && cd "$2" 2>/dev/null && pwd -P) || echo "$1/$2" ;; esac; }
-# Whether the command started what came up while it ran: a device, "<kind> <id>", or a compose project. It did unless the
-# command says otherwise: it starts no device of that kind, or names another device, project or folder. A name that only
-# the shell can work out ($X, a substitution) says nothing, and once the slot is gone (take_lock) another run may have
-# started it.
+# Whether the command started the device "$1 $2" (its kind, then its id) that came up while it ran. It did unless the command
+# says otherwise: it starts no device of that kind, or names another. A name that only the shell can work out ($X, a
+# substitution) says nothing, and once the slot is gone (take_lock) another run may have started it.
 ours() {
-  local want name targets dir at
+  local want name
   case $1 in
     simulator)
       [[ "$cmd" =~ ${simctl}boot([[:space:]]|$) || "$cmd" =~ expo[[:space:]]+run:ios ]] || return
@@ -557,15 +521,6 @@ ours() {
       [[ -n "$emulator_launch" || "$cmd" =~ expo[[:space:]]+run:android ]] || return
       want=$(named '-avd +| @|expo +run:android.* -d +|expo +run:android.* --device[= ]+')
       name=$(limited adb -s "$2" emu avd name </dev/null | head -1 | tr -d '\r') ;;
-    *)
-      targets=$(compose_targets)
-      grep -qxF "name $1" <<<"$targets" && return
-      grep -qE '^any$|^name .*[$`]' <<<"$targets" && has_slot && return
-      while read -r dir; do
-        dir=$(cd "$dir" 2>/dev/null && pwd -P) && grep -qxF "dir $dir" <<<"$targets" && return
-      done < <(limited docker compose ls --format json </dev/null |
-        jq -r --arg p "$1" '.[] | select(.Name == $p) | .ConfigFiles | split(",")[] | sub("/[^/]*$"; "")')
-      return 1 ;;
   esac
   if [[ -z "$want" || "$want" == -* || "$want" == *[\$\`\\]* ]]; then has_slot; else [[ "$want" == "$2" || "$want" == "$name" ]]; fi
 }
@@ -588,21 +543,61 @@ oldest_holder() {
     echo "$(cat "$since_dir/$p" 2>/dev/null || echo 0) $p"
   done | sort -n | head -1 | cut -d' ' -f2
 }
-others_hold() {
-  local f
+# Whether a shutdown in the command reaches the device "$1 $2": it names the device by its id or its name, or, with $loose set,
+# it takes them all or says which only to the shell ($X, xargs).
+reaches() {
+  local text calls names name longer
+  loose=; text=$(tr -d "\"'\\\\" <<<"$cmd" | sed -E 's/[0-9]*[<>]+&?[[:space:]]*[^][:space:];&|()<>]*//g')
+  if [ "$1" = simulator ]; then
+    calls=$(grep -oE 'simctl +(shutdown|erase|delete)([^;&|)a-zA-Z][^;&|)]*)?' <<<"$text") || return 1
+    names=$(limited xcrun simctl list devices </dev/null | tr -d "\"'\\\\")
+    name=$(sed -n "s/^ *\(.*\) ($2) (.*/\1/p" <<<"$names" | head -1)
+    if [ -z "$name" ] || grep -qE '[$`*{]|^simctl +[a-z]+ *($|all|booted)' <<<"$calls"; then loose=1; return; fi
+    text=${text#*simctl}
+    # "iPhone 16" is in "iPhone 16 Pro" too, which is another device.
+    while read -r longer; do [[ "$longer" == *"$name"* && "$longer" != "$name" ]] && text=${text//"$longer"/}; done \
+      <<<"$(sed -nE 's/^ *(.*) \([0-9A-Za-z-]+\) \(.*/\1/p' <<<"$names")"
+    grep -qiF -e "$2" -e "$name" <<<"$text"
+  else
+    calls=$(grep -oE 'emu +kill' <<<"$text" | grep -c .); [ "$calls" -gt 0 ] || return 1
+    [ "$(grep -oE -- '-s +emulator-[^ ]+ +emu +kill' <<<"$text" | grep -c .)" = "$calls" ] || { loose=1; return; }
+    grep -qwF -- "$2" <<<"$text"
+  fi
+}
+# What the command would take down that is not this session's, of what is up: a device another session holds, and one on no
+# record that a run of another session uses, or that the command does not name. A stack is for shims/docker to judge, so one
+# that another session holds counts only where the command goes past the shim, by docker's path or in a login shell.
+others_reached() {
+  local f what kind id user own loose past='(^|[^[:alnum:]_.-])/[^[:space:]]*/docker(-compose)?[[:space:]]|sh[[:space:]]+-[a-z]*l'
   for f in "$held"/*; do
-    [ -s "$f" ] && [ "$(basename "$f")" != "$me" ] && echo "$(tr '\n' ' ' < "$f")(pid $(basename "$f"))"
+    [[ $(basename "$f") =~ ^[0-9]+$ && $(basename "$f") != "$me" ]] || continue
+    while read -r what; do
+      grep -qxF -- "$what" <<<"$stacks" || continue
+      case $what in
+        "simulator "* | "emulator "*) reaches $what ;;
+        *) [[ "$cmd" =~ $compose_call && "$cmd" =~ $past ]] ;;
+      esac && echo "$what, which another session holds (pid $(basename "$f"))"
+    done < "$f"
   done
+  # This session's processes, from ps, since pgrep leaves out its own ancestors, such as the shell that names the device.
+  own=$(ps -axo pid=,ppid= | awk -v me="$me" '{ up[$1] = $2 }
+    END { for (p in up) { for (q = p; q > 1 && q != me; q = up[q]) {}; if (q == me) printf " %s", p }; print " " }')
+  while read -r kind id; do
+    [ -n "$id" ] && ! grep -qsxF "$kind $id" "$held"/* && reaches "$kind" "$id" || continue
+    user=$(device_user "$kind" "$id" "$own")
+    if [ -n "$user" ]; then echo "$kind $id, which another session's run uses ($user)"
+    elif [ -n "$loose" ]; then echo "$kind $id, which is on no session's record"; fi
+  done <<<"$(grep -E '^(simulator|emulator) ' <<<"$stacks")"
 }
 
-# Records what came up since $1 against this session, and forgets what went down.
+# Records the devices that came up since $1 against this session, and forgets what went down. shims/docker records the stacks.
 record_started() {
   local after up
   scan || return
   after=$stacks
-  up=$(comm -13 <(echo "$1") <(echo "$after") | sed '/^$/d')
+  up=$(comm -13 <(echo "$1") <(echo "$after") | grep -E '^(simulator|emulator) ')
   # A device can come back under the name of one taken down earlier, whose first-seen record may remain.
-  grep -E '^(simulator|emulator) ' <<<"$up" | while read -r d; do date +%s > "$seen_dir/${d// /_}"; done
+  while read -r d; do [ -n "$d" ] && date +%s > "$seen_dir/${d// /_}"; done <<<"$up"
   if [ "$kind" = up ]; then
     up=$(while read -r d; do [ -n "$d" ] && ours $d && echo "$d"; done <<<"$up")
     [ -n "$up" ] && { [ -s "$mine" ] || date +%s > "$since_dir/$me"; echo "$up" >> "$mine"; }
@@ -652,9 +647,9 @@ run_cmd() {
 clear_stale
 
 if [ "$kind" = down ]; then
-  others=$(others_hold)
-  if [ -n "$others" ] && [ ! -s "$mine" ]; then
-    echo "heavy-run: not run. Another session holds $others, and only it takes it down."
+  scan_or_stop; others=$(others_reached)
+  if [ -n "$others" ]; then
+    echo "heavy-run: not run. It would take down ${others//$'\n'/, and }. Name your own device by its id, and call docker by its name alone."
     exit 4
   fi
   run_cmd; exit $?
@@ -719,7 +714,7 @@ while :; do
     [ "$wait_s" = 0 ] && break
     sleep "$wait_s"; continue
   fi
-  scan_or_stop
+  scan_or_stop; prune_held "$stacks"
   load_verdict=$(limited bash "$load" --top 0); [ $? = 124 ] && { echo "heavy-run: not run. The load check hung"; exit 5; }
   load_verdict=${load_verdict%%$'\n'*}
   in_use=

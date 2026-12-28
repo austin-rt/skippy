@@ -130,12 +130,9 @@ reset
 check "an emulator launch that ends at once, its AVD taken by another session, holds nothing" \
   "$(PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=3 run $$ "echo 'emulator emulator-5554' >> $t/stacks; : emulator -avd test_pixel")$([ -e "$t/held/$$" ] && echo held || echo nothing)" 1nothing
 
-# An xcrun that names two simulators, and a docker that gives each of two projects its compose file. The second simulator's
-# name and the second project's begin with the first's, and the second project's folder is named like a service.
-mkdir -p "$t/names" "$t/work/app/api" "$t/work/app/mcp" "$t/work/postgres"; touch "$t/work/app/"{,mcp/}compose.yaml "$t/work/postgres/compose.yaml"
-printf '#!/bin/bash\necho "    iPhone 16 (SIM-A) (Booted) "\necho "    iPhone 16 Pro (SIM-B) (Booted) "\n' > "$t/names/xcrun"
-printf '#!/bin/bash\necho '"'"'[{"Name":"app","ConfigFiles":"%s/work/app/compose.yaml"},{"Name":"app-db","ConfigFiles":"%s/work/postgres/compose.yaml"}]'"'"'\n' "$t" "$t" > "$t/names/docker"
-chmod +x "$t/names/"*
+# An xcrun that names two simulators. The second one's name begins with the first's.
+mkdir -p "$t/names"
+printf '#!/bin/bash\necho "    iPhone 16 (SIM-A) (Booted) "\necho "    iPhone 16 Pro (SIM-B) (Booted) "\n' > "$t/names/xcrun"; chmod +x "$t/names/xcrun"
 holds() {  # what the session holds after command $1, when the rest of the arguments came up while it ran
   printf '%s\n' "${@:2}" > "$t/coming"
   PATH="$t/names:$PATH" run $$ "cat $t/coming >> $t/stacks; : $1" >/dev/null; tr '\n' ' ' 2>/dev/null < "$t/held/$$"
@@ -154,69 +151,78 @@ reset; check "a simulator another session boots during an expo run on a named on
 reset; check "a simulator another session boots during an expo run for Android is not held" \
   "$(holds "expo run:android" "simulator SIM-B")" ""
 reset; check "a simulator another session boots during a stack start is not held" \
-  "$(holds "docker compose -p app up -d" app "simulator SIM-B")" "app "
+  "$(holds "docker compose -p app up -d" "simulator SIM-B")" ""
 # Once another run has the slot, only what the command names itself is its own.
 gone="echo $other > $t/lock/run"
 reset; check "a simulator that comes up after the slot went to another run is not held by a name only the shell can work out" \
   "$(holds "expo run:ios --device \"\$IOS_DEVICE\"; $gone" "simulator SIM-B")" ""
 reset; check "and one the command names is" "$(holds "xcrun simctl boot SIM-A; $gone" "${two[@]}")" "simulator SIM-A "
-reset; check "a stack that comes up after the slot went to another run is not held by a name only the shell can work out" \
-  "$(holds "docker compose -p \"\$STACK\" up -d; $gone" app)" ""
-reset; check "a stack is held by its project name, and one whose name begins with it is not" \
-  "$(holds "docker compose -p app up -d" app app-db)" "app "
-reset; check "a stack whose project is named docker-compose is held" \
-  "$(holds "docker compose -p docker-compose up -d" docker-compose app)" "docker-compose "
-reset; check "a stack is held by the project name in its environment" \
-  "$(COMPOSE_PROJECT_NAME=app-db holds "docker compose up -d" app app-db)" "app-db "
-reset; check "a stack started in a folder the command goes to is held, and one whose folder is named like its service is not" \
-  "$(holds "cd $t/work/app && docker compose up -d postgres" app app-db)" "app "
-reset; check "a stack started from below its own folder is held" \
-  "$(cd "$t/work/app/api" && holds "docker compose up -d" app app-db)" "app "
-reset; check "a stack started by its compose file is held" \
-  "$(cd "$t/work" && holds "docker compose -f app/compose.yaml up -d" app app-db)" "app "
-reset; check "a stack started by the file COMPOSE_FILE names is held" \
-  "$(cd "$t/work" && holds "COMPOSE_FILE=app/compose.yaml docker compose up -d" app app-db)" "app "
-reset; check "a stack started by an exported COMPOSE_FILE is held" \
-  "$(cd "$t/work" && COMPOSE_FILE=postgres/compose.yaml holds "docker compose up -d" app app-db)" "app-db "
-reset; check "a stack started by the project name written before the command is held" \
-  "$(holds "COMPOSE_PROJECT_NAME=app docker compose up -d" app app-db)" "app "
-reset; check "a stack started by its project directory is held" \
-  "$(cd "$t/work" && holds "docker compose --project-directory app up -d" app app-db)" "app "
-reset; check "a stack in the folder of another command that only says up is not held" \
-  "$(holds "cd $t/work/app && echo up && cd ../postgres && docker compose up -d" app app-db)" "app-db "
-reset; check "a stack whose folder the command only passes through is not held" \
-  "$(holds "cd $t/work/postgres && ls && cd ../app && docker compose up -d" app app-db)" "app "
-reset; check "a stack whose folder is above the command's own is not held" \
-  "$(holds "cd $t/work/app/mcp && docker compose up -d" app)" ""
-reset; check "a stack in a folder only the shell can work out is held" \
-  "$(holds 'cd $W && docker compose up -d' app)" "app "
-reset; check "a stack in a folder whose last part only the shell can work out is held" \
-  "$(holds "cd $t/work/"'$N && docker compose up -d' app)" "app "
-reset; check "a stack in a folder with only its last part in quotes is held" \
-  "$(holds "cd $t/work/"'"$N" && docker compose up -d' app)" "app "
-for line in "bash -c \"cd $t/work/app && docker compose up -d\"" "bash -c \$'cd $t/work/app && docker compose up -d'" \
-  "bash -c \"cd \\\"$t/work/app\\\" && docker compose up -d\"" 'docker compose -p"app" up -d' "docker compose -f$t/work/app/compose.yaml up -d"; do
-  reset; check "a stack is held however its command is quoted: ${line//$t/}" "$(holds "$line" app app-db)" "app "
+
+# What a down reaches. Session $$ asks, and $other holds what $1 says while both simulators and the stack are up.
+downs() {
+  reset; mkdir -p "$t/held"; printf '%s\n' "simulator SIM-A" "simulator SIM-B" "emulator emulator-5554" "emulator emulator-55540" app > "$t/stacks"
+  echo "$1" > "$t/held/$other"; [ -n "${mine:-}" ] && echo "$mine" > "$t/held/$$"
+  PATH="$t/names:$PATH" run $$ ": $2"
+}
+check "a session's own simulator, on no record, goes down while another session holds a stack" "$(downs app "xcrun simctl shutdown SIM-B")" 0
+check "and while another session holds another simulator" "$(downs "simulator SIM-A" "xcrun simctl shutdown SIM-B && xcrun simctl delete SIM-B")" 0
+check "a simulator another session holds stays up, whatever its id is quoted with" "$(downs "simulator SIM-A" "xcrun simctl shutdown \"SIM-A\"")" 4
+check "and when the session holds one of its own" "$(mine="simulator SIM-B" downs "simulator SIM-A" "xcrun simctl shutdown SIM-A")" 4
+check "and beside its own in one call" "$(downs "simulator SIM-A" "xcrun simctl delete SIM-B SIM-A")" 4
+check "and by its name" "$(downs "simulator SIM-B" "xcrun simctl shutdown iPhone\\ 16\\ Pro")" 4
+for all in "shutdown all" "erase all" "shutdown booted" 'shutdown $SIM' 'shutdown "$(cat sim)"'; do
+  check "a simctl $all is refused while another session holds a simulator" "$(downs "simulator SIM-A" "xcrun simctl $all")" 4
 done
-for line in "bash -c \"bash -c \\\"docker compose up -d\\\"\"" "docker compose up -d>/dev/null"; do
-  reset; check "a stack start is seen before a quote or a redirection: $line" "$(cd "$t/work/app" && holds "$line" app app-db)" "app "
-done
-reset; check "a stack taken down and started again is held" \
-  "$(cd "$t/work/app" && holds "docker compose down; docker compose up -d" app app-db)" "app "
-reset; check "a stack is held, whatever project an earlier compose command names" \
-  "$(cd "$t/work/app" && holds "docker compose -p app-db ps && docker compose up -d" app app-db)" "app "
-reset; check "a stack is held, whatever port a command before it publishes" \
-  "$(cd "$t/work/app" && holds "docker compose pull && docker run -d -p8080:80 x && docker compose up -d" app app-db)" "app "
-reset; check "a stack started from below its own folder is held, though a compose command before it forces" \
-  "$(cd "$t/work/app/api" && holds "docker compose rm -f && docker compose up -d" app app-db)" "app "
-reset; check "a stack in the folder of a later command that only says up is not held" \
-  "$(holds "cd $t/work/app && docker compose up -d && cd ../postgres && echo up" app app-db)" "app "
-reset; check "a stack started by name and one started in its folder are both held" \
-  "$(holds "docker compose -p app-db up -d && cd $t/work/app && docker compose up -d" app app-db)" "app app-db "
-reset; check "a stack whose project name only the shell can work out is held" \
-  "$(holds 'docker compose -p "$P" up -d' app)" "app "
-reset; check "a stack started by a compose file only the shell can work out is held" \
-  "$(holds 'docker compose -f "$F" up -d' app)" "app "
+check "so is one whose ids come from a pipe" "$(downs "simulator SIM-A" "cat sims | xargs xcrun simctl shutdown 2>/dev/null")" 4
+check "a simctl delete unavailable takes down nothing that is up" "$(downs "simulator SIM-A" "xcrun simctl delete unavailable")" 0
+check "a simctl shutdown all is refused while a simulator up is on no record" "$(downs app "xcrun simctl shutdown all")" 4
+check "and runs when every one up is the session's own" "$(mine=$'simulator SIM-A\nsimulator SIM-B' downs app "xcrun simctl shutdown all")" 0
+check "a session's own simulator goes down by a name that holds another's" "$(downs "simulator SIM-A" "xcrun simctl shutdown 'iPhone 16 Pro'")" 0
+check "a simulator another session held that is down by now holds nothing up" \
+  "$(mine=$'simulator SIM-A\nsimulator SIM-B' downs "simulator SIM-C" "xcrun simctl shutdown all")" 0
+check "a session's own emulator goes down while another session holds one" "$(downs "emulator emulator-55540" "adb -s emulator-5554 emu kill")" 0
+check "one another session holds stays up" "$(downs "emulator emulator-5554" "adb -s emulator-5554 emu kill")" 4
+check "an emu kill that names no emulator is refused then" "$(downs "emulator emulator-5554" "adb emu kill")" 4
+check "so is one that only the shell can name" "$(downs "emulator emulator-5554" "adb -s \$(adb devices | awk '/emulator/{print \$1}') emu kill")" 4
+check "a refused down says whose it is and how to name one's own" "$(downs app true >/dev/null; echo "simulator SIM-A" > "$t/held/$other"
+  PATH="$t/names:$PATH" HEAVY_SESSION=$$ bash "$here/heavy-run.sh" ": xcrun simctl shutdown SIM-A")" \
+  "heavy-run: not run. It would take down simulator SIM-A, which another session holds (pid $other). Name your own device by its id, and call docker by its name alone."
+
+# A simulator on no record that a run uses. $other asks, which has no process of its own, so the run is another session's
+# unless it carries the same session id.
+used() { # the run's session id, the asking session's pid, the run's words
+  reset; echo "simulator SIM-B" > "$t/stacks"
+  IOS_DEVICE=${4-SIM-B} CLAUDE_CODE_SESSION_ID=$1 node -e 'setTimeout(() => {}, 300000)' -- "${3:-}" & user=$!
+  until ps -p $user -o comm= | grep -q node; do sleep 0.1; done
+  CLAUDE_CODE_SESSION_ID=asking PATH="$t/names:$PATH" run "$2" ": xcrun simctl shutdown SIM-B"; kill $user
+}
+check "a simulator on no record stays up while another session's run uses it" "$(used theirs $other)" 4
+check "and goes down when a run the session left behind uses it" "$(used asking $other)" 0
+check "and when a run under the session uses it" "$(used theirs $$)" 0
+perl -e 'sleep 300' -- "/x/CoreSimulator/Devices/SIM-B/data/Containers/Bundle/Application/G/maestro-driver-iosUITests-Runner.app/maestro-driver-iosUITests-Runner" & runner=$!
+check "a simulator with a test runner on it stays up while another session's Maestro runs" "$(used theirs $other maestro.cli.AppKt none)" 4
+check "and goes down when that Maestro is the session's own" "$(used asking $other maestro.cli.AppKt none)" 0
+kill $runner
+check "and while another session's Maestro runs on another device" "$(used theirs $other maestro.cli.AppKt none)" 0
+
+# Stacks go through shims/docker, whose own cases are in docker-room.test.sh.
+mkdir -p "$t/stack"; printf '#!/bin/bash\ncase "$*" in *" ls -q") cat "$HEAVY_STACKS";; esac\n' > "$t/stack/docker"; chmod +x "$t/stack/docker"
+stack_down() { reset; mkdir -p "$t/held"; printf 'app\nmine\n' > "$t/stacks"; echo "$1" > "$t/held/$other"; PATH="$t/stack:$PATH" run $$ "docker compose -p $2 down"; }
+check "a session's own stack, on no record, goes down while another session holds a simulator" "$(stack_down "simulator SIM-A" mine)" 0
+check "and while another session holds another stack" "$(stack_down app mine)" 0
+check "a stack another session holds stays up" "$(stack_down app app)" 4
+past() { reset; mkdir -p "$t/held"; echo app > "$t/stacks"; echo "$1" > "$t/held/$other"; run $$ ": $2"; }
+check "and when the command goes past the shim by docker's path" "$(past app "/usr/local/bin/docker compose -p app down")" 4
+check "or in a login shell" "$(past app "bash -lc 'docker compose -p app down'")" 4
+check "which runs while another session holds no stack" "$(past "simulator SIM-A" "bash -lc 'docker compose -p app down'")" 0
+reset; mkdir -p "$t/held" "$t/deaf"; echo app > "$t/held/$other"
+printf '#!/bin/bash\nexit 1\n' > "$t/deaf/docker"; printf '#!/bin/bash\n' | tee "$t/deaf/xcrun" > "$t/deaf/adb"; chmod +x "$t/deaf/"*
+check "a stack stays on record when docker answers with an error" \
+  "$(HEAVY_STACKS='' HOME="$t/home" PATH="$t/deaf:$PATH" run $$ true; cat "$t/held/$other")" "0app"
+reset; printf '#!/bin/bash\ndocker compose -p app up -d; echo app >> "$HEAVY_STACKS"\n' > "$t/up.sh"
+check "a stack a script starts is held by the session that ran it" "$(PATH="$t/stack:$PATH" run $$ "bash $t/up.sh"; cat "$t/held/$$")" "0app"
+reset; mkdir -p "$t/held" "$t/held.since"; echo gone > "$t/held/$$"; echo 100 > "$t/held.since/$$"; load FULL
+check "a session whose held stack is down by now waits on the load like everyone" "$(run $$ true)" 3
 
 reset; PATH="$t/bin:$PATH" HEAVY_BOOT_WAIT=1 run $$ ": emulator -avd test_pixel; sleep 30$$" >/dev/null
 check "an emulator that never boots is ended with its launch" "$(pgrep -f "sleep 30$$" || echo gone)" gone

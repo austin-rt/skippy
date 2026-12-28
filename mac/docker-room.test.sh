@@ -6,13 +6,15 @@ t=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -r "$t"' EXIT
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
 unset HEAVY_RUN_HELD DOCKER_ROOM_HELD
-export HEAVY_LOCK=$t/lock DOCKER_ROOM_WAIT=0 T=$t
-# The real docker's stand-in logs its words, runs on until $t/stop exists for a call that says so, and knows the images in $t/images.
+export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held DOCKER_ROOM_WAIT=0 T=$t
+# The real docker's stand-in logs its words, runs on until $t/stop exists for a call that says so, and knows the images in
+# $t/images and the projects that are up in $t/up.
 mkdir "$t/bin" "$t/app" "$t/big app" "$t/web"
 # shellcheck disable=SC2016
 echo '#!/bin/bash
 case "$*" in
-  *"config --format json") cat "$T/config.json"; exit;;
+  *config*"--format json") cat "$T/config.json"; exit;;
+  *"ls -q") cat "$T/up" 2>/dev/null; exit;;
   "image inspect "*) [ "${0##*/}" = docker ] && grep -qxF "$3" "$T/images"; exit;;
 esac
 echo "${0##*/} $*" >> "$T/ran"
@@ -21,7 +23,7 @@ exit "${STATUS:-0}"' > "$t/bin/docker"
 cp "$t/bin/docker" "$t/bin/docker-compose"; chmod +x "$t/bin"/*
 export PATH=$shims:$t/bin:$PATH
 free() { export LOAD_DOCKER_VM="printf '%s\n' 8110568 $(($1 * 1024)) 9000 none"; }  # the VM's free memory, in MB
-reset() { touch "$t/stop"; wait; rm -rf "$t/stop" "$t/lock" "$t/lock.docker"; : > "$t/ran"; : > "$t/images"; free 8000; }
+reset() { touch "$t/stop"; wait; rm -rf "$t/stop" "$t/lock" "$t/lock.docker" "$t/held" "$t/held.since"; : > "$t/ran"; : > "$t/images"; : > "$t/up"; free 8000; }
 call() { (cd "$t" && "$@" >/dev/null 2>"$t/err"); printf %s $?; }  # exit status, 3 for a call with no room
 ran() { wc -l < "$t/ran" | tr -d ' '; }
 # Starts a call that goes on until $t/stop exists, and returns once docker has it.
@@ -94,6 +96,56 @@ reset; free 0; check "DOCKER_CONTEXT names another daemon" "$(DOCKER_CONTEXT=run
 reset; free 0; check "Colima's own socket names this one" "$(DOCKER_HOST=unix://$HOME/.colima/default/docker.sock call docker run x)" 3
 mkdir -p "$t/wt/team-system/shims"; cp "$shims/docker" "$t/wt/team-system/shims/docker"
 reset; check "a worktree's copy of this script is not taken for docker" "$(PATH=$shims:$t/wt/team-system/shims:$PATH call docker ps) $(ran)" "0 1"
+
+# Whose stack is whose. The file's project is shop, session $$ calls, and launchd stands in for another running session, since
+# reset waits for every job of this shell.
+other=1; export HEAVY_SESSION=$$
+has() { mkdir -p "$t/held"; echo "$2" >> "$t/held/$1"; echo "$2" >> "$t/up"; }  # session $1 holds project $2, which is up
+down() { local rc; rc=$(call "$@"); echo "$rc $(ran)"; }  # exit status, and 1 when docker got the call
+reset; has $other blog; check "a stack no session holds goes down while another session holds another" "$(down docker compose down)" "0 1"
+reset; has $$ shop; check "a session's own stack goes down" "$(down docker compose down)" "0 1"
+reset; has $other shop; check "a stack another session holds stays up" "$(down docker compose down; cat "$t/err")" \
+  "4 0
+docker: not run. Another session holds shop (pid $other), and only it takes it down."
+for verb in stop kill; do reset; has $other shop; check "a $verb of it is refused too" "$(down docker compose $verb)" "4 0"; done
+reset; has $other shop; check "and through docker-compose" "$(down docker-compose down -v)" "4 0"
+for flag in "-p blog" "-p Blog" "-pblog" "--project-name blog" "--project-name=blog"; do
+  # shellcheck disable=SC2086
+  reset; has $other blog; check "a stack named by $flag is that one" "$(down docker compose $flag down)" "4 0"
+  # shellcheck disable=SC2086
+  reset; has $other shop; check "and not the one in the file" "$(down docker compose $flag down)" "0 1"
+done
+reset; has $other blog; check "so is one named by COMPOSE_PROJECT_NAME" "$(COMPOSE_PROJECT_NAME=blog down docker compose down)" "4 0"
+reset; has $other shop-old; check "a stack whose name begins with this one's is another" "$(down docker compose down)" "0 1"
+reset; has 999999 shop; check "a stack whose session ended goes down" "$(down docker compose down)" "0 1"
+reset; has $other shop; : > "$t/up"; check "a stack that is down by now is nobody's" "$(down docker compose down)" "0 1"
+reset; has $other shop; rm "$t/up"; check "one that docker gives no answer about still is its session's" "$(down docker compose down)" "4 0"
+reset; has $other shop; check "another daemon's stack is not on this record" "$(down docker --context runners compose down)" "0 1"
+mv "$t/config.json" "$t/config.kept"; : > "$t/config.json"
+reset; has $other blog; check "a stack compose cannot name stays up while another session holds one, and says how to name it" \
+  "$(down docker compose down; cat "$t/err")" "4 0
+docker: not run. Another session holds blog (pid $other), and only it takes it down. Name the project this call is for with -p."
+reset; has $other "simulator A"; check "and goes down while they hold none" "$(down docker compose down)" "0 1"
+mv "$t/config.kept" "$t/config.json"
+
+holds() { cat "$t/held/$1" 2>/dev/null | tr '\n' ' '; }
+start() { call docker compose "$@" --no-build >/dev/null; }
+reset; start up -d; check "a stack is held by the session that starts it, from now" \
+  "$(holds $$)$(($(date +%s) - $(cat "$t/held.since/$$") < 60))" "shop 1"
+reset; start -p blog up; check "so is one started in the foreground" "$(holds $$)" "blog "
+reset; start start; check "and one started again" "$(holds $$)" "shop "
+reset; has $other shop; start up -d; check "a start of a stack that is up leaves it to its session" "$(holds $$)/$(holds $other)" "/shop "
+reset; has $other shop; echo "simulator A" >> "$t/held/$other"; : > "$t/up"; start up -d
+check "a start of one that went down takes it over" "$(holds $$)/$(holds $other)" "shop /simulator A "
+reset; echo 100 > "$t/up"; mkdir -p "$t/held" "$t/held.since"; echo blog > "$t/held/$$"; echo 100 > "$t/held.since/$$"; start up -d
+check "a second stack keeps the time of the first" "$(holds $$)$(cat "$t/held.since/$$")" "blog shop 100"
+reset; start restart; check "and one a restart starts" "$(holds $$)" "shop "
+reset; going docker compose -p long up -d --no-build; rm "$t/held/$$"; sleep 2.5
+check "a stack taken out of the record before it is up goes back in" "$(holds $$)" "long "
+rm "$t/held/$$"; echo long > "$t/held/$other"; sleep 2.5
+check "but not once another session starts it too" "$(holds $$)/$(holds $other)" "/long "
+reset; DOCKER_CONTEXT=runners start up -d; check "a stack of another daemon is held by nobody" "$(holds $$)" ""
+unset HEAVY_SESSION
 
 # What a call that goes on owes the next one.
 reset; going docker build -t long app; free 4607
