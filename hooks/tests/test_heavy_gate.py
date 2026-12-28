@@ -641,5 +641,185 @@ class HeavyRunCalls(unittest.TestCase):
         self.assertEqual(reaches("for p in unit e2e; do npm run test:$p; done"), checked("for p in unit e2e; do npm run test:$p; done"))
 
 
+SECRET = "Zq7-mVx2Lp9w"  # made up, and written as a real one is
+
+
+class SecretsWrittenOutAreRefused(unittest.TestCase):
+    def refused(self, command):
+        self.assertEqual(answer(command).get("permissionDecision"), "deny")
+
+    def passes(self, command):
+        self.assertNotEqual(answer(command).get("permissionDecision"), "deny")
+
+    def test_a_password_set_in_front_of_a_check(self):
+        self.refused("BW_PASSWORD='%s' npx vitest run" % SECRET)
+
+    def test_a_password_exported_before_an_install(self):
+        self.refused('export DB_PASSWORD="%s"; npm ci' % SECRET)
+
+    def test_a_password_in_a_command_wrapped_by_hand(self):
+        self.refused("%s 'PASS=%s make build'" % (WRAPPER, SECRET))
+
+    def test_a_password_in_quotes_inside_a_quoted_command(self):
+        self.refused("%s %s" % (WRAPPER, shlex.quote("API_KEY='%s' make build" % SECRET)))
+
+    def test_a_password_in_escaped_quotes_inside_a_quoted_command(self):
+        self.refused(r"%s 'API_KEY='\''%s'\'' make build'" % (WRAPPER, SECRET))
+
+    def test_a_short_value(self):
+        self.passes("PASS=Ab1-x npm ci")
+
+    def test_a_password_handed_to_a_phone_run(self):
+        self.refused("phone-run.sh ios 'E2E_PASSWORD=%s maestro test x'" % SECRET)
+
+    def test_a_password_given_as_an_option(self):
+        self.refused("npx playwright test --password %s" % SECRET)
+
+    def test_a_bearer_token(self):
+        self.refused("docker run x curl -H 'Authorization: Bearer %s'" % SECRET)
+
+    def test_a_password_in_a_url(self):
+        self.refused("npx vitest run --db postgres://app:%s@db/app" % SECRET)
+
+    def test_a_dollar_in_single_quotes_is_part_of_the_password(self):
+        self.refused("PASSWORD='$%s' npm ci" % SECRET)
+
+    def test_a_password_in_a_quoted_command_after_a_flag(self):
+        self.refused("%s --check 'BW_PW=%s npx vitest run'" % (WRAPPER, SECRET))
+
+    def test_a_password_set_through_a_long_option(self):
+        self.refused("docker run --env DB_PASSWORD=%s postgres:17" % SECRET)
+
+    def test_letters_and_digits_mixed(self):
+        self.refused("BW_PASSWORD=kx93mqp2vt7w npm ci")
+
+    def test_a_name_that_ends_in_pwd(self):
+        self.refused("MYSQL_PWD=%s npm ci" % SECRET)
+
+    def test_a_key_name_in_one_word(self):
+        self.refused("APIKEY=%s npm ci" % SECRET)
+
+    def test_a_password_after_curl_s_user(self):
+        self.refused("docker run x curl -u admin:%s http://h" % SECRET)
+
+    def test_a_key_in_a_header(self):
+        self.refused("docker run x curl -H 'X-Api-Key: %s' http://h" % SECRET)
+
+    def test_an_escaped_dollar_is_part_of_the_password(self):
+        self.refused(r"BW_PASSWORD=Zq7\$mVx2Lp9w npm ci")
+
+    def test_a_variable_the_shell_fills_in_before_the_call(self):
+        self.refused('%s "BW_PASSWORD=$REAL_PW make build"' % WRAPPER)
+
+    def test_a_vault_read_the_shell_runs_before_the_call(self):
+        self.refused('phone-run.sh ios "E2E_PASSWORD=\'$(bw get password 1)\' maestro test x"')
+
+    def test_a_word_and_a_year(self):
+        self.refused("BW_PASSWORD=sunflower2026 npm ci")
+
+    def test_an_option_the_shell_fills_in_before_the_call(self):
+        self.refused('%s "npx playwright test --password $REAL_PW"' % WRAPPER)
+
+    def test_a_bearer_token_the_shell_fills_in_before_the_call(self):
+        self.refused('''%s "docker run x curl -H 'Authorization: Bearer $REAL_TOKEN' http://h"''' % WRAPPER)
+
+    def test_a_url_s_password_the_shell_fills_in_before_the_call(self):
+        self.refused('%s "npx vitest run --db postgres://app:$REAL_PW@db/app"' % WRAPPER)
+
+    def test_a_password_in_a_call_over_ssh(self):
+        self.refused('''ssh other-mac "%s 'BW_PASSWORD=%s make build'"''' % (WRAPPER, SECRET))
+
+    def test_a_variable_filled_in_before_a_call_over_ssh(self):
+        self.refused('''ssh other-mac "%s 'BW_PASSWORD=$REAL_PW make build'"''' % WRAPPER)
+
+    def test_a_variable_the_other_mac_fills_in_before_the_call(self):
+        self.refused("""ssh other-mac '%s "BW_PASSWORD=$REAL_PW make build"'""" % WRAPPER)
+
+    def test_a_password_over_ssh_to_a_command_that_never_waits(self):
+        self.passes("ssh other-mac 'PASSWORD=%s git status'" % SECRET)
+
+    def test_a_plain_word_in_quotes_of_its_own(self):
+        self.passes('''docker compose up -d; psql -v password="'postgres'" -f seed.sql''')
+
+    def test_a_bearer_token_put_together_in_code(self):
+        self.passes("""npx vitest run -t "h = {'Authorization': 'Bearer '+tokens['userOne']}" """)
+
+    def test_curl_s_user_password_the_shell_fills_in_before_the_call(self):
+        self.refused('%s "docker run x curl -u admin:$REAL_PW http://h"' % WRAPPER)
+
+    def test_curl_s_user_password_in_quotes_the_shell_fills_in_before_the_call(self):
+        self.refused('''%s "docker run x curl -u 'admin:$REAL_PW' http://h"''' % WRAPPER)
+
+    def test_curl_s_user_and_password_both_filled_in_before_the_call(self):
+        self.refused('%s "docker run x curl --user $REAL_USER:$REAL_PW http://h"' % WRAPPER)
+
+    def test_docker_s_user_and_group_ids(self):
+        self.passes('%s "docker run -u $UID:$GID x make build"' % WRAPPER)
+
+    def test_a_key_with_slashes_in_it(self):
+        self.refused("AWS_SECRET_KEY=wJzq/K7mden/bPxr npm ci")
+
+    def test_a_path_with_no_file_type_under_a_key_name(self):
+        self.passes("S3_KEY=reports/2026/summary npm ci")
+
+    def test_a_column_s_name(self):
+        self.passes("PARTITION_KEY=order_id npm ci")
+
+    def test_a_variable_s_name_in_code(self):
+        self.passes("python3 -c 'login(password=userPassword)' && npm ci")
+
+    def test_a_file_s_path_under_a_key_name(self):
+        self.passes("S3_KEY=reports/2026/File-1.pdf npm ci")
+
+    def test_a_variable_the_call_reads_itself(self):
+        self.passes("%s 'BW_PASSWORD=$REAL_PW make build'" % WRAPPER)
+
+    def test_a_dollar_escaped_for_the_call(self):
+        self.passes(r'%s "BW_PASSWORD=\$REAL_PW_2x make build"' % WRAPPER)
+
+    def test_a_variable_in_a_command_after_the_call(self):
+        self.passes("%s 'make build'; PASS=$X true" % WRAPPER)
+
+    def test_a_made_up_password_in_one_word(self):
+        self.passes("ADMIN_PASSWORD=TestPassword1! npm ci")
+
+    def test_a_cache_key(self):
+        self.passes("CACHE_KEY=node22-Linux-x64 npm ci")
+
+    def test_a_name_in_code(self):
+        self.passes("node -e 'const token=config.auth.accessToken' && npm ci")
+
+    def test_a_command_that_only_names_heavy_run(self):
+        self.passes("PASSWORD=%s git log -- skills/team-system/scripts/heavy-run.sh" % SECRET)
+
+    def test_a_long_passphrase_of_plain_words(self):
+        self.refused("PASSPHRASE=orbit-velvet-canyon-thimble npm ci")
+
+    def test_the_reason_names_the_variable_and_never_the_value(self):
+        reason = answer("BW_PASSWORD=%s npm ci" % SECRET)["permissionDecisionReason"]
+        self.assertEqual(("BW_PASSWORD" in reason, SECRET in reason), (True, False))
+
+    def test_a_password_the_command_reads_from_the_vault(self):
+        self.passes('BW_PASSWORD="$(bw get password 0Ab1-2Cd3-4Ef5)" npm ci')
+
+    def test_a_password_from_another_variable(self):
+        self.passes("PGPASSWORD=${DB_PASSWORD_2} npm ci")
+
+    def test_a_made_up_password(self):
+        self.passes("ADMIN_PASSWORD=Local-admin-2026 npx vitest run")
+
+    def test_a_plain_word(self):
+        self.passes("docker run -e POSTGRES_PASSWORD=postgres postgres:17")
+
+    def test_a_path_to_a_key(self):
+        self.passes("SSH_KEY=~/.ssh/Id_ed25519 npm ci")
+
+    def test_a_name_that_is_no_secret_s(self):
+        self.passes("BUILD_TAG=Rc7-mVx2Lp9w npm ci")
+
+    def test_a_command_that_never_waits(self):
+        self.passes("PASSWORD=%s git status" % SECRET)
+
+
 if __name__ == "__main__":
     unittest.main()

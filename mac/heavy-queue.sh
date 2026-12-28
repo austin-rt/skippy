@@ -7,6 +7,7 @@
 #                                                        heavy-run.sh, or at a docker call for memory in Docker's VM
 #                                                        (shims/docker), earliest first: {session, what, waited_minutes,
 #                                                        holds, at}, where holds is the verdict that run last acted on
+#                                                        and what is its kind and session, never its command
 #   heavy-queue.sh go SLOT SESSION WHAT                  gives SLOT to SESSION and takes SESSION out of the queue; exit 5
 #                                                        when another session holds SLOT, 3 when the load rules refuse
 #   heavy-queue.sh done SLOT                             frees SLOT
@@ -36,8 +37,9 @@ case "$cmd" in
       p=${f##*.}; [ "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null)" = "$start" ] || continue
       at=${f##*/}; at=${at%%.*}
       name=$(jq -r '.name // empty' "$sessions/$s.json" 2>/dev/null)
-      # A run started over SSH from the other Mac has no session here, but works in ~/.cache/claude-sessions/<session id>/.
-      [ -z "$name" ] && [[ $what =~ claude-sessions/([0-9a-f-]{36}) ]] && name="session ${BASH_REMATCH[1]}"
+      # A run started over SSH from the other Mac has no session here. heavy-run.sh (label) gives the id it works for, and
+      # shims/docker its folder, ~/.cache/claude-sessions/<session id>/.
+      [ -z "$name" ] && [[ $what =~ (claude-sessions/|"of session ")([0-9a-f-]{36}) ]] && name="session ${BASH_REMATCH[2]}"
       jq -n --arg n "${name:-pid $s}" --arg w "$what" --arg h "$holds" --argjson at "$at" --argjson now "$now" \
         '{session: $n, what: $w, waited_minutes: (($now / 1000 - $at) / 60 | floor), holds: $h, at: ($at * 1000)}'
     done | jq -s 'sort_by(.at)')

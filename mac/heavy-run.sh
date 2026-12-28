@@ -153,6 +153,18 @@ session_pid() {
 }
 me=${HEAVY_SESSION:-$(session_pid)}
 mine=$held/$me
+# What this run is to every other session, in the lock, its ticket and the log, such as "test run (vitest) of lead": its kind, the
+# first of these tools its command names, and its session. Never another word of the command, since any can carry a secret.
+label() {
+  local tools='npm|pnpm|yarn|bun|npx|make|docker|colima|vitest|jest|playwright|browser-python|xcodebuild|gradlew|fastlane|eas|expo|pod|emulator|xcrun|adb'
+  local tool="(^|[^[:alnum:]_.-])($tools)([^[:alnum:]_.-]|\$)" name sessions=${HEAVY_SESSIONS:-~/.claude/sessions}
+  [[ $cmd =~ $tool ]] && tool=" (${BASH_REMATCH[2]})" || tool=
+  name=$(jq -r '.name // empty | gsub("\n"; " ")' "$sessions/$me.json" 2>/dev/null)
+  # A run started over SSH from the other Mac has no session here, but works in ~/.cache/claude-sessions/<session id>/.
+  [ -z "$name" ] && [[ $cmd =~ claude-sessions/([0-9a-f-]{36}) ]] && name="session ${BASH_REMATCH[1]}"
+  echo "$rkind run$tool of ${name:-pid $me}"
+}
+what=$(label)
 alive() { [ -n "$1" ] && ps -p "$1" >/dev/null 2>&1; }
 # A process's start time, the same whatever time zone and locale the reader runs in.
 started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null; }
@@ -215,11 +227,11 @@ write_ticket() {
   local now=${1//$'\n'/ }
   [ -e "$ticket" ] && [ "$now $refused" = "$holds $wrote" ] && return
   holds=$now wrote=$refused
-  printf '%s %s\n%s\n%s\n%s\n%s\n' "$me" "${device:-0}" "${cmd//$'\n'/ }" "$(started $$)" "$holds" "$rkind $need_mb $need_cpu $refused" \
+  printf '%s %s\n%s\n%s\n%s\n%s\n' "$me" "${device:-0}" "$what" "$(started $$)" "$holds" "$rkind $need_mb $need_cpu $refused" \
     > "$waiting/.new-$$" && mv "$waiting/.new-$$" "$ticket"
 }
 # First come, first served: a ticket per waiter, named <arrival time>.<waiter pid>, holding its session and whether its
-# command is a device, the command, the waiter's start time, what holds it, which heavy-queue.sh show reads, and its kind,
+# command is a device, what it is (label), the waiter's start time, what holds it, which heavy-queue.sh show reads, and its kind,
 # the memory and CPU it needs, and when it was first refused that room, or 0.
 enqueue() {
   refused=0 wrote= past=
@@ -255,7 +267,7 @@ passes() {
 take_lock() {
   local rc=1; guard
   [ -z "$check" ] && [ -d "$lock" ] && [ "$(limited bash "$budget" --playing "$(cat "$lock/run" 2>/dev/null)")" = yes ] && free_lock
-  mkdir "$lock" 2>/dev/null && { started $$ > "$lock/start"; echo $$ > "$lock/run"; echo "$me" > "$lock/pid"; echo "$cmd" > "$lock/what"; rc=0; }
+  mkdir "$lock" 2>/dev/null && { started $$ > "$lock/start"; echo $$ > "$lock/run"; echo "$me" > "$lock/pid"; echo "$what" > "$lock/what"; rc=0; }
   unguard; return $rc
 }
 # The runs in the other line, the slot's or the checks', that came before this one and wait for room, as budget.sh's --past
@@ -301,11 +313,9 @@ newest_rerun() {
   done
   echo "$n"
 }
-# One line in the log, with the command's first word past any variable assignment, since the rest can carry a secret.
+# One line in the log.
 note() {
-  local w words; read -ra words <<<"$cmd"
-  for w in "${words[@]}"; do [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break; done
-  mkdir -p "$(dirname "$log")"; echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $w (session $me): $2" >> "$log"
+  mkdir -p "$(dirname "$log")"; echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $what: $2" >> "$log"
 }
 # Docker's images, build cache and anonymous volumes pile up, so each run that used Docker purges them once it ends.
 prune_docker() {
@@ -320,7 +330,7 @@ run_check() {
   if [ -n "$rerun" ] && [ "$stops" -lt 2 ]; then
     mkdir -p "$reruns"; record=$reruns/$(perl -MTime::HiRes=time -e 'printf "%.6f", time')-$$
     # Written whole and then moved in, so another run never reads it half written and clears it as ended.
-    printf '%s\n%s\n%s\n' "$me" "$(started $$)" "${cmd//$'\n'/ }" > "$reruns/.new-$$" && mv "$reruns/.new-$$" "$record"
+    printf '%s\n%s\n' "$me" "$(started $$)" > "$reruns/.new-$$" && mv "$reruns/.new-$$" "$record"
     TIME_LIMIT_PIDFILE=$record.handle bash "$limit" "${HEAVY_RERUN_LIMIT:-86400}" bash -c "$cmd" <&0 & child=$!
   else
     bash -c "$cmd" <&0 & child=$!
@@ -387,7 +397,7 @@ await_check() {
     [ "$wait_s" = 0 ] && break
     sleep "$pause"
   done
-  echo "heavy-run: gave up waiting. ${verdict:-An earlier check goes first}"
+  echo "heavy-run: gave up waiting. $holds"
   exit 3
 }
 if [ -n "$check" ]; then
@@ -682,7 +692,7 @@ verdict_for() {
   fi
   echo "$v"
 }
-# Whether a waiter that the rules let run now goes before this one, its command in $first. A waiter they refuse, such as a
+# Whether a waiter that the rules let run now goes before this one, what it is in $first. A waiter they refuse, such as a
 # device while two are held, does not hold up the ones behind it, and neither do the ones this run passes.
 ahead() {
   local f s d v; local allowed=()
@@ -697,7 +707,7 @@ ahead() {
   first=$(sed -n 2p "${allowed[0]}")
 }
 
-# Whether an earlier waiter goes before this one whatever the Mac's load and devices are, its command in $first: one of the
+# Whether an earlier waiter goes before this one whatever the Mac's load and devices are, what it is in $first: one of the
 # same sort, a device or not, since the rules let it run whenever they let this one, unless this run passes it. The session
 # with the oldest held stack goes past the line, so nothing is before it.
 behind() {
@@ -722,7 +732,7 @@ while :; do
   i=$((i + 1))
   clear_stale
   if behind; then
-    verdict="WAIT: an earlier waiter goes first: $first" in_use=
+    verdict="WAIT: an earlier waiter goes first: $first"
     write_ticket "$verdict; running now: $(cat "$lock/what" 2>/dev/null || echo nothing)"
     [ $((i % 10)) = 1 ] && echo "heavy-run: waiting. $holds"
     [ "$wait_s" = 0 ] && break
@@ -758,5 +768,5 @@ while :; do
   [ "$wait_s" = 0 ] && break
   sleep "$wait_s"
 done
-echo "heavy-run: gave up waiting. ${verdict}${in_use}"
+echo "heavy-run: gave up waiting. $holds"
 exit 3

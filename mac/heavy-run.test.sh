@@ -599,11 +599,11 @@ EVERY=2 rrun $$ "echo b >> $t/starts; perl -e 'sleep 8' -- newer-$$; echo newer 
 within 10 '[ "$(starts b)" = 1 ]'; load OVER
 within 15 'grep -q stopped "$t/log"'; load OK
 check "at OVER the newest run stops, the older goes on, and the log names the one stopped" \
-  "$(pgrep -f "^perl.*newer-$$" >/dev/null && echo left || echo gone) $(pgrep -f "^perl.*older-$$" >/dev/null && echo running || echo ended) $(grep -c "stopped echo (session $$): OVER: test" "$t/log")" \
+  "$(pgrep -f "^perl.*newer-$$" >/dev/null && echo left || echo gone) $(pgrep -f "^perl.*older-$$" >/dev/null && echo running || echo ended) $(grep -c "stopped test run of pid $$: OVER: test" "$t/log")" \
   "gone running 1"
 wait $b; bstatus=$?; wait $a; astatus=$?
 check "the stopped run starts again once there is room and ends as an undisturbed run does" \
-  "$bstatus $(starts b) $(grep -c '^newer done$' "$t/b.out") $(grep -c "restarted echo (session $$): OK: test" "$t/log") $astatus $(starts a)" "0 2 1 1 0 1"
+  "$bstatus $(starts b) $(grep -c '^newer done$' "$t/b.out") $(grep -c "restarted test run of pid $$: OK: test" "$t/log") $astatus $(starts a)" "0 2 1 1 0 1"
 check "the stopped run's output says it stopped and starts again" \
   "$(grep -c '^heavy-run: stopped at OVER (OVER: test). It starts again from the beginning once there is room.$' "$t/b.out")" 1
 
@@ -627,7 +627,7 @@ reset; sequence "OK OVER"
 check "a stopped run leaves no process behind, its children included" \
   "$(WAIT=0 rrun $$ "perl -e 'sleep 60' -- child-$$ & perl -e 'sleep 60' -- main-$$" >/dev/null 2>&1; echo $?) $(pgrep -f "^perl.*(child|main)-$$" | wc -l | tr -d ' ')" "3 0"
 
-reset
+reset; rm -f "$t/started"
 HEAVY_WAIT=1 HEAVY_RERUN_EVERY=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check --rerun "touch $t/started; perl -e 'sleep 300' -- rerun-run-$$ | cat" >/dev/null 2>&1 & running=$!
 within 10 '[ -e "$t/started" ]'; kill -TERM $running; wait $running; status=$?; sleep 2.5
 check "ending a running --rerun check ends its command and leaves no record" \
@@ -640,8 +640,8 @@ check "ending a stopped --rerun check while it waits again leaves no process, ti
   "$status $(pgrep -f "^perl.*stopped-run-$$" >/dev/null && echo left || echo gone) $(find "$t/lock.reruns" "$t/lock.check.waiting" -type f | wc -l | tr -d ' ')" "143 gone 0"
 
 reset; sequence "OK OVER OVER OK"
-check "the log carries the command's first word past its variables, never its other words" \
-  "$(rrun $$ "TOKEN=secret-$$ sleep 3" >/dev/null 2>&1; echo $?) $(grep -c "stopped sleep (session $$)" "$t/log") $(grep -c "secret-$$" "$t/log")" "0 1 0"
+check "the log carries the run's kind and session, never its command" \
+  "$(rrun $$ "TOKEN=secret-$$ sleep 3" >/dev/null 2>&1; echo $?) $(grep -c "stopped test run of pid $$:" "$t/log") $(grep -c "secret-$$" "$t/log")" "0 1 0"
 
 reset() { rm -rf "$t/lock" "$t/lock.claims" "$t/budget.log" "$t/lock.check" "$t/held" "$t/held.since" "$t/held.devices"; : > "$t/stacks"; load OK; budget ROOM; }
 reset
@@ -721,7 +721,7 @@ phone_turn() {
 end_turn() { pkill -P $holder; wait $turn; } 2>/dev/null
 reset; phone_turn "$t/lock" "node $t/turn/playwright test; exit"
 check "a run takes the slot of a phone's turn that plays its flows, which goes on" \
-  "$(run $$ "cat $t/lock/what > $t/kind")$(cat "$t/kind") $(ps -p $holder >/dev/null && echo playing) $(lockstate)" "0cat $t/lock/what > $t/kind playing free"
+  "$(run $$ "cat $t/lock/what > $t/kind")$(cat "$t/kind") $(ps -p $holder >/dev/null && echo playing) $(lockstate)" "0install run of pid $$ playing free"
 reset; budget "NO ROOM"; holdlock "$t/lock" $holder
 check "a run with no room leaves that turn the slot" "$(run $$ true) $(lockstate)" "3 held"
 reset; holdlock "$t/lock.check" $holder
@@ -806,8 +806,8 @@ reset
 check "show with nothing waiting prints the empty form" "$(queue .)" '{"slots":[],"queue":[],"running":null}'
 
 reset; load OVER; waiting_run $other "make one"
-want='["engineer: queue","make one",0,"OVER: test; running now: nothing"]'
-check "show lists a waiting heavy run with its session, command, wait and verdict" \
+want='["engineer: queue","install run (make) of engineer: queue",0,"OVER: test; running now: nothing"]'
+check "show lists a waiting heavy run with its session, kind, wait and verdict" \
   "$(shown '.queue[0] | [.session, .what, .waited_minutes, .holds]' "$want")" "$want"
 load FULL
 check "show follows the verdict as the waiting run reads a new one" \
@@ -829,7 +829,7 @@ stop_waiter $waiter
 
 reset; load OVER; waiting_run $third --check "npx vitest"; first=$waiter
 within 10 '[ "$(checktickets)" = 1 ]'; waiting_run $other --check "npx jest"
-want='[["pid '$third'","npx vitest","OVER: test"],["engineer: queue","npx jest","An earlier check goes first: npx vitest"]]'
+want='[["pid '$third'","test run (npx) of pid '$third'","OVER: test"],["engineer: queue","test run (npx) of engineer: queue","An earlier check goes first: test run (npx) of pid '$third'"]]'
 check "show lists waiting checks in the order they arrived, each with what holds it" \
   "$(shown '[.queue[] | [.session, .what, .holds]]' "$want")" "$want"
 stop_waiter $waiter; stop_waiter $first
@@ -845,8 +845,39 @@ reset; load OVER; waiting_run $third "make -C ~/.cache/claude-sessions/00000002-
 want='"session 00000002-0000-4000-8000-000000000000"'
 check "show names a run started over SSH by the session id in its folder" "$(shown '.queue[0].session' "$want")" "$want"
 stop_waiter $waiter
+reset; ticket $queued $third 0; perl -pi -e 's|^waiting command$|docker build in /x/claude-sessions/00000002-0000-4000-8000-000000000000/y|' "$t/lock.waiting"/*
+check "show names a docker call started over SSH by the session id in its folder" "$(queue '.queue[0].session')" "$want"
 
 reset; ticket $queued $other 0; echo '{"slots":[],"queue":[{"session":"by hand"}]}' > "$HEAVY_QUEUE"
 check "show keeps the entries put in by hand, first" "$(queue '[.queue[].session]')" '["by hand","engineer: queue"]'
+
+# A run's command can carry a secret, so other sessions are told its kind and its session, and no word of it.
+secret=Zq7-mVx2Lp9w
+told() { HEAVY_SESSION=$$ bash "$here/heavy-run.sh" "$@" 2>&1; }
+reset; load OVER; waiting_run $other "PASS='two $secret' make one"; within 10 '[ "$(tickets)" = 1 ]'
+check "a run is told the kind and session of the one waiting ahead of it" "$(told true)" \
+  "heavy-run: waiting. WAIT: an earlier waiter goes first: install run (make) of engineer: queue; running now: nothing
+heavy-run: gave up waiting. WAIT: an earlier waiter goes first: install run (make) of engineer: queue; running now: nothing"
+check "a waiting run's ticket holds nothing of its command" "$(cat "$t/lock.waiting"/* | grep -c "$secret")" 0
+stop_waiter $waiter
+
+reset; load OVER; waiting_run $other --check "PASS='two $secret' vitest"; within 10 '[ "$(checktickets)" = 1 ]'
+check "a check is told the kind and session of the one waiting ahead of it" "$(told --check true)" \
+  "heavy-run: waiting. An earlier check goes first: test run (vitest) of engineer: queue
+heavy-run: gave up waiting. An earlier check goes first: test run (vitest) of engineer: queue"
+stop_waiter $waiter
+
+reset; rm -f "$t/started"; waiting_run $other "PASS='two $secret'; touch $t/started; sleep 8; : make"; within 10 '[ -e "$t/started" ]'
+check "a run is told the kind and session of the one in the slot" "$(told true)" \
+  "heavy-run: waiting. WAIT: another heavy run holds the slot; running now: install run (make) of engineer: queue
+heavy-run: gave up waiting. WAIT: another heavy run holds the slot; running now: install run (make) of engineer: queue"
+check "show gives the kind and session of the run in the slot" "$(queue .running.what)" '"install run (make) of engineer: queue"'
+stop_waiter $waiter
+
+reset; rm -f "$t/started"; waiting_run $other --check "PASS='two $secret'; touch $t/started; sleep 8; : vitest"; within 10 '[ -e "$t/started" ]'
+check "a check is told the kind and session of the one that just started" "$(told --check true)" \
+  "heavy-run: waiting. An earlier check goes first: test run (vitest) of engineer: queue
+heavy-run: gave up waiting. An earlier check goes first: test run (vitest) of engineer: queue"
+stop_waiter $waiter
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

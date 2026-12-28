@@ -16,6 +16,10 @@ it is: phone-run.sh routes its command through routed() itself once the phone is
 command the shell runs counts, found the way kill-ask.py finds one, so the same words inside a quoted argument (a commit
 message, a sed replacement) do not.
 
+A command bound for heavy-run.sh or phone-run.sh with a secret written out in it is refused, since `ps` shows its text to
+every session for as long as it waits and runs (refusal). So is a call wrapped by hand in double quotes whose secret the shell
+fills in first. A made-up value passes.
+
 Fails open: any exception exits 0 with no decision.
 """
 import json
@@ -26,7 +30,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from shell_words import (ASSIGNMENT, KEYWORDS, RUNNERS, SHELLS, blank_quotes, command_index, commands,  # noqa: E402
-                         expanded, inline_code)
+                         expanded, inline_code, ssh_remote)
 
 WRAPPER = "~/.claude/skills/team-system/scripts/heavy-run.sh"
 CHECK = "--check"
@@ -82,6 +86,29 @@ RUN_CALL = re.compile(r"""(?:\b(?:run|call|check_call|check_output|getoutput|get
 TOOL_WORD = re.compile(r"(?<![\w.-])(?:%s)(?![\w.-])" % "|".join(map(re.escape, sorted(CHECK_TOOLS | {"node"}))))
 PHONE_RUN = re.compile(r"phone-run\.sh")
 MAX_SCRIPT_BYTES = 200_000
+
+# A value as a line writes it, in quotes, in the '\'' or '"'"' a quote inside single quotes takes, or bare.
+VALUE = r"""(?P<quote>'\\''|'"'"'|\\?["'])(?P<quoted>.{0,4000}?)(?P=quote)|(?P<bare>[^\s;&|()<>"'`]{1,400})"""
+# NAME=value, --name=value, --name value or an X-Name: value header, each looked for inside the value of the one before too,
+# such as --env NAME=value; a bearer token; and the password in a URL or in curl's -u user:password.
+NAMED = re.compile(r"(?<![\w$-])(?=(?P<name>--[A-Za-z][\w-]{0,60}[= ]|[A-Za-z_][\w-]{0,60}=|X-[\w-]{1,60}: ?)(?:%s))" % VALUE)
+UNNAMED = (re.compile(r"\b(?P<name>Bearer )(?P<bare>[\w.~+/-]{1,4000})"),
+           re.compile(r"(?P<name>\b[a-z][a-z0-9+.-]{0,20}://)[^\s:/@\"']{0,80}:(?P<bare>[^\s@/\"']+)@"),
+           re.compile(r"(?<!\S)(?P<name>-u |--user[= ])[\"']?[^\s:\"']{1,80}:(?P<bare>[^\s\"']+)"))
+SECRET_NAME = re.compile(r"(?:password|passwd|passphrase|secret|token|api[_-]?key|(?<!cache)[_-]key"
+                         r"|(?:^|[_-])(?:pass|pw|pat)|[_-]pwd|^bw_session)[_-]?\d*$", re.I)
+MADE_UP = re.compile(r"(?<![A-Za-z])(?i:test|fake|dummy|example|sample|placeholder|mock|stub|made|not|local|dev|e2e|demo|seed|change)(?![a-z])")
+# A value the shell works out: $X, $(...) or `...`, also with the $ escaped for an inner shell. A \$ further in is a plain $.
+WORKED_OUT = re.compile(r"^\\*[$`]|(?<!\\)[$`]|\$[({]")
+QUEUE_CALL = re.compile(r"(?:heavy|phone)-run\.sh(?!\S)")
+# Docker's -u takes a user and a group id in the form of curl's user and password.
+FILLED_IN = re.compile(r"(?:(?<!\S)(?:-u |--user[= ])(?:\\?[\"'])?[^\s:\"']{1,80}:(?!\$\{?GID\b)"
+                       r"|(?<![\w$-])(?P<name>--[A-Za-z][\w-]{0,60}[= ]|[A-Za-z_][\w-]{0,60}=|X-[\w-]{1,60}: ?)"
+                       r"|\bBearer |://[^\s:/@\"']{0,80}:)(?:\\?[\"'])?[$`]")
+# A path with no leading / and a name in code: reports/2026/File-1.pdf, reports/2026/summary, config.auth.token, order_id,
+# userPassword. A random key can hold a / too, so a path with no file type is words and numbers only.
+PLAIN_NAME = re.compile(r"(?:[\w.-]+/)+[\w-]+\.[a-z]{2,4}|(?:(?:[a-z_-]+|\d+)/)+[a-z_-]+|[A-Za-z_]+(?:\.[A-Za-z_]+)+"
+                        r"|(?=.{1,30}$)(?:[a-z]+(?:_[a-z]+)+|[a-z]{3,}(?:[A-Z][a-z]+)+)")
 
 
 def expo_build(plain):
@@ -457,13 +484,87 @@ def routed(command, cwd):
     return "".join(out)
 
 
+def looks_real(value):
+    """Whether a value written out is a secret rather than made up for a test: long, and of two kinds of character or longer
+    still, with no word such as test or local in it. A path is none, and neither is a name in code."""
+    value = value.strip("\\'\"")
+    if (len(value) < 8 or value.startswith(("/", "~", "./", "../")) or PLAIN_NAME.fullmatch(value)
+            or len(value) < 40 and MADE_UP.search(value)):
+        return False
+    return len(value) > 19 or sum(bool(re.search(k, value)) for k in ("[a-z]", "[A-Z]", "[0-9]", "[^a-zA-Z0-9]")) > 1
+
+
+def written_secret(command):
+    """The name of the first secret written out in the command, or None."""
+    unquoted = blank_quotes(command)[0]
+    for pattern in (NAMED, *UNNAMED):
+        for found in pattern.finditer(command):
+            parts = found.groupdict()
+            name, value = parts["name"].strip(" =-:"), parts.get("quoted") or parts["bare"] or ""
+            # Only in single quotes of the line's own, not in ones inside double quotes, is a $ a plain $.
+            plain = parts.get("quote") == "'" and unquoted[found.start("quote")] == " "
+            if not plain and WORKED_OUT.search(value):
+                continue
+            if (pattern is not NAMED or SECRET_NAME.search(name)) and looks_real(value):
+                return name
+    return None
+
+
+def filled_in_secret(command):
+    """The name of the first secret that the line's own shell puts in the text of a heavy-run.sh or phone-run.sh call before
+    the call starts, since the call's command is not in single quotes, or None."""
+    masked, unquoted = blank_quotes(command, blank_double=True)[0], blank_quotes(command)[0]
+    for call in QUEUE_CALL.finditer(command):
+        stop = next((m.start() for m in SEPARATOR.finditer(masked, call.end())), len(command))
+        for found in FILLED_IN.finditer(unquoted, call.end(), stop):
+            name = (found.group("name") or "").strip(" =-:")
+            if not name or SECRET_NAME.search(name):
+                return name or "a password or token"
+    return None
+
+
+def over_ssh(command):
+    """The command each ssh call in the line runs on the other Mac."""
+    for words in expanded(command):
+        j = command_word(words)
+        if j < len(words) and os.path.basename(words[j]) == "ssh":
+            yield " ".join(ssh_remote(words[j + 1:]))
+
+
+def in_line(command, cwd):
+    """Whether the command calls heavy-run.sh or phone-run.sh itself."""
+    return next(handed(command), None) is not None or checks(command, cwd) == PHONE
+
+
+def refusal(command, new, cwd):
+    """Why a command that waits in line is refused, when `ps` would show a secret in its text, or None."""
+    remote = list(over_ssh(command))
+    written = written_secret(command)
+    filled = next(filter(None, map(filled_in_secret, [command, *remote])), None)
+    if not (written or filled) or (new == command and not any(in_line(c, cwd) for c in [command, *remote])):
+        return None
+    shown = "~/.claude/hooks/heavy-gate.py: this command waits its turn on the Mac, and `ps` shows its text to every session until it ends. "
+    if written:
+        return shown + ("The value after %s looks like a secret written out in it. Have the command read it instead, such as "
+                        "NAME=$(bw get password <item id>), or NAME=$(cat <file>) from your scratchpad, and give a tool that takes "
+                        "it as an option the variable's name alone (docker run -e NAME). A made-up value passes with test or "
+                        "fake in it as a word of its own, such as test-Pass-1." % written)
+    return shown + ("Your shell puts the value of %s into that text before the call starts. Put the call's whole command in single "
+                    "quotes, so that it reads the value itself, and export a variable it needs first." % filled)
+
+
 def main():
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
         return
     tool_input = data.get("tool_input") or {}
-    command = tool_input.get("command", "")
-    new = routed(command, data.get("cwd") or os.getcwd())
+    command, cwd = tool_input.get("command", ""), data.get("cwd") or os.getcwd()
+    new = routed(command, cwd)
+    reason = refusal(command, new, cwd)
+    if reason:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                 "permissionDecisionReason": reason}}))
+        return
     if new == command:
         return
     print(json.dumps({"hookSpecificOutput": {
