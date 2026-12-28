@@ -7,8 +7,6 @@ description: >-
   after. Use for any bug report, failed run, wrong behaviour or broken flow, for every bug, gap or broken thing found
   during other work, on "fix this bug", "this is broken", "fix #N", and "/bug-fix".
 ---
-Version 2026-12-18.
-
 The repository's own layer (its README and AGENTS.md) names the integration branch, the local stack,
 the checks and the way a pull request gets in. Where this skill says `develop`, read the integration branch that layer
 names. Where they differ, the repository wins.
@@ -100,8 +98,8 @@ this skill.
 
 Open it into `develop` as the repository says, naming the issue it ships, with auto-merge on where the repository uses it. The description holds what was
 wrong and why, the fix, the regression test and its mutation, and the before and after, embedded with the
-`github-images` skill, with no real person's data. Answer every review thread, fixing the code where the reviewer is right,
-until it merges. The issue closes when the release that carries it reaches production, through its
+`github-images` skill, with no real person's data. Answer every point of a review in one push, fixing the code where the
+reviewer is right, until it merges. The issue closes when the release that carries it reaches production, through its
 `Closes #<issue>`.
 
 ## Report
