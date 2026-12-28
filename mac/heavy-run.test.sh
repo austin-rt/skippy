@@ -158,6 +158,12 @@ reset; check "a simulator that comes up after the slot went to another run is no
   "$(holds "expo run:ios --device \"\$IOS_DEVICE\"; $gone" "simulator SIM-B")" ""
 reset; check "and one the command names is" "$(holds "xcrun simctl boot SIM-A; $gone" "${two[@]}")" "simulator SIM-A "
 
+# The Mac's own process list, less every Maestro, Appium or xcodebuild that is not a stand-in of this file: a real one of
+# another session's keeps the devices below up.
+mkdir -p "$t/down"
+printf '#!/bin/bash\ncase "$*" in *command=*) /bin/ps "$@" | awk '"'"'!/[Mm]aestro|[Aa]ppium|xcodebuild/ || /HEAVYTEST-%s/'"'"' ;; *) exec /bin/ps "$@" ;; esac\n' $$ |
+  tee "$t/names/ps" > "$t/down/ps"; chmod +x "$t/names/ps" "$t/down/ps"
+
 # What a down reaches. Session $$ asks, and $other holds what $1 says while both simulators and the stack are up.
 downs() {
   reset; mkdir -p "$t/held"; printf '%s\n' "simulator SIM-A" "simulator SIM-B" "emulator emulator-5554" "emulator emulator-55540" app > "$t/stacks"
@@ -183,6 +189,7 @@ check "a simulator another session held that is down by now holds nothing up" \
 check "a session's own emulator goes down while another session holds one" "$(downs "emulator emulator-55540" "adb -s emulator-5554 emu kill")" 0
 check "one another session holds stays up" "$(downs "emulator emulator-5554" "adb -s emulator-5554 emu kill")" 4
 check "an emu kill that names no emulator is refused then" "$(downs "emulator emulator-5554" "adb emu kill")" 4
+check "one named inside quotes stays up too" "$(downs "emulator emulator-5554" "bash -c 'adb -s emulator-5554 emu kill'")" 4
 check "so is one that only the shell can name" "$(downs "emulator emulator-5554" "adb -s \$(adb devices | awk '/emulator/{print \$1}') emu kill")" 4
 check "a refused down says whose it is and how to name one's own" "$(downs app true >/dev/null; echo "simulator SIM-A" > "$t/held/$other"
   PATH="$t/names:$PATH" HEAVY_SESSION=$$ bash "$here/heavy-run.sh" ": xcrun simctl shutdown SIM-A")" \
@@ -192,14 +199,14 @@ check "a refused down says whose it is and how to name one's own" "$(downs app t
 # unless it carries the same session id.
 used() { # the run's session id, the asking session's pid, the run's words
   reset; echo "simulator SIM-B" > "$t/stacks"
-  IOS_DEVICE=${4-SIM-B} CLAUDE_CODE_SESSION_ID=$1 node -e 'setTimeout(() => {}, 300000)' -- "${3:-}" & user=$!
+  IOS_DEVICE=${4-SIM-B} CLAUDE_CODE_SESSION_ID=$1 node -e 'setTimeout(() => {}, 300000)' -- "${3:-}" HEAVYTEST-$$ & user=$!
   until ps -p $user -o comm= | grep -q node; do sleep 0.1; done
   CLAUDE_CODE_SESSION_ID=asking PATH="$t/names:$PATH" run "$2" ": xcrun simctl shutdown SIM-B"; kill $user
 }
 check "a simulator on no record stays up while another session's run uses it" "$(used theirs $other)" 4
 check "and goes down when a run the session left behind uses it" "$(used asking $other)" 0
 check "and when a run under the session uses it" "$(used theirs $$)" 0
-perl -e 'sleep 300' -- "/x/CoreSimulator/Devices/SIM-B/data/Containers/Bundle/Application/G/maestro-driver-iosUITests-Runner.app/maestro-driver-iosUITests-Runner" & runner=$!
+perl -e 'sleep 300' -- "/x/CoreSimulator/Devices/SIM-B/data/Containers/Bundle/Application/G/maestro-driver-iosUITests-Runner.app/maestro-driver-iosUITests-Runner" HEAVYTEST-$$ & runner=$!
 check "a simulator with a test runner on it stays up while another session's Maestro runs" "$(used theirs $other maestro.cli.AppKt none)" 4
 check "and goes down when that Maestro is the session's own" "$(used asking $other maestro.cli.AppKt none)" 0
 kill $runner
@@ -249,7 +256,6 @@ reset; rm -rf "$t/held.since"; hold $$ "simulator A" 100; hold $other "simulator
 check "the oldest holder runs on a full Mac" "$(run $$ "true")" 0
 
 # Stand-ins for taking a device down: each removes the device from the list of running stacks.
-mkdir -p "$t/down"
 printf '#!/bin/bash\n[ "$1 $2" = "simctl shutdown" ] && grep -vxF "simulator $3" "$HEAVY_STACKS" > "$HEAVY_STACKS.tmp"; mv "$HEAVY_STACKS.tmp" "$HEAVY_STACKS"\n' > "$t/down/xcrun"
 printf '#!/bin/bash\n[ "$3 $4" = "emu kill" ] && grep -vxF "emulator $2" "$HEAVY_STACKS" > "$HEAVY_STACKS.tmp"; mv "$HEAVY_STACKS.tmp" "$HEAVY_STACKS"\n' > "$t/down/adb"
 chmod +x "$t/down/xcrun" "$t/down/adb"
@@ -269,8 +275,7 @@ mkdir -p "$t/lock"; echo $third > "$t/lock/run"
 check "a device taken down is cleared from its session's record while the waiter still waits on the lock" \
   "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C")$([ -e "$t/held/$other" ] && echo kept || echo cleared)" 3cleared
 
-# A run on a device, found through the real process list: ids no real device has, so only a run on every simulator, such
-# as an xcodebuild aimed at one by name, matches them.
+# A run on a device, found through the process list: ids no real device has, so no real run matches them.
 # A flow run is node (Playwright), and the stand-in is too: ps shows no environment for some of the system's own
 # programs, such as sleep and bash.
 sim=HEAVYTEST-$$-SIM; sim2=HEAVYTEST-$$-SIM2
@@ -309,7 +314,7 @@ check "a UI-test runner inside the simulator keeps it up, as Maestro's driver wi
 kill $user
 
 reset; hold $other "simulator $sim" 100; past $sim 100
-(exec -a xcodebuild perl -e 'sleep 300' -- test -destination 'platform=iOS Simulator,name=iPhone 17') & user=$!
+(exec -a xcodebuild perl -e 'sleep 300' -- test -destination 'platform=iOS Simulator,name=iPhone 17' HEAVYTEST-$$) & user=$!
 check "an xcodebuild aimed at a simulator by name keeps it up" "$(PATH="$t/down:$PATH" run $$ ": xcrun simctl boot C") $(up $sim)" "3 1"
 kill $user
 

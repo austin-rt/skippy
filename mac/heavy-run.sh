@@ -403,7 +403,7 @@ fi
 compose_call='(docker[[:space:]]+compose|docker-compose)([[:space:]]|$)'
 kind=plain
 if [[ "$cmd" =~ $compose_call ]]; then
-  [[ "$cmd" =~ [[:space:]](down|stop|kill)([[:space:]]|$) ]] && kind=down
+  [[ "$cmd" =~ [[:space:]](down|stop|kill)([^[:alnum:]_.-]|$) ]] && kind=down
 fi
 simctl='xcrun[[:space:]]+simctl[[:space:]]+'
 if [[ "$cmd" =~ ${simctl}(shutdown|erase|delete)([[:space:]]|$) ]]; then kind=down
@@ -413,7 +413,7 @@ fi
 # until it exits (run_cmd). It is held like a booted simulator, and `adb ... emu kill` takes it down.
 emulator_launch=
 if [[ "$cmd" =~ (^|[[:space:]/])emulator[[:space:]]+(.*[[:space:]])?(-avd[[:space:]]|@) ]]; then kind=up; emulator_launch=1
-elif [[ "$cmd" =~ (^|[[:space:]/])adb[[:space:]].*emu[[:space:]]+kill([[:space:]]|$) ]]; then kind=down
+elif [[ "$cmd" =~ (^|[^[:alnum:]_.-])adb[[:space:]].*emu[[:space:]]+kill([^[:alnum:]_.-]|$) ]]; then kind=down
 fi
 device=
 [[ -n "$emulator_launch" || "$cmd" =~ ${simctl}boot([[:space:]]|$) || "$cmd" =~ expo[[:space:]]+run:(ios|android) ]] && device=1
