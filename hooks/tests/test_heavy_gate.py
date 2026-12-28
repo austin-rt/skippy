@@ -514,6 +514,33 @@ class ScriptsThatBuild(unittest.TestCase):
         folder, _ = script("npm ci\n~/.claude/skills/team-system/scripts/phone-run.sh android 'npx expo run:android'\n")
         self.assertEqual(answer("bash run.sh", folder), {})
 
+    def test_a_build_script_behind_time_limit_started_through_bash(self):
+        folder, _ = script(self.BUILD)
+        command = "bash ~/.claude/skills/team-system/scripts/time-limit.sh 900 bash run.sh"
+        self.assertEqual(reaches(command, folder), through_heavy_run(command))
+
+    def exported(self, folder):
+        os.environ["BUILD_FOLDER"] = folder
+        self.addCleanup(os.environ.pop, "BUILD_FOLDER")
+
+    def test_a_build_script_named_through_an_exported_variable(self):
+        folder, _ = script(self.BUILD)
+        self.exported(folder)
+        self.assertEqual(reaches("bash $BUILD_FOLDER/run.sh"), through_heavy_run("bash $BUILD_FOLDER/run.sh"))
+
+    def test_a_build_script_after_a_cd_to_an_exported_variable(self):
+        folder, _ = script(self.BUILD)
+        self.exported(folder)
+        self.assertEqual(reaches("cd $BUILD_FOLDER && bash run.sh"), "cd $BUILD_FOLDER && " + through_heavy_run("bash run.sh"))
+
+    def test_a_build_script_after_the_shell_s_e_option(self):
+        folder, _ = script(self.BUILD)
+        self.assertEqual(reaches("bash -e run.sh", folder), through_heavy_run("bash -e run.sh"))
+
+    def test_a_build_script_after_a_shell_option_with_a_value(self):
+        folder, _ = script(self.BUILD)
+        self.assertEqual(reaches("bash -eou pipefail run.sh", folder), through_heavy_run("bash -eou pipefail run.sh"))
+
 
 class PhoneRunsStayAsTheyAre(unittest.TestCase):
     def test_a_phone_run(self):

@@ -109,13 +109,14 @@ single() {
   done < <(tr ';&|()' '\n' <<<"$text")
   [ -n "$any" ]
 }
-# What the run is, for its room (budget.sh): the costliest kind its command, or the script it runs, names.
+# What the run is, for its room (budget.sh): the costliest kind its command, or a script it starts, names. The scripts are the
+# ones heavy-gate.py reads to send it here, and a file among its first two words, such as one it sources.
 run_kind() {
   local text=$cmd w f
   read -ra w <<<"$cmd"
-  for f in "${w[@]:0:2}"; do
+  while IFS= read -r f; do
     f=${f%%[;&|]*}; f=${f/#\~/$HOME}; [ -f "$f" ] && grep -Iq . "$f" 2>/dev/null && text+=$'\n'$(head -c 200000 "$f")
-  done
+  done < <(printf '%s\n' "${w[@]:0:2}"; python3 "$(dirname "$0")/../../../hooks/heavy-gate.py" --scripts "$cmd")
   local native='gradlew|xcodebuild|expo[[:space:]]+run:|fastlane|eas[[:space:]]+build'
   local emulator='(^|[[:space:]/])emulator[[:space:]]+(.*[[:space:]])?(-avd[[:space:]]|@)'
   local test='vitest|jest|c8[[:space:]]|node[[:space:]]+--test|(^|[[:space:]:])(test|e2e|coverage)([[:space:]:]|$)'

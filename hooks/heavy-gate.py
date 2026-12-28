@@ -20,6 +20,9 @@ A command bound for heavy-run.sh or phone-run.sh with a secret written out in it
 every session for as long as it waits and runs (refusal). So is a call wrapped by hand in double quotes whose secret the shell
 fills in first. A made-up value passes.
 
+`heavy-gate.py --scripts <command>` prints each script file the command starts, one per line, which heavy-run.sh reads to name
+the run's kind.
+
 Fails open: any exception exits 0 with no decision.
 """
 import json
@@ -70,6 +73,8 @@ CHECK_TOOLS = TEST_RUNNERS | SITE_BUILDERS | PACKAGE_MANAGERS | PACKAGE_RUNNERS 
 # A package manager's options that take the next word as their value, so that word is not its command.
 VALUE_OPTIONS = {"--filter", "-F", "-C", "--dir", "--prefix", "--cwd", "-w", "--workspace"}
 NODE_VALUE_OPTIONS = {"--import", "--require", "-r", "--loader", "--experimental-loader", "--conditions", "-C"}
+# A shell's options that take the next word as their value: -o pipefail, -eou pipefail, +o, -O, --rcfile.
+SHELL_VALUE_OPTION = re.compile(r"[-+][abd-zA-Z]*[oO][abd-zA-Z]*|--rcfile|--init-file")
 INTERPRETER = re.compile(r"(?:bash|sh|zsh|python[\d.]*|node|tsx)")
 # What makes Python or JavaScript code a check: it imports Camoufox or Playwright, or it hands a check command to a call
 # that runs one: subprocess.run("npx vitest run"), spawn("pnpm", ["test"]), execSync(`npm run e2e`), $`pnpm test`. A
@@ -86,6 +91,7 @@ RUN_CALL = re.compile(r"""(?:\b(?:run|call|check_call|check_output|getoutput|get
 TOOL_WORD = re.compile(r"(?<![\w.-])(?:%s)(?![\w.-])" % "|".join(map(re.escape, sorted(CHECK_TOOLS | {"node"}))))
 PHONE_RUN = re.compile(r"phone-run\.sh")
 MAX_SCRIPT_BYTES = 200_000
+scripts_read = []  # each script file script_kind read, for --scripts
 
 # A value as a line writes it, in quotes, in the '\'' or '"'"' a quote inside single quotes takes, or bare.
 VALUE = r"""(?P<quote>'\\''|'"'"'|\\?["'])(?P<quoted>.{0,4000}?)(?P=quote)|(?P<bare>[^\s;&|()<>"'`]{1,400})"""
@@ -286,14 +292,21 @@ def script_kind(name, args, cwd, depth):
     scripts it runs in turn, and `bash -n` only reads its script."""
     if name in SHELLS and "-n" in args:
         return None
-    code, path = inline_code(args), None
+    code, path, value = inline_code(args), None, False
     for arg in args if depth == 0 else ():
-        if arg in ("-c", "-e", "-m", "-", "<<"):  # code, a module or stdin, and the words after it are its arguments
+        if value:
+            value = False
+        elif name in SHELLS and SHELL_VALUE_OPTION.fullmatch(arg):
+            value = True
+        elif name in SHELLS and re.fullmatch(r"[-+][abd-zA-Z]+", arg):  # -e is code to node, and an option to a shell
+            continue
+        elif arg in ("-c", "-e", "-m", "-", "<<"):  # code, a module or stdin, and the words after it are its arguments
             break
-        if not arg.startswith("-"):
-            path = os.path.join(cwd, os.path.expanduser(arg))
+        elif not arg.startswith("-"):
+            path = os.path.join(cwd, os.path.expanduser(os.path.expandvars(arg)))
             break
     if path and os.path.isfile(path):
+        scripts_read.append(path)
         try:
             with open(path, errors="replace") as f:
                 code += "\n" + f.read(MAX_SCRIPT_BYTES)
@@ -338,7 +351,11 @@ def command_word(words):
     j = 0
     while j < len(words) and (words[j] == "!" or words[j] in KEYWORDS or ASSIGNMENT.match(words[j])):
         j += 1
-    while j < len(words) and os.path.basename(words[j]) in RUNNERS:
+    while j < len(words):
+        if os.path.basename(words[j]) in SHELLS and os.path.basename("".join(words[j + 1:j + 2])) == "time-limit.sh":
+            j += 1
+        if os.path.basename(words[j]) not in RUNNERS:
+            break
         j += 1
         while j < len(words) and (RUNNER_ARGUMENT.fullmatch(words[j]) or ASSIGNMENT.match(words[j])):
             j += 1
@@ -348,7 +365,7 @@ def command_word(words):
 def moved(words, cwd):
     """The folder after this command: a cd changes it."""
     if words and words[0] == "cd":
-        return os.path.join(cwd, os.path.expanduser(words[1] if len(words) > 1 else "~"))
+        return os.path.join(cwd, os.path.expanduser(os.path.expandvars(words[1] if len(words) > 1 else "~")))
     return cwd
 
 
@@ -554,6 +571,10 @@ def refusal(command, new, cwd):
 
 
 def main():
+    if sys.argv[1:2] == ["--scripts"]:
+        kind(sys.argv[2], os.getcwd())
+        print("\n".join(scripts_read))
+        return
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
         return

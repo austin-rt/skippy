@@ -658,6 +658,7 @@ for case in "browser:--check : ~/.local/bin/browser-python shots.py" "test:--che
 done
 # The script ends at its first line, so what it names is read and never run.
 printf 'process.exit(0);\nspawn(\n  "xcodebuild",\n  ["test-without-building", "-xctestrun", "x"]);\n' > "$t/proxy.mjs"
+printf 'exit\nnpm ci\n' > "$t/install.sh"
 while IFS='|' read -r want line; do  # kind|command
   reset; HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "$line" >/dev/null 2>&1
   check "its room is a $want's: ${line//$t\//}" "$(cut -d' ' -f2 "$t/budget.log")" "$want"
@@ -684,6 +685,11 @@ test|: npx tsc -p . && : make check
 site|: npx tsc -p . && : npx astro build
 install|: npx tsc -p . && : npm ci
 test|node $t/proxy.mjs off
+native|zsh -l $t/build.sh
+native|KEEP=1 bash $t/build.sh
+native|cd $t && bash build.sh
+native|source $t/build.sh
+install|zsh -l $t/install.sh
 test|: xcodebuild -xctestrun x test-without-building
 native|: xcodebuild build test-without-building -scheme App
 native|: xcodebuild test-without-building build-for-testing
