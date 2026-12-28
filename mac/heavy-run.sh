@@ -164,20 +164,23 @@ limited() {
 }
 # What can stay up once its command ends, into $stacks: running compose projects, booted simulators and emulators, one
 # per line. A probe that runs past its limit fails the read, since a partial list would undercount the devices up. A device
-# start does not ask Docker, which may not answer, and takes the stacks on record as still up, as any run does when Docker
-# answers with an error.
+# start does not ask Docker, which may not answer, and takes the stacks on record as still up. A probe that answers with an
+# error leaves what is on record of its kind as still up too.
 scan() {
   if [ -n "${HEAVY_STACKS:-}" ]; then stacks=$(sort "$HEAVY_STACKS" 2>/dev/null); return; fi
-  local compose sims emus rc=1
+  local compose sims emus rc=1 failed=
   if [ -z "$device" ] || [[ "$cmd" =~ $compose_call ]]; then
     compose=$(limited docker compose ls -q); rc=$?; [ $rc = 124 ] && return 1
   fi
-  [ $rc = 0 ] || compose=$(cat "$held"/* 2>/dev/null | grep -vE '^(simulator|emulator) ' | sort -u)
-  sims=$(limited xcrun simctl list devices booted); [ $? = 124 ] && return 1
-  emus=$(limited adb devices); [ $? = 124 ] && return 1
+  [ $rc = 0 ] || failed='[^ ]*$'
+  sims=$(limited xcrun simctl list devices booted); rc=$?; [ $rc = 124 ] && return 1
+  [ $rc = 0 ] || failed+='|simulator '
+  emus=$(limited adb devices); rc=$?; [ $rc = 124 ] && return 1
+  [ $rc = 0 ] || failed+='|emulator '
   stacks=$({ echo "$compose"
     sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/simulator \1/p' <<<"$sims"
-    awk '$1 ~ /^emulator-[0-9]+$/ {print "emulator " $1}' <<<"$emus"; } | sed '/^$/d' | sort)
+    awk '$1 ~ /^emulator-[0-9]+$/ {print "emulator " $1}' <<<"$emus"
+    [ -z "$failed" ] || cat "$held"/* 2>/dev/null | grep -E "^(${failed#|})"; } | sed '/^$/d' | sort -u)
 }
 # Reads $stacks before a command starts, and ends the run with its command unstarted when a probe hangs.
 scan_or_stop() { scan || { echo "heavy-run: not run. A probe hung, so what is up on this Mac is unknown"; exit 5; }; }
@@ -465,7 +468,8 @@ note_devices() {
 # in their environment, or a path under /CoreSimulator/), the simulator window, the adb server, heavy-run and a Claude session's prompt name it without running on it. Only the program is
 # printed, since a command line can carry a secret. With $3 set to this session's own pids, only another
 # session's processes count: none of those pids, and none that carries this session's id, as what a stopped run left does. A
-# test runner on the device carries no session, so it counts while another session's Maestro, Appium or xcodebuild runs.
+# test runner on the device carries no session, so it counts while another session's Maestro, Appium or xcodebuild runs
+# that names no other device.
 device_user() {
   local env names args found
   env=$(ps -axwwE -o pid=,command= 2>/dev/null); names=$(ps -axo pid=,comm= 2>/dev/null); args=$(ps -axww -o pid=,command= 2>/dev/null)
@@ -476,9 +480,9 @@ device_user() {
     { pid = $1; sub(/^ *[0-9]+ /, ""); split($0, w, " "); n = split(w[1], p, "/"); prog = p[n]; sim = ENVIRON["KIND"] == "simulator" }
     sim && index($0, "/CoreSimulator/Devices/" ENVIRON["DEVICE"] "/") && /-Runner\.app\// && ENVIRON["OWN"] { runner = 1; next }
     own[pid] || prog == "claude" { next }
-    /[Mm]aestro|[Aa]ppium|xcodebuild/ && !/\/CoreSimulator\/|heavy-run\.sh/ { driver = "pid " pid " (" name[pid] ")" }
+    (prog ~ /^(maestro|appium|xcodebuild)$/ || /maestro\.cli\.|^[^ ]*node .*appium/) && !/--(device|udid)[= ]|id=|generic\/platform=/ { driver = "pid " pid " (" name[pid] ")" }
     sim && index($0, "/CoreSimulator/Devices/" ENVIRON["DEVICE"] "/") && /-Runner\.app\// ||
-    sim && prog == "xcodebuild" && /platform=iOS Simulator/ && !/id=/ ||
+    sim && prog == "xcodebuild" && /[^\/]platform=iOS Simulator/ && !/id=/ ||
     named[pid] && !/\/CoreSimulator\/|Simulator\.app\/|DeviceHub\.app\/|heavy-run\.sh|fork-server/ {
       print "pid " pid " (" name[pid] ")"; done = 1; exit }
     END { if (!done && driver && ENVIRON["OWN"] && (runner || !sim)) print (sim ? "" : "driver ") driver }' \
@@ -544,10 +548,18 @@ oldest_holder() {
   done | sort -n | head -1 | cut -d' ' -f2
 }
 # Whether a shutdown in the command reaches the device "$1 $2": it names the device by its id or its name, or, with $loose set,
-# it takes them all or says which only to the shell ($X, xargs).
+# it takes them all or says which only to the shell ($X, xargs). A variable that the command sets once, to a plain word, is
+# that word.
 reaches() {
   local text calls names name longer
-  loose=; text=$(tr -d "\"'\\\\" <<<"$cmd" | sed -E 's/[0-9]*[<>]+&?[[:space:]]*[^][:space:];&|()<>]*//g')
+  loose=; text=$(perl -0pe 'for my $v (/(?:^|[\s;&|(])([A-Za-z_]\w*)=/g) {
+      my @uses = /(?<![\w\$\{])$v(?!\w)/g;
+      next unless @uses == 1 && /(?:^|[\s;&|(])$v=(["\x27]?)([\w.-]+)\1(?=[\s;&|)]|$)/;
+      my $word = $2; s/\$(?:$v(?!\w)|\{$v\})/$word/g }
+    s/(?<![^\s;&|()])(?<!\\\s)\d+(?=[<>])//g' <<<"$cmd" | tr -d "\"'\\\\" |  # the 2 of 2>, not of "iPhone 12">
+    sed -E 's/&?[<>]+&?[[:space:]]*[^][:space:];&|()<>]*//g')
+  local piped="xargs[^;&|]* $([ "$1" = simulator ] && echo simctl || echo 'emu +kill')"
+  grep -qE "$piped" <<<"$text" && { loose=1; return; }
   if [ "$1" = simulator ]; then
     calls=$(grep -oE 'simctl +(shutdown|erase|delete)([^;&|)a-zA-Z][^;&|)]*)?' <<<"$text") || return 1
     names=$(limited xcrun simctl list devices </dev/null | tr -d "\"'\\\\")
@@ -560,7 +572,7 @@ reaches() {
     grep -qiF -e "$2" -e "$name" <<<"$text"
   else
     calls=$(grep -oE 'emu +kill' <<<"$text" | grep -c .); [ "$calls" -gt 0 ] || return 1
-    [ "$(grep -oE -- '-s +emulator-[^ ]+ +emu +kill' <<<"$text" | grep -c .)" = "$calls" ] || { loose=1; return; }
+    [ "$(grep -oE -- '-s +emulator-[0-9]+ +emu +kill' <<<"$text" | grep -c .)" = "$calls" ] || { loose=1; return; }
     grep -qwF -- "$2" <<<"$text"
   fi
 }
@@ -568,7 +580,8 @@ reaches() {
 # record that a run of another session uses, or that the command does not name. A stack is for shims/docker to judge, so one
 # that another session holds counts only where the command goes past the shim, by docker's path or in a login shell.
 others_reached() {
-  local f what kind id user own loose past='(^|[^[:alnum:]_.-])/[^[:space:]]*/docker(-compose)?[[:space:]]|sh[[:space:]]+-[a-z]*l'
+  local f what kind id user own loose past='/docker["'\'']?[[:space:]]+(compose|-)|/docker-compose["'\'']?[[:space:]]+[^[:space:];&|)]'
+  past+='|(^|[^[:alnum:]_.-])(ba|z|da|k)?sh([[:space:]]+-[^[:space:]]+)*[[:space:]]+(-[a-z]*l|--login)'
   for f in "$held"/*; do
     [[ $(basename "$f") =~ ^[0-9]+$ && $(basename "$f") != "$me" ]] || continue
     while read -r what; do

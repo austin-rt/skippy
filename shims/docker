@@ -15,7 +15,7 @@
 # heavy-run.sh's slot, and heavy-queue.sh show lists it with what holds it. A container that stays in the
 # foreground, such as a test's Postgres for hours, gives up the slot too. A call whose heavy run ends while it waits ends too.
 # A compose project belongs to the Claude session that started it, in heavy-run.sh's record of what each session has up. A
-# down, stop or kill of one that another running session holds is refused with exit 4, and any other runs.
+# down, stop, kill or rm of one that another running session holds is refused with exit 4, and any other runs.
 # DOCKER_ROOM_WAIT is for docker-room.test.sh, where 0 gives up a wait at once with exit 3, and so is LOAD_DOCKER_VM (load.sh).
 IMAGE_MB=2048  # web-app's image took 1992 MB, the most of those measured that name no heap limit
 here=$(cd "$(dirname "$0")" && pwd)
@@ -103,27 +103,34 @@ elsewhere() {
     done < "$f"
   done
 }
-# Records the project as this session's, and in no other's, when this call is what brings it up. Looks again each second while
-# the call runs, and once after it: heavy-run.sh takes a project that is not up yet out of the record.
+# Takes the project out of the record $1.
+forget() { grep -qsxF -- "$project" "$1" || return 0; grep -vxF -- "$project" "$1" > "$1.tmp-$$"; mv "$1.tmp-$$" "$1"; }
+# Records the project as this session's, and in no other's, when this call is what brings it up. Of two that start it at once
+# the first holds it, and the other only if it is up with nobody holding it. Looks again each second while the call runs, and
+# once after it: heavy-run.sh takes a project that is not up out of the record, as during a start or a restart.
 hold() {
-  local f up; whose
-  up=$(up) && [ -n "$project" ] && ! grep -qxF -- "$project" <<<"$up" || return
-  mkdir -p "$held" "$held.since"
-  for f in "$held"/*; do
-    [[ ${f##*/} =~ ^[0-9]+$ && ${f##*/} != "$me" ]] && grep -qxF -- "$project" "$f" || continue
-    grep -vxF -- "$project" "$f" > "$f.tmp-$$"; mv "$f.tmp-$$" "$f"
-  done
+  local f up starting=$lock.docker/starting; whose
+  up=$(up) && [ -n "$project" ] || return
+  if grep -qxF -- "$project" <<<"$up"; then grep -qsxF -- "$project" "$held/$me" || return
+  else
+    mkdir -p "$held" "$held.since" "$starting"
+    if ! kill -0 "$(cat "$starting/$project" 2>/dev/null)" 2>/dev/null; then
+      echo $$ > "$starting/$project"
+      for f in "$held"/*; do [[ ${f##*/} =~ ^[0-9]+$ && ${f##*/} != "$me" ]] && forget "$f"; done
+    fi
+  fi
   noted
-  ( (while kill -0 $$; do noted; sleep 1; done; up | grep -qxF -- "$project" && noted) </dev/null >/dev/null 2>&1 &)
+  ( (while kill -0 $$; do noted; sleep 1; done
+    up=$(up) || exit; if grep -qxF -- "$project" <<<"$up"; then noted; else forget "$held/$me"; fi) </dev/null >/dev/null 2>&1 &)
 }
-# Writes the project down for this session, unless one has it: of two that start it at once, the later one holds it.
+# Writes the project down for this session, unless one has it.
 noted() {
   grep -qsxF -- "$project" "$held"/* && return
   [ -s "$held/$me" ] || date +%s > "$held.since/$me"
   echo "$project" >> "$held/$me"
 }
 case $sub in
-  "compose down" | "compose stop" | "compose kill")
+  "compose down" | "compose stop" | "compose kill" | "compose rm")  # rm -s stops them first
     whose; others=$(elsewhere)
     [ -n "$others" ] && { echo "$name: not run. Another session holds ${others//$'\n'/, }, and only it takes it down.$(
       [ -n "$project" ] || echo " Name the project this call is for with -p.")" >&2; exit 4; }

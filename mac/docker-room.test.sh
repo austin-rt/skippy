@@ -8,7 +8,7 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected 
 unset HEAVY_RUN_HELD DOCKER_ROOM_HELD
 export HEAVY_LOCK=$t/lock HEAVY_HELD=$t/held DOCKER_ROOM_WAIT=0 T=$t
 # The real docker's stand-in logs its words, runs on until $t/stop exists for a call that says so, and knows the images in
-# $t/images and the projects that are up in $t/up.
+# $t/images and the projects that are up in $t/up, where a compose start that works adds its own.
 mkdir "$t/bin" "$t/app" "$t/big app" "$t/web"
 # shellcheck disable=SC2016
 echo '#!/bin/bash
@@ -18,7 +18,11 @@ case "$*" in
   "image inspect "*) [ "${0##*/}" = docker ] && grep -qxF "$3" "$T/images"; exit;;
 esac
 echo "${0##*/} $*" >> "$T/ran"
-case "$*" in *long*) until [ -e "$T/stop" ]; do sleep 0.1; done;; esac
+case "$*" in *long*) until [ -e "$T/stop" ] || [ ! -d "$T" ]; do sleep 0.1; done;; esac
+case "${STATUS:-0} $*" in
+  "0 compose -p "*" "[ru]*) echo "$3" >> "$T/up";;
+  "0 compose "[rsu]*) echo shop >> "$T/up";;
+esac
 exit "${STATUS:-0}"' > "$t/bin/docker"
 cp "$t/bin/docker" "$t/bin/docker-compose"; chmod +x "$t/bin"/*
 export PATH=$shims:$t/bin:$PATH
@@ -107,7 +111,10 @@ reset; has $$ shop; check "a session's own stack goes down" "$(down docker compo
 reset; has $other shop; check "a stack another session holds stays up" "$(down docker compose down; cat "$t/err")" \
   "4 0
 docker: not run. Another session holds shop (pid $other), and only it takes it down."
-for verb in stop kill; do reset; has $other shop; check "a $verb of it is refused too" "$(down docker compose $verb)" "4 0"; done
+for verb in stop kill "rm -s"; do
+  # shellcheck disable=SC2086
+  reset; has $other shop; check "a $verb of it is refused too" "$(down docker compose $verb)" "4 0"
+done
 reset; has $other shop; check "and through docker-compose" "$(down docker-compose down -v)" "4 0"
 for flag in "-p blog" "-p Blog" "-pblog" "--project-name blog" "--project-name=blog"; do
   # shellcheck disable=SC2086
@@ -143,7 +150,12 @@ reset; start restart; check "and one a restart starts" "$(holds $$)" "shop "
 reset; going docker compose -p long up -d --no-build; rm "$t/held/$$"; sleep 2.5
 check "a stack taken out of the record before it is up goes back in" "$(holds $$)" "long "
 rm "$t/held/$$"; echo long > "$t/held/$other"; sleep 2.5
-check "but not once another session starts it too" "$(holds $$)/$(holds $other)" "/long "
+check "but not once another session has it" "$(holds $$)/$(holds $other)" "/long "
+reset; has $$ long; going docker compose -p long restart; : > "$t/held/$$"; sleep 2.5
+check "a stack its session restarts goes back in too" "$(holds $$)" "long "
+reset; HEAVY_SESSION=$other going docker compose -p blog up -d --no-build long; STATUS=1 start -p blog up -d; touch "$t/stop"; wait; sleep 1.5
+check "a start that fails beside another session's leaves the stack to that one" "$(holds $$)/$(holds $other)" "/blog "
+reset; STATUS=1 start up -d; sleep 1.5; check "a start that brings nothing up holds nothing" "$(holds $$)" ""
 reset; DOCKER_CONTEXT=runners start up -d; check "a stack of another daemon is held by nobody" "$(holds $$)" ""
 unset HEAVY_SESSION
 

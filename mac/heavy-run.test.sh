@@ -161,7 +161,7 @@ reset; check "and one the command names is" "$(holds "xcrun simctl boot SIM-A; $
 # The Mac's own process list, less every Maestro, Appium or xcodebuild that is not a stand-in of this file: a real one of
 # another session's keeps the devices below up.
 mkdir -p "$t/down"
-printf '#!/bin/bash\ncase "$*" in *command=*) /bin/ps "$@" | awk '"'"'!/[Mm]aestro|[Aa]ppium|xcodebuild/ || /HEAVYTEST-%s/'"'"' ;; *) exec /bin/ps "$@" ;; esac\n' $$ |
+printf '#!/bin/bash\ncase "$*" in "-axww -o pid=,command=") /bin/ps "$@" | awk '"'"'!/[Mm]aestro|[Aa]ppium|xcodebuild/ || /HEAVYTEST-%s/'"'"' ;; *) exec /bin/ps "$@" ;; esac\n' $$ |
   tee "$t/names/ps" > "$t/down/ps"; chmod +x "$t/names/ps" "$t/down/ps"
 
 # What a down reaches. Session $$ asks, and $other holds what $1 says while both simulators and the stack are up.
@@ -179,7 +179,16 @@ check "and by its name" "$(downs "simulator SIM-B" "xcrun simctl shutdown iPhone
 for all in "shutdown all" "erase all" "shutdown booted" 'shutdown $SIM' 'shutdown "$(cat sim)"'; do
   check "a simctl $all is refused while another session holds a simulator" "$(downs "simulator SIM-A" "xcrun simctl $all")" 4
 done
-check "so is one whose ids come from a pipe" "$(downs "simulator SIM-A" "cat sims | xargs xcrun simctl shutdown 2>/dev/null")" 4
+for each in "xargs" "xargs -I% -n1" "xargs -I ID"; do
+  check "so is one whose ids come from a pipe, through $each" "$(downs "simulator SIM-A" "cat sims | $each xcrun simctl shutdown ID 2>/dev/null")" 4
+done
+check "a name right before a redirection is read whole" "$(downs "simulator SIM-A" "xcrun simctl shutdown 'iPhone 16'>/dev/null")" 4
+check "a session's own goes down with its errors sent away" "$(downs "simulator SIM-A" "xcrun simctl shutdown SIM-B 2>/dev/null")" 0
+check "a session's own simulator goes down by a variable the command sets" "$(downs "simulator SIM-A" 'ID=SIM-B; xcrun simctl shutdown "$ID"')" 0
+check "another session's stays up by one" "$(downs "simulator SIM-A" 'ID="SIM-A"; xcrun simctl shutdown ${ID}')" 4
+check "a variable set more than once is only the shell's to know" \
+  "$(downs "simulator SIM-A" 'ID=SIM-B; xcrun simctl shutdown $ID; for ID in $(cat sims); do xcrun simctl shutdown $ID; done')" 4
+check "so is one set to more than a plain word" "$(downs "simulator SIM-A" 'ID="iPhone 16"; xcrun simctl shutdown "$ID"')" 4
 check "a simctl delete unavailable takes down nothing that is up" "$(downs "simulator SIM-A" "xcrun simctl delete unavailable")" 0
 check "a simctl shutdown all is refused while a simulator up is on no record" "$(downs app "xcrun simctl shutdown all")" 4
 check "and runs when every one up is the session's own" "$(mine=$'simulator SIM-A\nsimulator SIM-B' downs app "xcrun simctl shutdown all")" 0
@@ -189,6 +198,8 @@ check "a simulator another session held that is down by now holds nothing up" \
 check "a session's own emulator goes down while another session holds one" "$(downs "emulator emulator-55540" "adb -s emulator-5554 emu kill")" 0
 check "one another session holds stays up" "$(downs "emulator emulator-5554" "adb -s emulator-5554 emu kill")" 4
 check "an emu kill that names no emulator is refused then" "$(downs "emulator emulator-5554" "adb emu kill")" 4
+check "or whose serial is part a variable" "$(downs "emulator emulator-5554" 'for p in 5554 5556; do adb -s emulator-$p emu kill; done')" 4
+check "or comes from a pipe" "$(downs "emulator emulator-5554" 'echo 5554 | xargs -I{} adb -s emulator-{} emu kill')" 4
 check "one named inside quotes stays up too" "$(downs "emulator emulator-5554" "bash -c 'adb -s emulator-5554 emu kill'")" 4
 check "so is one that only the shell can name" "$(downs "emulator emulator-5554" "adb -s \$(adb devices | awk '/emulator/{print \$1}') emu kill")" 4
 check "a refused down says whose it is and how to name one's own" "$(downs app true >/dev/null; echo "simulator SIM-A" > "$t/held/$other"
@@ -209,8 +220,14 @@ check "and when a run under the session uses it" "$(used theirs $$)" 0
 perl -e 'sleep 300' -- "/x/CoreSimulator/Devices/SIM-B/data/Containers/Bundle/Application/G/maestro-driver-iosUITests-Runner.app/maestro-driver-iosUITests-Runner" HEAVYTEST-$$ & runner=$!
 check "a simulator with a test runner on it stays up while another session's Maestro runs" "$(used theirs $other maestro.cli.AppKt none)" 4
 check "and goes down when that Maestro is the session's own" "$(used asking $other maestro.cli.AppKt none)" 0
+check "and when that Maestro names another device" "$(used theirs $other "maestro.cli.AppKt --device emulator-5554" none)" 0
+check "and when what another session runs only names Maestro's folder" "$(used theirs $other ".maestro/login.yaml" none)" 0
 kill $runner
 check "and while another session's Maestro runs on another device" "$(used theirs $other maestro.cli.AppKt none)" 0
+reset; echo "simulator SIM-B" > "$t/stacks"
+(exec -a xcodebuild perl -e 'sleep 300' -- build -destination 'generic/platform=iOS Simulator' HEAVYTEST-$$) & user=$!
+check "and while another session builds for no simulator in particular" "$(PATH="$t/names:$PATH" run $other ": xcrun simctl shutdown SIM-B")" 0
+kill $user
 
 # Stacks go through shims/docker, whose own cases are in docker-room.test.sh.
 mkdir -p "$t/stack"; printf '#!/bin/bash\ncase "$*" in *" ls -q") cat "$HEAVY_STACKS";; esac\n' > "$t/stack/docker"; chmod +x "$t/stack/docker"
@@ -220,12 +237,19 @@ check "and while another session holds another stack" "$(stack_down app mine)" 0
 check "a stack another session holds stays up" "$(stack_down app app)" 4
 past() { reset; mkdir -p "$t/held"; echo app > "$t/stacks"; echo "$1" > "$t/held/$other"; run $$ ": $2"; }
 check "and when the command goes past the shim by docker's path" "$(past app "/usr/local/bin/docker compose -p app down")" 4
+check "or by a path the shell knows" "$(past app 'D=/usr/local/bin; "$D"/docker compose -p app down')" 4
 check "or in a login shell" "$(past app "bash -lc 'docker compose -p app down'")" 4
+check "or in one by its long option" "$(past app "bash --login -c 'docker compose -p app down'")" 4
+check "a folder named docker is not docker's path" "$(past app "cd /x/docker && docker compose -p mine down")" 0
+check "nor is ssh -l a login shell here" "$(past app "ssh -l deploy box docker compose -p mine down")" 0
 check "which runs while another session holds no stack" "$(past "simulator SIM-A" "bash -lc 'docker compose -p app down'")" 0
-reset; mkdir -p "$t/held" "$t/deaf"; echo app > "$t/held/$other"
-printf '#!/bin/bash\nexit 1\n' > "$t/deaf/docker"; printf '#!/bin/bash\n' | tee "$t/deaf/xcrun" > "$t/deaf/adb"; chmod +x "$t/deaf/"*
-check "a stack stays on record when docker answers with an error" \
-  "$(HEAVY_STACKS='' HOME="$t/home" PATH="$t/deaf:$PATH" run $$ true; cat "$t/held/$other")" "0app"
+up='app
+emulator emulator-5554
+simulator SIM-A'
+reset; mkdir -p "$t/held" "$t/deaf"; echo "$up" > "$t/held/$other"
+printf '#!/bin/bash\nexit 1\n' | tee "$t/deaf/xcrun" "$t/deaf/adb" > "$t/deaf/docker"; chmod +x "$t/deaf/"*
+check "what is up stays on record when the probes answer with an error" \
+  "$(HEAVY_STACKS='' HOME="$t/home" PATH="$t/deaf:$PATH" run $$ true; cat "$t/held/$other")" "0$up"
 reset; printf '#!/bin/bash\ndocker compose -p app up -d; echo app >> "$HEAVY_STACKS"\n' > "$t/up.sh"
 check "a stack a script starts is held by the session that ran it" "$(PATH="$t/stack:$PATH" run $$ "bash $t/up.sh"; cat "$t/held/$$")" "0app"
 reset; mkdir -p "$t/held" "$t/held.since"; echo gone > "$t/held/$$"; echo 100 > "$t/held.since/$$"; load FULL
