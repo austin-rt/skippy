@@ -140,6 +140,9 @@ vm 1536; n=0; until [ "$(ran)" = 1 ] || [ $((n += 1)) = 100 ]; do sleep 0.1; don
 check "a call goes past an earlier one that needs more" "$(cat "$t/ran")" "docker run second"
 kill "$first"; wait "$first" 2>/dev/null
 check "a call that is ended while it waits leaves no ticket and starts nothing" "$(ls "$t/lock.docker/waiting" | wc -l | tr -d ' ') $(ran)" "0 1"
+reset; vm 0; sleep 100 & run=$!
+HEAVY_RUN_HELD=$run waiting docker run x; kill "$run"; wait "$run" 2>/dev/null; vm 8000; wait "$waiter"
+check "a call that waits ends with the run it is part of, and starts nothing" "$? $(ls "$t/lock.docker/waiting" | wc -l | tr -d ' ') $(ran)" "143 0 0"
 reset; vm 0; waiting docker run first
 check "a build that needs more than the VM has in all fails at once behind a call that waits" \
   "$(call docker build --build-arg NODE_OPTIONS=--max-old-space-size=8192 app; cut -d. -f1 "$t/err")" "3docker: not run"

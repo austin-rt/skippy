@@ -13,7 +13,7 @@
 # A restart needs nothing, since it gives back what it takes. A call that needs more than the VM has in all fails with exit 3.
 # Calls go in the order they came, except that one goes past any that need more than it does. One that waits gives up
 # heavy-run.sh's slot, and heavy-queue.sh show lists it with what holds it. A container that stays in the
-# foreground, such as a test's Postgres for hours, gives up the slot too.
+# foreground, such as a test's Postgres for hours, gives up the slot too. A call whose heavy run ends while it waits ends too.
 # DOCKER_ROOM_WAIT is for docker-room.test.sh, where 0 gives up a wait at once with exit 3, and so is LOAD_DOCKER_VM (load.sh).
 IMAGE_MB=2048  # web-app's image took 1992 MB, the most of those measured that name no heap limit
 here=$(cd "$(dirname "$0")" && pwd)
@@ -213,4 +213,6 @@ while :; do
   [ $((i % 30)) = 0 ] && echo "docker: waiting. $holds" >&2
   [ "$wait_s" = 0 ] && exit 3
   i=$((i + 1)); sleep "$wait_s"
+  # A kill of heavy-run.sh alone leaves the call it started, which would start its container for nobody once there is room.
+  [ -z "${HEAVY_RUN_HELD:-}" ] || kill -0 "$HEAVY_RUN_HELD" 2>/dev/null || { echo "docker: not run. The heavy run it is part of has ended" >&2; exit 143; }
 done
