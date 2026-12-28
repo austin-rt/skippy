@@ -55,8 +55,9 @@ release cannot pass without it.
 
 - A pre-existing issue that blocks is fixed in place, in the item in flight: steps 6 to 10.
 - A bug someone asked to have fixed ("fix #N", a report handed over to fix) is fixed now: steps 6 to 10.
-- Either one, in code the item in flight already changes, is fixed on that item's branch and in its pull request, with
-  its own `Ships` line. Any other gets its own pull request against its ticket.
+- Either one, in the repository of the item in flight, is fixed on that item's branch and in its pull request, with its
+  own line naming the ticket. It gets its own pull request against its ticket when one has to ship without the other, or when that
+  pull request is approved already.
 - Everything else goes to the backlog. The skill stops once its ticket is filed or
   commented on.
 
@@ -68,8 +69,8 @@ No question and no push.
 
 From the latest `develop`, in a worktree when other sessions share the checkout:
 `fix/<issue number>-<short description>`, the description a few words in kebab-case naming the bug, such as
-`fix/12-address-country`. Bugs in the same screens, flows or files share one branch and one pull request, each with its
-own regression test and `Ships` line.
+`fix/12-address-country`. Bugs you fix in one repository share one branch and one pull request, each with its own
+regression test and ticket, unless one has to ship without the others.
 
 ## 7. The regression test, failing first
 
