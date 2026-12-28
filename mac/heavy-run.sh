@@ -403,10 +403,11 @@ if [ -n "$check" ]; then
   done
 fi
 
-compose_call='(docker[[:space:]]+compose|docker-compose)([[:space:]]|$)'
+compose_call='(docker["'\'']?([[:space:]]+-[^[:space:]]+([[:space:]]+[^[:space:]-][^[:space:]]*)?)*[[:space:]]+compose|docker-compose["'\'']?)([[:space:]]|$)'
+compose_rm='compose["'\'']?[[:space:]]([^;&|]*[[:space:]])?rm[[:space:]]'
 kind=plain
 if [[ "$cmd" =~ $compose_call ]]; then
-  [[ "$cmd" =~ [[:space:]](down|stop|kill)([^[:alnum:]_.-]|$) ]] && kind=down
+  [[ "$cmd" =~ [[:space:]](down|stop|kill)([^[:alnum:]_.-]|$) || "$cmd" =~ $compose_rm ]] && kind=down
 fi
 simctl='xcrun[[:space:]]+simctl[[:space:]]+'
 if [[ "$cmd" =~ ${simctl}(shutdown|erase|delete)([[:space:]]|$) ]]; then kind=down
@@ -416,7 +417,7 @@ fi
 # until it exits (run_cmd). It is held like a booted simulator, and `adb ... emu kill` takes it down.
 emulator_launch=
 if [[ "$cmd" =~ (^|[[:space:]/])emulator[[:space:]]+(.*[[:space:]])?(-avd[[:space:]]|@) ]]; then kind=up; emulator_launch=1
-elif [[ "$cmd" =~ (^|[^[:alnum:]_.-])adb[[:space:]].*emu[[:space:]]+kill([^[:alnum:]_.-]|$) ]]; then kind=down
+elif [[ "$cmd" =~ (^|[^[:alnum:]_.-])adb[\"\']?[[:space:]].*emu[[:space:]]+kill([^[:alnum:]_.-]|$) ]]; then kind=down
 fi
 device=
 [[ -n "$emulator_launch" || "$cmd" =~ ${simctl}boot([[:space:]]|$) || "$cmd" =~ expo[[:space:]]+run:(ios|android) ]] && device=1
@@ -558,8 +559,8 @@ reaches() {
       my $word = $2; s/\$(?:$v(?!\w)|\{$v\})/$word/g }
     s/(?<![^\s;&|()])(?<!\\\s)\d+(?=[<>])//g' <<<"$cmd" | tr -d "\"'\\\\" |  # the 2 of 2>, not of "iPhone 12">
     sed -E 's/&?[<>]+&?[[:space:]]*[^][:space:];&|()<>]*//g')
-  local piped="xargs[^;&|]* $([ "$1" = simulator ] && echo simctl || echo 'emu +kill')"
-  grep -qE "$piped" <<<"$text" && { loose=1; return; }
+  local piped="xargs .*$([ "$1" = simulator ] && echo simctl || echo 'emu +kill')"
+  tr '\n' ' ' <<<"$text" | grep -qE "$piped" && { loose=1; return; }
   if [ "$1" = simulator ]; then
     calls=$(grep -oE 'simctl +(shutdown|erase|delete)([^;&|)a-zA-Z][^;&|)]*)?' <<<"$text") || return 1
     names=$(limited xcrun simctl list devices </dev/null | tr -d "\"'\\\\")
@@ -581,7 +582,7 @@ reaches() {
 # that another session holds counts only where the command goes past the shim, by docker's path or in a login shell.
 others_reached() {
   local f what kind id user own loose past='/docker["'\'']?[[:space:]]+(compose|-)|/docker-compose["'\'']?[[:space:]]+[^[:space:];&|)]'
-  past+='|(^|[^[:alnum:]_.-])(ba|z|da|k)?sh([[:space:]]+-[^[:space:]]+)*[[:space:]]+(-[a-z]*l|--login)'
+  past+='|(^|[^[:alnum:]_.-])(ba|z|da|k)?sh([[:space:]]+(-[a-z]*o[[:space:]]+[a-z]+|-[^[:space:]]+))*[[:space:]]+(-[a-z]*l|--login)'
   for f in "$held"/*; do
     [[ $(basename "$f") =~ ^[0-9]+$ && $(basename "$f") != "$me" ]] || continue
     while read -r what; do

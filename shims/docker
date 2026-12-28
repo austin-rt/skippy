@@ -121,6 +121,7 @@ hold() {
   fi
   noted
   ( (while kill -0 $$; do noted; sleep 1; done
+    [ "$(cat "$starting/$project")" = $$ ] && rm "$starting/$project"
     up=$(up) || exit; if grep -qxF -- "$project" <<<"$up"; then noted; else forget "$held/$me"; fi) </dev/null >/dev/null 2>&1 &)
 }
 # Writes the project down for this session, unless one has it.

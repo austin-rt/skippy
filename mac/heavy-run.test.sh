@@ -182,6 +182,8 @@ done
 for each in "xargs" "xargs -I% -n1" "xargs -I ID"; do
   check "so is one whose ids come from a pipe, through $each" "$(downs "simulator SIM-A" "cat sims | $each xcrun simctl shutdown ID 2>/dev/null")" 4
 done
+check "and through a shell that xargs starts" "$(downs "simulator SIM-A" "cat sims | xargs -I% \\
+  sh -c 'echo %; xcrun simctl shutdown %'")" 4
 check "a name right before a redirection is read whole" "$(downs "simulator SIM-A" "xcrun simctl shutdown 'iPhone 16'>/dev/null")" 4
 check "a session's own goes down with its errors sent away" "$(downs "simulator SIM-A" "xcrun simctl shutdown SIM-B 2>/dev/null")" 0
 check "a session's own simulator goes down by a variable the command sets" "$(downs "simulator SIM-A" 'ID=SIM-B; xcrun simctl shutdown "$ID"')" 0
@@ -200,6 +202,7 @@ check "one another session holds stays up" "$(downs "emulator emulator-5554" "ad
 check "an emu kill that names no emulator is refused then" "$(downs "emulator emulator-5554" "adb emu kill")" 4
 check "or whose serial is part a variable" "$(downs "emulator emulator-5554" 'for p in 5554 5556; do adb -s emulator-$p emu kill; done')" 4
 check "or comes from a pipe" "$(downs "emulator emulator-5554" 'echo 5554 | xargs -I{} adb -s emulator-{} emu kill')" 4
+check "one stays up when adb's path is quoted" "$(downs "emulator emulator-5554" "'/x/adb' -s emulator-5554 emu kill")" 4
 check "one named inside quotes stays up too" "$(downs "emulator emulator-5554" "bash -c 'adb -s emulator-5554 emu kill'")" 4
 check "so is one that only the shell can name" "$(downs "emulator emulator-5554" "adb -s \$(adb devices | awk '/emulator/{print \$1}') emu kill")" 4
 check "a refused down says whose it is and how to name one's own" "$(downs app true >/dev/null; echo "simulator SIM-A" > "$t/held/$other"
@@ -240,6 +243,10 @@ check "and when the command goes past the shim by docker's path" "$(past app "/u
 check "or by a path the shell knows" "$(past app 'D=/usr/local/bin; "$D"/docker compose -p app down')" 4
 check "or in a login shell" "$(past app "bash -lc 'docker compose -p app down'")" 4
 check "or in one by its long option" "$(past app "bash --login -c 'docker compose -p app down'")" 4
+check "or in one with an option that takes a value" "$(past app "bash -o pipefail -lc 'docker compose -p app down'")" 4
+check "or by a quoted path" "$(past app '"/usr/local/bin/docker" compose -p app down')" 4
+check "or by its path with docker's own options" "$(past app "/usr/local/bin/docker --context default compose -p app down")" 4
+check "or to remove it" "$(past app "/usr/local/bin/docker compose -p app rm -s -f")" 4
 check "a folder named docker is not docker's path" "$(past app "cd /x/docker && docker compose -p mine down")" 0
 check "nor is ssh -l a login shell here" "$(past app "ssh -l deploy box docker compose -p mine down")" 0
 check "which runs while another session holds no stack" "$(past "simulator SIM-A" "bash -lc 'docker compose -p app down'")" 0

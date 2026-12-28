@@ -27,7 +27,8 @@ exit "${STATUS:-0}"' > "$t/bin/docker"
 cp "$t/bin/docker" "$t/bin/docker-compose"; chmod +x "$t/bin"/*
 export PATH=$shims:$t/bin:$PATH
 free() { export LOAD_DOCKER_VM="printf '%s\n' 8110568 $(($1 * 1024)) 9000 none"; }  # the VM's free memory, in MB
-reset() { touch "$t/stop"; wait; rm -rf "$t/stop" "$t/lock" "$t/lock.docker" "$t/held" "$t/held.since"; : > "$t/ran"; : > "$t/images"; : > "$t/up"; free 8000; }
+# A start looks at the record once more up to a second after its call, which must not fall in the next case.
+reset() { touch "$t/stop"; wait; while pgrep -qf "$shims/docker(-compose)? "; do sleep 0.1; done; rm -rf "$t/stop" "$t/lock" "$t/lock.docker" "$t/held" "$t/held.since"; : > "$t/ran"; : > "$t/images"; : > "$t/up"; free 8000; }
 call() { (cd "$t" && "$@" >/dev/null 2>"$t/err"); printf %s $?; }  # exit status, 3 for a call with no room
 ran() { wc -l < "$t/ran" | tr -d ' '; }
 # Starts a call that goes on until $t/stop exists, and returns once docker has it.
@@ -155,7 +156,7 @@ reset; has $$ long; going docker compose -p long restart; : > "$t/held/$$"; slee
 check "a stack its session restarts goes back in too" "$(holds $$)" "long "
 reset; HEAVY_SESSION=$other going docker compose -p blog up -d --no-build long; STATUS=1 start -p blog up -d; touch "$t/stop"; wait; sleep 1.5
 check "a start that fails beside another session's leaves the stack to that one" "$(holds $$)/$(holds $other)" "/blog "
-reset; STATUS=1 start up -d; sleep 1.5; check "a start that brings nothing up holds nothing" "$(holds $$)" ""
+reset; STATUS=1 start up -d; sleep 1.5; check "a start that brings nothing up holds nothing, and leaves no mark" "$(holds $$)$(ls "$t/lock.docker/starting")" ""
 reset; DOCKER_CONTEXT=runners start up -d; check "a stack of another daemon is held by nobody" "$(holds $$)" ""
 unset HEAVY_SESSION
 
