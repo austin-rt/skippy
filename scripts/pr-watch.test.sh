@@ -104,8 +104,8 @@ running=".statusCheckRollup = [{\"name\":\"checks\",\"conclusion\":\"\",$job}]"
 done=$(with "$approval | $passed")
 # Merged, and good runs and required checks too, so a watch that goes on when it should not says ready and fails its case.
 merged=$(jq -c --argjson r "$rules" --argjson n "$runs" '.state = "MERGED" | . + $r + $n' <<<"$open") limit=5
-# silent <name> <json>: a first watch of this pull request says nothing until it merges.
-silent() { answers "$2" "$merged"; check "$1" "$(run)" "0|acme/app#7: merged"; }
+# silent <name> <change>: a first watch of a ready pull request with this change says nothing until it merges.
+silent() { answers "$(with "$approval | $passed | $2")" "$merged"; check "$1" "$(run)" "0|acme/app#7: merged"; }
 ready="0|acme/app#7: ready to merge"
 
 answers "$(with "$approval | $running")" "$runs" "$rules" "$done" "$runs" "$rules"
@@ -143,30 +143,31 @@ answers "$done" "$runs" "x" "$done" "$runs" "$rules"; touch "$GH_DIR/3.fail"
 check "a failed read of the required checks is retried" "$(run)" "$ready"
 
 old='{"id":1,"workflow_id":1,"event":"pull_request","head_branch":"release/x","conclusion":"cancelled"}'
-answers "$(with "$approval | $passed | .statusCheckRollup += [{\"context\":\"ci/x\",\"state\":\"SUCCESS\"}, {\"name\":\"deploy\",\"conclusion\":\"SKIPPED\",$job},
-  {\"name\":\"checks\",\"conclusion\":\"FAILURE\",\"detailsUrl\":\"https://github.com/acme/app/actions/runs/1/job/4\"}]")" \
-  "{\"workflow_runs\":[$run2,$old]}" "$rules"
+more=".statusCheckRollup += [{\"context\":\"ci/x\",\"state\":\"SUCCESS\"}, {\"name\":\"deploy\",\"conclusion\":\"SKIPPED\",$job},
+  {\"name\":\"checks\",\"conclusion\":\"FAILURE\",\"detailsUrl\":\"https://github.com/acme/app/actions/runs/1/job/4\"}]"
+answers "$(with "$approval | $passed | $more")" "{\"workflow_runs\":[$run2,$old]}" "$rules"
 check "a passed status, a skipped job and the failed job of a run a newer one replaced" "$(run)" "$ready"
 
-answers "$(with "$approval | $passed | .reviews += [{\"author\":{\"login\":\"review-bot\"},\"state\":\"COMMENTED\",\"commit\":{\"oid\":\"h1\"}}]")" "$runs" "$rules"
+more='.reviews += [{"author":{"login":"review-bot"},"state":"COMMENTED","commit":{"oid":"h1"}}]'
+answers "$(with "$approval | $passed | $more")" "$runs" "$rules"
 check "a comment after the approval leaves it standing" "$(run)" "$ready"
 
-silent "auto-merge on" "$(with "$approval | $passed | .autoMergeRequest = {\"mergeMethod\":\"MERGE\"}")"
-silent "a draft" "$(with "$approval | $passed | .isDraft = true")"
-silent "no approval" "$(with "$passed | .headRefOid = \"h1\"")"
-silent "a dismissed approval" "$(with "$approval | $passed | .reviews[0].state = \"DISMISSED\"")"
+silent "auto-merge on" '.autoMergeRequest = {"mergeMethod":"MERGE"}'
+silent "a draft" '.isDraft = true'
+silent "no approval" '.reviews = []'
+silent "a dismissed approval" '.reviews[0].state = "DISMISSED"'
 silent "a dismissed change request after an approval" \
-  "$(with "$approval | $passed | .reviews += [{\"author\":{\"login\":\"review-bot\"},\"state\":\"DISMISSED\",\"commit\":{\"oid\":\"h1\"}}]")"
-silent "an approval of an older commit" "$(with "$approval | $passed | .headRefOid = \"h2\"")"
-silent "an approval by someone other than the review bot" "$(with "$approval | $passed | .reviews[0].author.login = \"b\"")"
+  '.reviews += [{"author":{"login":"review-bot"},"state":"DISMISSED","commit":{"oid":"h1"}}]'
+silent "an approval of an older commit" '.headRefOid = "h2"'
+silent "an approval by someone other than the review bot" '.reviews[0].author.login = "b"'
 silent "another reviewer's request for changes" \
-  "$(with "$approval | $passed | .reviews += [{\"author\":{\"login\":\"b\"},\"state\":\"CHANGES_REQUESTED\",\"commit\":{\"oid\":\"h1\"}}]")"
-silent "a mergeable state GitHub is still working out" "$(with "$approval | $passed | .mergeable = \"UNKNOWN\"")"
-silent "a check still running beside the required one" "$(with "$approval | $passed | .statusCheckRollup += [{\"name\":\"e2e\",\"conclusion\":\"\",$job}]")"
-silent "a pending status" "$(with "$approval | $passed | .statusCheckRollup += [{\"context\":\"ci/x\",\"state\":\"PENDING\"}]")"
-silent "a failed check beside the required one" "$(with "$approval | $passed | .statusCheckRollup += [{\"name\":\"e2e\",\"conclusion\":\"FAILURE\",$job}]")"
-silent "a required check GitHub has not listed yet" "$(with "$approval | $passed | .statusCheckRollup[0].name = \"verify\"")"
-silent "a required check that was skipped" "$(with "$approval | $passed | .statusCheckRollup[0].conclusion = \"SKIPPED\"")"
+  '.reviews += [{"author":{"login":"b"},"state":"CHANGES_REQUESTED","commit":{"oid":"h1"}}]'
+silent "a mergeable state GitHub is still working out" '.mergeable = "UNKNOWN"'
+silent "a check still running beside the required one" ".statusCheckRollup += [{\"name\":\"e2e\",\"conclusion\":\"\",$job}]"
+silent "a pending status" '.statusCheckRollup += [{"context":"ci/x","state":"PENDING"}]'
+silent "a failed check beside the required one" ".statusCheckRollup += [{\"name\":\"e2e\",\"conclusion\":\"FAILURE\",$job}]"
+silent "a required check GitHub has not listed yet" '.statusCheckRollup[0].name = "verify"'
+silent "a required check that was skipped" '.statusCheckRollup[0].conclusion = "SKIPPED"'
 
 # unready <name> <run>: this run beside the good one keeps the pull request from being ready.
 unready() { answers "$done" "{\"workflow_runs\":[$run2,$2]}" "$rules" "$merged"; check "$1" "$(run)" "0|acme/app#7: merged"; }
