@@ -16,7 +16,7 @@ It is written for [Claude Code](https://code.claude.com/docs), and `agent-layer/
 | [`mac/`](mac), [`shims/`](shims) | Tools that let many agents share one Mac: a load reading, a line for heavy commands, and a `docker` that waits for memory |
 | [`agent-layer/`](agent-layer) | One command that gives the same setup to the other agents |
 | [`output-styles/`](output-styles), [`local-plugins/`](local-plugins) | A reply style that leads with the answer, and two small changes to the terminal's transcript |
-| [`scripts/`](scripts) | `pr-watch.sh`, which waits on a pull request and says what is new, and `agents.sh`, below |
+| [`scripts/`](scripts) | `pr-watch.sh`, which waits on a pull request and says what is new, `agents.sh`, and `compose.ts`, both below |
 
 `skills/`, `agents/` and `commands/` are generated from [`.rulesync/`](.rulesync) by [rulesync](https://github.com/dyoshikawa/rulesync). Edit the source there and run `npm run agents`.
 
@@ -63,13 +63,24 @@ Your own rules, skills and hooks sit beside the links as ordinary files. Where o
 
 ### In a team's repository
 
-A team that keeps its agents' files in `.rulesync/` can pin a copy of skippy and generate from both, its own files last so that they win:
+Copy `.rulesync/`, `hooks/`, `rules/` and `scripts/` at one commit into the team's repository, so that every checkout has them with nothing to install. The team's own files sit in a layer: a folder shaped like `.rulesync/`, with a `layer.json` that names what it takes from here.
 
-```sh
-npx rulesync generate --input-roots skippy/.rulesync .rulesync
+```json
+{ "plugin": "acme", "take": ["skills/writing-tests", "subagents/qa-tester.md"] }
 ```
 
-`configure()` in [`hooks/lib.ts`](hooks/lib.ts) sets where the hooks answer, and `dispatch()` in [`hooks/dispatch.ts`](hooks/dispatch.ts) runs a team's own hooks in the same process.
+[`scripts/compose.ts`](scripts/compose.ts) puts the two together in a new folder, and rulesync generates from that:
+
+```sh
+node skippy/scripts/compose.ts .rulesync .composed
+npx rulesync generate --input-roots .composed
+```
+
+- A file in the layer replaces the one it took at the same path.
+- A markdown file adds to a file from here with a line of its own, `<!-- skippy rules/testing.md +1 -->`. The file goes in there, with its headings moved down by the number given.
+- Names such as `<plugin>:qa-tester` get the team's own plugin name.
+
+[`hooks/lib.ts`](hooks/lib.ts) holds the hooks' settings. A team calls its `configure()` from a file of its own, and a person's settings file then changes nothing. `dispatch()` in [`hooks/dispatch.ts`](hooks/dispatch.ts) runs the team's own hooks in the same process.
 
 ## The hooks
 
@@ -102,7 +113,7 @@ A hook that breaks gives no decision, so it never stops a session.
 
 ## Settings
 
-Everything reads one optional file, `~/.claude/skippy.json`, or the file `SKIPPY_CONFIG` names:
+Everything reads one optional file, `~/.claude/skippy.json`, or the file `SKIPPY_CONFIG` names. The TypeScript hooks leave it unread where a team's code has called `configure()`.
 
 ```json
 {

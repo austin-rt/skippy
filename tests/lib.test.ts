@@ -104,6 +104,16 @@ void describe('the settings file', () => {
       [path.join(os.homedir(), 'passes'), 'main', null, ['a'], [], ['no-secrets'], '.agent-workspace']);
   });
 
+  void it('is not read by a hook whose settings are set in code', () => {
+    const file = path.join(base, 'person.json');
+    fs.writeFileSync(file, JSON.stringify({ base: 'main' }));
+    const baseWith = (configured: string): string => spawnSync(process.execPath, ['--input-type=module', '-e',
+      `import { configure, output, runHook, settings } from ${JSON.stringify(LIB)}; ${configured} runHook(() => output('deny', settings.base));`],
+    { input: '{}', encoding: 'utf8', env: { ...process.env, SKIPPY_CONFIG: file } }).stdout;
+    assert.match(baseWith(''), /"permissionDecisionReason":"main"/u);
+    assert.match(baseWith("configure({ base: 'trunk' });"), /"permissionDecisionReason":"trunk"/u);
+  });
+
   void it('changes nothing when it is missing', () => {
     loadSettings(path.join(base, 'none.json'));
     assert.deepEqual(settings, given);

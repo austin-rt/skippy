@@ -73,9 +73,17 @@ export const OPT_IN = new Set(['context-handoff', 'typescript-only', 'writing-st
 /** Whether the settings let a hook run. */
 export const turnedOn = (name: string): boolean => (!OPT_IN.has(name) || settings.on.includes(name)) && !settings.off.includes(name);
 
+// A setup that sets these in code ships them to its people, so a person's own settings file never changes them.
+let setInCode = false;
+
 export const configure = (values: Partial<Settings>): void => {
+  setInCode = true;
   Object.assign(settings, values);
 };
+
+function readSettings(): void {
+  if (!setInCode) loadSettings();
+}
 
 /** A skill's or subagent's name as a session calls it, with the plugin's prefix when there is one. */
 export const named = (name: string): string => (settings.plugin === '' ? name : `${settings.plugin}:${name}`);
@@ -261,7 +269,7 @@ export interface Answer {
 export function runEvent(name: string, handle: (data: HookInput) => Answer): void {
   let answer: Answer = {};
   try {
-    loadSettings();
+    readSettings();
     const data: unknown = JSON.parse(fs.readFileSync(0, 'utf8'));
     if (turnedOn(name) && isObject(data)) answer = handle(data);
   } catch {
@@ -276,7 +284,7 @@ export function runEvent(name: string, handle: (data: HookInput) => Answer): voi
  * only when the settings let that hook run. */
 export function runHook(decide: (data: HookInput) => PreToolUseOutput | null, name?: string): void {
   try {
-    loadSettings();
+    readSettings();
     const data: unknown = JSON.parse(fs.readFileSync(0, 'utf8'));
     const result = isObject(data) && (name === undefined || turnedOn(name)) ? decide(data) : null;
     if (result) process.stdout.write(JSON.stringify(result));
