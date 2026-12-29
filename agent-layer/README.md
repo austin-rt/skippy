@@ -18,6 +18,8 @@ The setting `layerName` (default `personal`) names the files it writes in anothe
 
 `~/.codex/config.toml` also gets `project_doc_max_bytes = 65536`, so Codex reads `instructions.md` and a repository's 32 KiB `AGENTS.md` whole. `sync.py` stops when `instructions.md` would pass 32 KiB, and names the largest sections of `CLAUDE.md` and the rules that together would bring it back under. Move what applies only to some files into a rule with `paths:`, or a procedure into a skill: both still reach every agent.
 
+Rules longer than that in all, such as a team's, take the `ownInstructions` setting: `instructions.md` is then written by hand, as a short form of them, and `sync.py` only checks its size.
+
 Every file it changes is copied first to `<file>.bak-agent-layer-<time>`. The MCP files hold tokens and are written readable only by their owner.
 
 ## Run it

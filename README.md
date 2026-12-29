@@ -132,7 +132,8 @@ Everything reads one optional file, `~/.claude/skippy.json`, or the file `SKIPPY
 | `roster` | none | A JSON file of long-lived agent sessions, which `budget.sh` leaves memory for |
 | `quietOnCalls` | none | Part of a Mac's host name. Nothing heavy starts there while its microphone is in use |
 | `layerName` | `personal` | The name `agent-layer/sync.py` gives its files in other agents' folders |
-| `guards` | none | The hooks the other agents run too, as `[matcher, file]` |
+| `guards` | `codebase-memory-first.py`, `edit-requires-serena.py` | The hooks the other agents run too, as `[matcher, file]`. `run.ts` runs every TypeScript hook the settings turn on |
+| `ownInstructions` | `false` | Whether `agent-layer/instructions.md` is written by hand, for rules too long to join into it |
 | `shares` | none | The folder the `share` skill saves to |
 
 ## Work on it

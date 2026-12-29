@@ -29,6 +29,8 @@ def setting(name, default):
 
 # What the files written for the other agents are named after.
 NAME = setting("layerName", "personal")
+# Whether instructions.md is written by hand rather than joined from CLAUDE.md and the rules.
+OWN_INSTRUCTIONS = setting("ownInstructions", False)
 WRITTEN_BY = "Written by ~/.claude/agent-layer/sync.py. Change the source in ~/.claude, not this file."
 # What every file this script writes carries, so one whose source is gone can be told from a hand-made one.
 MARK = "Written by ~/.claude/agent-layer/sync.py"
@@ -63,7 +65,7 @@ LINKS = {
 
 # The PreToolUse guards in ~/.claude/settings.json that hold for any agent, with the same matchers. Claude-only hooks
 # (memory, compaction, permission prompts) stay out. Only Codex sends Claude's payload, so only Codex runs a .sh guard:
-# agent-hook.py translates for the others and runs .py hooks only.
+# agent-hook.py translates for the others and runs .py and .ts hooks only.
 # The settings' guards, a list of [matcher, script] pairs, stand in for these.
 GUARDS = setting("guards", [
     ["Bash|Read|Grep", "codebase-memory-first.py"],
@@ -162,6 +164,15 @@ def agents_md(home):
     return text
 
 
+def own_instructions(home):
+    """instructions.md as its owner wrote it, for rules too long to join (the ownInstructions setting)."""
+    text = (home / INSTRUCTIONS).read_text()
+    size = len(text.encode())
+    if size > AGENTS_MD_LIMIT:
+        raise ValueError("~/%s is %d bytes, over the %d Codex reads. Shorten it" % (INSTRUCTIONS, size, AGENTS_MD_LIMIT))
+    return text
+
+
 def scoped_rules(home):
     """A rule with paths: in each agent's own form for some files: Claude reads the rule itself."""
     out = {}
@@ -205,7 +216,7 @@ def codex_agent(text, name, home=Path.home()):
 
 def hook_command(home, script):
     path = home / ".claude" / "hooks" / script
-    return ("python3 %s" if script.endswith(".py") else "%s") % path
+    return {".py": "python3 %s", ".ts": "node %s"}.get(path.suffix, "%s") % path
 
 
 def codex_hooks(home):
@@ -218,7 +229,7 @@ def codex_hooks(home):
 def translated_hooks(home):
     """Cursor's, Copilot's and Kiro's hook files: every guard on every call, since each script checks the tool."""
     adapter = home / ".claude" / "hooks" / "agent-hook.py"
-    scripts = [s for _, s in GUARDS if s.endswith(".py")]
+    scripts = [s for _, s in GUARDS if s.endswith((".py", ".ts"))]
     run = lambda agent, s: "python3 %s %s %s" % (adapter, agent, s)
     return {
         ".cursor/hooks.json": {"version": 1, "hooks": {"preToolUse": [{"command": run("cursor", s)} for s in scripts]}},
@@ -329,7 +340,8 @@ def merged_codex_config(text, servers, synced_before):
 
 def expected(home):
     claude = home / ".claude"
-    out = {INSTRUCTIONS: File(agents_md(home)), PLUGIN_MANIFEST: File(json.dumps(
+    instructions = own_instructions(home) if OWN_INSTRUCTIONS else agents_md(home)
+    out = {INSTRUCTIONS: File(instructions), PLUGIN_MANIFEST: File(json.dumps(
         {"name": NAME, "description": "The user's own subagents for Cursor. " + WRITTEN_BY}, indent=2) + "\n")}
     out.update({path: Link(home / target) for path, target in LINKS.items()})
     for path in sorted((claude / "agents").glob("*.md")):

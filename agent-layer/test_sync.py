@@ -221,7 +221,34 @@ class CodexConfig(Home):
         self.assertEqual(self.merged(once, before={"github"}), once)
 
 
+class OwnInstructions(Home):
+    def setUp(self):
+        super().setUp()
+        self.put(sync.INSTRUCTIONS, "# Mine\n")
+        own = mock.patch.object(sync, "OWN_INSTRUCTIONS", True)
+        own.start()
+        self.addCleanup(own.stop)
+
+    def test_a_hand_written_file_stays_as_it_is(self):
+        self.sync()
+        self.assertEqual((self.home / sync.INSTRUCTIONS).read_text(), "# Mine\n")
+
+    def test_one_longer_than_codex_reads_is_refused(self):
+        self.put(sync.INSTRUCTIONS, "x" * (sync.AGENTS_MD_LIMIT + 1))
+        self.assertEqual(self.sync("--check")[0], 1)
+
+
 class Hooks(Home):
+    def test_a_typescript_guard_runs_with_node(self):
+        with mock.patch.object(sync, "GUARDS", [("Bash", "run.ts")]):
+            hook = sync.codex_hooks(self.home)["hooks"]["PreToolUse"][0]["hooks"][0]
+        self.assertEqual(hook["command"], "node %s/.claude/hooks/run.ts" % self.home)
+
+    def test_the_other_agents_run_a_typescript_guard_through_the_adapter(self):
+        with mock.patch.object(sync, "GUARDS", [("Bash", "run.ts")]):
+            hook = sync.translated_hooks(self.home)[".cursor/hooks.json"]["hooks"]["preToolUse"][0]
+        self.assertTrue(hook["command"].endswith("agent-hook.py cursor run.ts"))
+
     def test_only_codex_runs_a_shell_guard(self):
         with mock.patch.object(sync, "GUARDS", [("Bash", "guard.sh"), ("Bash", "guard.py")]):
             codex, others = json.dumps(sync.codex_hooks(self.home)), sync.translated_hooks(self.home)

@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 AGENTS = ("cursor", "copilot", "kiro")
 CLAUDE_TOOLS = {"Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Grep", "Glob", "Agent", "Workflow"}
 PATH_KEYS = ("file_path", "path", "filePath", "target_file")
-SCRIPT = re.compile(r"^[a-z][a-z-]*\.py$")
+SCRIPT = re.compile(r"^[a-z][a-z-]*\.(?:py|ts)$")
 HOOK_TIMEOUT = 25
 
 
@@ -79,7 +79,8 @@ def tool_call(data):
 
 def decision(script, call):
     """(decision, reason) from the hook, or None when it has no answer."""
-    done = subprocess.run([sys.executable, os.path.join(HERE, script)], input=json.dumps(call), capture_output=True,
+    runner = "node" if script.endswith(".ts") else sys.executable
+    done = subprocess.run([runner, os.path.join(HERE, script)], input=json.dumps(call), capture_output=True,
                           text=True, timeout=HOOK_TIMEOUT)
     if not done.stdout.strip():
         return None
