@@ -98,6 +98,11 @@ void describe('recording a verdict', () => {
     assert.equal(record(stop('general-purpose', report(FIRST, 'PASS')), records), null);
   });
 
+  void it("records nothing for a qa-tester that is not the plugin's own", () => {
+    const own = report(FIRST, 'PASS');
+    assert.deepEqual([record(stop('qa-tester', own), records), record(stop('other:qa-tester', own), records)], [null, null]);
+  });
+
   void it('records nothing for a stop that names no agent', () => {
     assert.equal(record({ hook_event_name: 'SubagentStop', last_assistant_message: report(FIRST, 'PASS'), cwd: base }, records), null);
   });

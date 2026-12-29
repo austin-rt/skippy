@@ -27,9 +27,7 @@ export interface Lens {
 
 // What each agent's verdict line may say, and which answers pass. qa-tester answers NOTHING TO TEST for a change that
 // runs nowhere a person or a caller sees it.
-export const LENSES: ReadonlyMap<string, Lens> = new Map([
-  ['qa-tester', { agent: 'qa-tester', passes: ['PASS', 'NOTHING TO TEST'] }],
-]);
+export const LENSES: readonly Lens[] = [{ agent: 'qa-tester', passes: ['PASS', 'NOTHING TO TEST'] }];
 // The Makefile targets a pull request's checks cannot run, so the gate runs them: the flow coverage of the end-to-end tests,
 // and the check of the native flows' run on iOS and Android (the writing-tests skill).
 export const LOCAL_CHECKS = ['e2e-coverage', 'e2e-native-proof'];
@@ -44,8 +42,6 @@ const VERDICT = /^(?:[-*]|\d+[.)])?\s*`?verdict: (PASS|FAIL|BLOCKED|NOTHING TO T
 const VALUE_OPTIONS = new Set(['-B', '--base', '-H', '--head', '-b', '--body', '-F', '--body-file', '-R', '--repo', '-t',
   '--title', '-T', '--template', '-a', '--assignee', '-l', '--label', '-m', '--milestone', '-p', '--project', '-r',
   '--reviewer', '--recover']);
-// The plugin an agent's name is prefixed with, as in skippy:qa-tester.
-const PLUGIN_NAME = /^[\w-]+:/u;
 const LONG_NAMES = new Map([['-B', '--base'], ['-H', '--head'], ['-R', '--repo']]);
 
 /** Where the hook keeps one file per commit and agent, holding the verdict. */
@@ -99,7 +95,7 @@ function unrecordable(checkout: string, sha: string): Unrecorded | null {
 
 /** Records the verdict a finished agent reports for its commit, and answers the file written, or null. */
 export function record(data: StopInput, dir: string): string | null {
-  const lens = LENSES.get((data.agent_type ?? '').replace(PLUGIN_NAME, ''));
+  const lens = LENSES.find(({ agent }) => data.agent_type === named(agent));
   const report = text(data.last_assistant_message);
   const tested = lastMatch(report, TESTED);
   const verdict = lastMatch(report, VERDICT)?.[1];
@@ -118,7 +114,7 @@ export function record(data: StopInput, dir: string): string | null {
 
 /** Why the commit may not open as a pull request yet, or null when every lens passed on it. */
 export function missing(sha: string, dir: string): string | null {
-  const gaps = [...LENSES.values()].flatMap(({ agent, passes }) => {
+  const gaps = LENSES.flatMap(({ agent, passes }) => {
     const file = recordPath(dir, sha, agent);
     const verdict = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null;
     if (verdict === null) return [`${agent} has no verdict for it${lastSkip(dir, sha, agent)}`];
