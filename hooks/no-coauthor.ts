@@ -1,7 +1,7 @@
 // PreToolUse gate: commits and pull requests never carry Claude attribution. It denies a Bash `git commit`, `git commit
 // --amend`, `gh pr create` or `gh pr edit` whose message text (inline, a heredoc, or a -F, --file or --body-file file)
-// holds a Co-Authored-By trailer or a "Generated with Claude Code" line, and the GitHub MCP tools that write when their
-// text holds one.
+// holds a Co-Authored-By or Claude-Session trailer, a link to a Claude session or a "Generated with Claude Code" line, and
+// the GitHub MCP tools that write when their text holds one.
 import fs from 'node:fs';
 import path from 'node:path';
 import { BODY_FILE, MESSAGE_FILE, strings } from './outgoing.ts';
@@ -9,7 +9,7 @@ import { commandIndex, COMMIT_ATTACHED_LETTERS, COMMIT_VALUE_LETTERS, fullPath, 
 import { output, covered, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // The i of with and anthropic also matches the dotted İ and the dotless ı, which the u flag's case folding leaves apart.
-const ATTRIBUTION = new RegExp(String.raw`co-authored-by${SPACE}*:|generated w[i\u{130}\u{131}]th \[?claude|noreply@anthrop[i\u{130}\u{131}]c\.com`, 'iu');
+const ATTRIBUTION = new RegExp(String.raw`(?:co-authored-by|claude-session)${SPACE}*:|claude\.ai/code/session|generated w[i\u{130}\u{131}]th \[?claude|noreply@anthrop[i\u{130}\u{131}]c\.com`, 'iu');
 const FILE_OPTIONS = new Set([...MESSAGE_FILE, ...BODY_FILE]);
 // How a command's short options take a value: the letters that take one, and whether an = after the letter is left
 // out of the value when something follows it, as gh's pflag does and git does not (git reads -F=x as the file =x, and
@@ -32,7 +32,7 @@ const LINE_BREAK = /[\n\r\v\f\x1c-\x1e\x85\p{Zl}\p{Zp}]/u;
 const EDGE_SPACE = new RegExp(`^${SPACE}+|${SPACE}+$`, 'gu');
 const REASON = (tool: string, line: string): string =>
   `skippy/hooks/no-coauthor.ts denied this ${tool} call: its message carries AI attribution in the line \`${line}\`. Commits ` +
-  "and pull requests carry none. Remove every 'Co-Authored-By' trailer and 'Generated with " +
+  "and pull requests carry none. Remove every 'Co-Authored-By' and 'Claude-Session' trailer and 'Generated with " +
   "Claude Code' line and run it again with the plain message. Its source is hooks/no-coauthor.ts in austin-rt/skippy.";
 
 // U+FFFD as a file's own bytes, which stays, unlike the U+FFFD a byte that is not UTF-8 decodes to.

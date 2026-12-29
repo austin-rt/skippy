@@ -20,7 +20,7 @@ after(() => {
 const TRAILER = 'Co-Authored-' + 'By: A <noreply@anthropic.com>';
 const refused = (tool: string, line: string): string =>
   `skippy/hooks/no-coauthor.ts denied this ${tool} call: its message carries AI attribution in the line \`${line}\`. Commits and ` +
-  "pull requests carry none. Remove every 'Co-Authored-By' trailer and 'Generated with Claude Code' " +
+  "pull requests carry none. Remove every 'Co-Authored-By' and 'Claude-Session' trailer and 'Generated with Claude Code' " +
   'line and run it again with the plain message. Its source is hooks/no-coauthor.ts in austin-rt/skippy.';
 const bash = (command: string, cwd = repo): HookInput => ({ tool_name: 'Bash', tool_input: { command }, cwd });
 const github = (tool: string, toolInput: Record<string, unknown>): HookInput => ({ tool_name: tool, tool_input: toolInput, cwd: repo });
@@ -132,6 +132,14 @@ void describe('attribution in a message', () => {
 });
 
 void describe('each kind of attribution', () => {
+  void it('refuses a Claude-Session trailer', () => {
+    assert.equal(decision(bash("git commit -m 'fix\n\nClaude-Session: abc'")), 'deny');
+  });
+
+  void it('refuses a link to a Claude session', () => {
+    assert.equal(decision(bash("gh pr create --title t --body 'fix\n\nhttps://claude.ai/code/session_1'")), 'deny');
+  });
+
   void it('refuses a Generated with Claude Code line, a co-author of any address, and the Anthropic address alone', () => {
     for (const line of ['Generated with [Claude Code](https://claude.com/claude-code)',
       'Co-Authored-' + 'By: Someone <someone@example.com>',
