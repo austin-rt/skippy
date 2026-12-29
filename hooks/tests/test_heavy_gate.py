@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 
 HOOK = Path(__file__).resolve().parent.parent / "heavy-gate.py"
-WRAPPER = "bash ~/.claude/skills/team-system/scripts/heavy-run.sh"
+os.environ["SKIPPY_CONFIG"] = str(Path(__file__).resolve().parent / "settings.json")
+WRAPPER = "bash ~/bin/heavy-run.sh"
 
 
 def answer(command, cwd=None):
@@ -115,12 +116,12 @@ class OnlyChecksSafeToStartAgainGetRerun(unittest.TestCase):
         self.assertEqual(reaches("make e2e-coverage"), checked("make e2e-coverage"))
 
     def test_a_call_wrapped_by_hand(self):
-        command = "bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check npx vitest run"
+        command = "bash ~/bin/heavy-run.sh --check npx vitest run"
         self.assertEqual(reaches(command), command)
 
     def test_a_script_handed_to_heavy_run_with_both_flags_is_still_read(self):
         with tempfile.TemporaryDirectory() as d:
-            Path(d, "run.sh").write_text("bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check --rerun npx vitest run\n")
+            Path(d, "run.sh").write_text("bash ~/bin/heavy-run.sh --check --rerun npx vitest run\n")
             self.assertEqual(reaches("bash run.sh", d), checked("bash run.sh"))
 
 
@@ -141,7 +142,7 @@ class HeavyCommandsGoThroughHeavyRun(unittest.TestCase):
         self.assertEqual(reaches("npm ci"), through_heavy_run("npm ci"))
 
     def test_npm_ci_inside_time_limit(self):
-        command = "~/.claude/skills/team-system/scripts/time-limit.sh 60 npm ci"
+        command = "~/bin/time-limit.sh 60 npm ci"
         self.assertEqual(reaches(command), through_heavy_run(command))
 
     def test_expo_run_android_inside_time_limit(self):
@@ -286,7 +287,7 @@ class ChecksGoThroughHeavyRunCheck(unittest.TestCase):
         self.assertEqual(reaches("npx vitest run src"), rerun("npx vitest run src"))
 
     def test_jest_inside_time_limit(self):
-        command = "~/.claude/skills/team-system/scripts/time-limit.sh 900 npx jest src/api"
+        command = "~/bin/time-limit.sh 900 npx jest src/api"
         self.assertEqual(reaches(command), checked(command))
 
     def test_playwright_test(self):
@@ -484,7 +485,7 @@ class ScriptsThatRunAChecks(unittest.TestCase):
         self.assertEqual(reaches("pnpm tsx pw.ts", folder), checked("pnpm tsx pw.ts"))
 
     def test_a_script_that_hands_a_check_to_heavy_run(self):
-        folder, _ = script("bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check npx vitest run\n")
+        folder, _ = script("bash ~/bin/heavy-run.sh --check npx vitest run\n")
         self.assertEqual(reaches("bash run.sh", folder), checked("bash run.sh"))
 
 
@@ -499,7 +500,7 @@ class ScriptsThatBuild(unittest.TestCase):
 
     def test_a_script_handed_to_heavy_run_keeps_the_build_slot(self):
         folder, _ = script(self.BUILD)
-        call = "~/.claude/skills/team-system/scripts/heavy-run.sh bash run.sh"
+        call = "~/bin/heavy-run.sh bash run.sh"
         self.assertEqual(answer(call, folder), {})
 
     def test_a_build_beside_a_check_takes_the_build_slot(self):
@@ -511,12 +512,12 @@ class ScriptsThatBuild(unittest.TestCase):
         self.assertEqual(reaches("python3 build.py", folder), through_heavy_run("python3 build.py"))
 
     def test_a_script_that_runs_a_phone_run_stays_as_it_is(self):
-        folder, _ = script("npm ci\n~/.claude/skills/team-system/scripts/phone-run.sh android 'npx expo run:android'\n")
+        folder, _ = script("npm ci\n~/bin/phone-run.sh android 'npx expo run:android'\n")
         self.assertEqual(answer("bash run.sh", folder), {})
 
     def test_a_build_script_behind_time_limit_started_through_bash(self):
         folder, _ = script(self.BUILD)
-        command = "bash ~/.claude/skills/team-system/scripts/time-limit.sh 900 bash run.sh"
+        command = "bash ~/bin/time-limit.sh 900 bash run.sh"
         self.assertEqual(reaches(command, folder), through_heavy_run(command))
 
     def exported(self, folder):
@@ -544,7 +545,7 @@ class ScriptsThatBuild(unittest.TestCase):
 
 class PhoneRunsStayAsTheyAre(unittest.TestCase):
     def test_a_phone_run(self):
-        self.assertEqual(answer("~/.claude/skills/team-system/scripts/phone-run.sh iphone-14 npx playwright test"), {})
+        self.assertEqual(answer("~/bin/phone-run.sh iphone-14 npx playwright test"), {})
 
     def test_a_script_that_runs_phone_run(self):
         folder, _ = script("phone-run.sh android maestro test flows\nnpx vitest run\n")
@@ -567,11 +568,11 @@ class PhoneRunsStayAsTheyAre(unittest.TestCase):
 
 class HeavyRunCalls(unittest.TestCase):
     def test_a_heavy_command_stays_through_heavy_run(self):
-        self.assertEqual(answer("bash ~/.claude/skills/team-system/scripts/heavy-run.sh 'docker compose down'"), {})
+        self.assertEqual(answer("bash ~/bin/heavy-run.sh 'docker compose down'"), {})
 
     def test_a_light_command_becomes_a_check(self):
-        self.assertEqual(reaches("bash ~/.claude/skills/team-system/scripts/heavy-run.sh bash wait-queue.sh"),
-                         "bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check bash wait-queue.sh")
+        self.assertEqual(reaches("bash ~/bin/heavy-run.sh bash wait-queue.sh"),
+                         "bash ~/bin/heavy-run.sh --check bash wait-queue.sh")
 
     def test_a_test_run_becomes_a_check(self):
         self.assertEqual(reaches("cd ~/code/web-app && heavy-run.sh 'npx playwright test' > run.log"),
@@ -585,9 +586,9 @@ class HeavyRunCalls(unittest.TestCase):
                          "(cat scripts/heavy-run.sh && heavy-run.sh --check npx vitest run)")
 
     def test_a_bare_check_beside_a_call_in_a_line_read_as_one(self):
-        command = "(bash ~/.claude/skills/team-system/scripts/heavy-run.sh 'pnpm lint'; vitest run)"
+        command = "(bash ~/bin/heavy-run.sh 'pnpm lint'; vitest run)"
         self.assertEqual(reaches(command), checked(
-            "(bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check 'pnpm lint'; vitest run)"))
+            "(bash ~/bin/heavy-run.sh --check 'pnpm lint'; vitest run)"))
 
     def test_a_loop_with_a_call_and_a_bare_check(self):
         command = "for p in a b; do heavy-run.sh 'pnpm install'; vitest run; done"
@@ -597,8 +598,8 @@ class HeavyRunCalls(unittest.TestCase):
         self.assertEqual(reaches("heavy-run.sh --check npm ci"), "heavy-run.sh npm ci")
 
     def test_a_call_behind_time_limit_becomes_a_check(self):
-        self.assertEqual(reaches("time-limit.sh 3600 bash ~/.claude/skills/team-system/scripts/heavy-run.sh bash wait-queue.sh"),
-                         "time-limit.sh 3600 bash ~/.claude/skills/team-system/scripts/heavy-run.sh --check bash wait-queue.sh")
+        self.assertEqual(reaches("time-limit.sh 3600 bash ~/bin/heavy-run.sh bash wait-queue.sh"),
+                         "time-limit.sh 3600 bash ~/bin/heavy-run.sh --check bash wait-queue.sh")
 
     def test_a_quoted_mention_of_heavy_run_stays(self):
         self.assertEqual(reaches("git commit -m 'retry; heavy-run.sh adb' && heavy-run.sh adb devices"),
@@ -653,7 +654,7 @@ class HeavyRunCalls(unittest.TestCase):
         self.assertEqual(reaches("D=apps/web; heavy-run.sh bash queue.sh $D"), "D=apps/web; heavy-run.sh --check bash queue.sh $D")
 
     def test_a_command_naming_heavy_run_as_a_file_stays(self):
-        self.assertEqual(answer("time-limit.sh 60 shellcheck ~/.claude/skills/team-system/scripts/heavy-run.sh"), {})
+        self.assertEqual(answer("time-limit.sh 60 shellcheck ~/bin/heavy-run.sh"), {})
 
     def test_a_call_through_zsh_becomes_a_check(self):
         self.assertEqual(reaches("zsh heavy-run.sh bash queue.sh"), "zsh heavy-run.sh --check bash queue.sh")
@@ -817,7 +818,7 @@ class SecretsWrittenOutAreRefused(unittest.TestCase):
         self.passes("node -e 'const token=config.auth.accessToken' && npm ci")
 
     def test_a_command_that_only_names_heavy_run(self):
-        self.passes("PASSWORD=%s git log -- skills/team-system/scripts/heavy-run.sh" % SECRET)
+        self.passes("PASSWORD=%s git log -- mac/heavy-run.sh" % SECRET)
 
     def test_a_long_passphrase_of_plain_words(self):
         self.refused("PASSPHRASE=orbit-velvet-canyon-thimble npm ci")

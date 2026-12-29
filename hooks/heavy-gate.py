@@ -11,12 +11,12 @@ Everything else (lint, tsc, git, gh) runs at once.
 
 This hook alone decides what is heavy and what is a check, command by command: a bare heavy command goes through
 heavy-run.sh, a bare check through heavy-run.sh --check, and a heavy-run.sh call is never taken away, only given --check
-when its command is not heavy, or that flag taken off when it is. A command, or a script, that runs phone-run.sh stays as
-it is: phone-run.sh routes its command through routed() itself once the phone is its turn's. Only a
-command the shell runs counts, found the way kill-ask.py finds one, so the same words inside a quoted argument (a commit
+when its command is not heavy, or that flag taken off when it is. A command, or a script, that runs a turn
+script stays as it is: a script the settings name (turnScripts), such as one that gives out turns on a shared phone, routes its
+command through routed() itself once its turn comes. Only a command the shell runs counts, found the way kill-ask.py finds one, so the same words inside a quoted argument (a commit
 message, a sed replacement) do not.
 
-A command bound for heavy-run.sh or phone-run.sh with a secret written out in it is refused, since `ps` shows its text to
+A command bound for heavy-run.sh or a turn script with a secret written out in it is refused, since `ps` shows its text to
 every session for as long as it waits and runs (refusal). So is a call wrapped by hand in double quotes whose secret the shell
 fills in first. A made-up value passes.
 
@@ -32,13 +32,18 @@ import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from settings import value  # noqa: E402
 from shell_words import (ASSIGNMENT, KEYWORDS, RUNNERS, SHELLS, blank_quotes, command_index, commands,  # noqa: E402
                          expanded, inline_code, ssh_remote)
 
-WRAPPER = "~/.claude/skills/team-system/scripts/heavy-run.sh"
+WRAPPER = value("heavyRun", os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "mac", "heavy-run.sh"))
+# Scripts that give out turns of their own, such as one for a shared phone, and send their command through routed().
+TURNS = value("turnScripts", [])
+TURN_NAMES = "|".join(map(re.escape, TURNS)) or r"(?!)"
+TURN_RUN = re.compile(TURN_NAMES)
 CHECK = "--check"
 RERUN = "--rerun"
-HEAVY, CHECKED, PHONE = "heavy", "check", "phone"
+HEAVY, CHECKED, TURN = "heavy", "check", "turn"
 # A heavy-run.sh word, and the --check and --rerun after it when there are any.
 INVOCATION = re.compile(r"(?<!\S)(\S*heavy-run\.sh)((?:\s+--(?:check|rerun))*)(?!\S)")
 # Where one command ends and the next starts: && || ; a newline, or a lone & (not the & of >&, &> or |&).
@@ -89,7 +94,6 @@ RUN_CALL = re.compile(r"""(?:\b(?:run|call|check_call|check_output|getoutput|get
                       r"""|\$(?=`))"""
                       r"""((['"`])(?:\\.|(?!\2)[^\\\n])*\2|\[[^\]]*\])(?:\s*,\s*(\[[^\]]*\]))?""")
 TOOL_WORD = re.compile(r"(?<![\w.-])(?:%s)(?![\w.-])" % "|".join(map(re.escape, sorted(CHECK_TOOLS | {"node"}))))
-PHONE_RUN = re.compile(r"phone-run\.sh")
 MAX_SCRIPT_BYTES = 200_000
 scripts_read = []  # each script file script_kind read, for --scripts
 
@@ -106,7 +110,7 @@ SECRET_NAME = re.compile(r"(?:password|passwd|passphrase|secret|token|api[_-]?ke
 MADE_UP = re.compile(r"(?<![A-Za-z])(?i:test|fake|dummy|example|sample|placeholder|mock|stub|made|not|local|dev|e2e|demo|seed|change)(?![a-z])")
 # A value the shell works out: $X, $(...) or `...`, also with the $ escaped for an inner shell. A \$ further in is a plain $.
 WORKED_OUT = re.compile(r"^\\*[$`]|(?<!\\)[$`]|\$[({]")
-QUEUE_CALL = re.compile(r"(?:heavy|phone)-run\.sh(?!\S)")
+QUEUE_CALL = re.compile(r"(?:heavy-run\.sh|%s)(?!\S)" % TURN_NAMES)
 # Docker's -u takes a user and a group id in the form of curl's user and password.
 FILLED_IN = re.compile(r"(?:(?<!\S)(?:-u |--user[= ])(?:\\?[\"'])?[^\s:\"']{1,80}:(?!\$\{?GID\b)"
                        r"|(?<![\w$-])(?P<name>--[A-Za-z][\w-]{0,60}[= ]|[A-Za-z_][\w-]{0,60}=|X-[\w-]{1,60}: ?)"
@@ -200,7 +204,7 @@ def after(args, word):
 
 
 def is_check(name, args, cwd, depth):
-    """CHECKED when this tool with these arguments is a check run, PHONE when it is a script that runs phone-run.sh."""
+    """CHECKED when this tool with these arguments is a check run, TURN when it is a script that runs a turn script."""
     plain = operands(args)
     first = plain[0] if plain else ""
     if name in TEST_RUNNERS:
@@ -287,8 +291,8 @@ def rerunnable(text, masked):
 
 
 def script_kind(name, args, cwd, depth):
-    """What the code an interpreter runs, from its -c or -e option, a heredoc or a script file, does: PHONE when it
-    runs phone-run.sh, HEAVY when it runs a heavy command, CHECKED when it runs a check or drives a browser. Only the script the line runs is read, not the
+    """What the code an interpreter runs, from its -c or -e option, a heredoc or a script file, does: TURN when it
+    runs a turn script, HEAVY when it runs a heavy command, CHECKED when it runs a check or drives a browser. Only the script the line runs is read, not the
     scripts it runs in turn, and `bash -n` only reads its script."""
     if name in SHELLS and "-n" in args:
         return None
@@ -329,14 +333,14 @@ def language(name, code):
 
 def code_kind(code, name, cwd, depth):
     """Shell code is read command by command. Python or JavaScript code is a check when it imports Camoufox or
-    Playwright, or starts a test runner or browser-python, and a phone run when it names phone-run.sh."""
+    Playwright, or starts a test runner or browser-python, and a turn when it names a turn script."""
     if name in SHELLS:
         found = checks(code, cwd, depth + 1)
-        return found if found == PHONE else HEAVY if heavy(code) else found
+        return found if found == TURN else HEAVY if heavy(code) else found
     if not name:
         return None
-    if PHONE_RUN.search(code):
-        return PHONE
+    if TURN_RUN.search(code):
+        return TURN
     texts = [" ".join(s.group(2) for s in STRING.finditer(m.group(1) + " " + (m.group(3) or ""))) for m in RUN_CALL.finditer(code)]
     if any(heavy(t) for t in texts):
         return HEAVY
@@ -370,7 +374,7 @@ def moved(words, cwd):
 
 
 def checks(command, cwd, depth=0):
-    """PHONE when a command of the line, or a script it runs, runs phone-run.sh, else HEAVY when a script it runs runs
+    """TURN when a command of the line, or a script it runs, runs a turn script, else HEAVY when a script it runs runs
     a heavy command, else CHECKED when one is a check run, else None."""
     found = None
     for words in expanded(command):
@@ -379,8 +383,8 @@ def checks(command, cwd, depth=0):
             j += 1
         if j < len(words):
             name = os.path.basename(words[j])
-            if name == "phone-run.sh":
-                return PHONE
+            if name in TURNS:
+                return TURN
             if name == "heavy-run.sh":  # in a script: what its command is
                 rest = words[j + 1:]
                 while rest[:1] in ([CHECK], [RERUN]):
@@ -390,18 +394,18 @@ def checks(command, cwd, depth=0):
                 kind = script_kind(name, [words[j]] + words[j + 1:], cwd, depth)
             else:
                 kind = is_check(name, words[j + 1:], cwd, depth)
-            if kind == PHONE:
-                return PHONE
+            if kind == TURN:
+                return TURN
             found = HEAVY if HEAVY in (found, kind) else found or kind
         cwd = moved(words, cwd)
     return found
 
 
 def kind(command, cwd):
-    """PHONE, HEAVY, CHECKED or None, in that order of precedence."""
+    """TURN, HEAVY, CHECKED or None, in that order of precedence."""
     found = checks(command, cwd)
-    if found == PHONE:
-        return PHONE
+    if found == TURN:
+        return TURN
     return HEAVY if heavy(command) else found
 
 
@@ -442,7 +446,7 @@ def joined(text):
 
 def rechecked(text, masked, cwd):
     """The text with each heavy-run.sh call given --check when its command is not heavy, and that flag taken off when
-    it is, and the text with those calls taken out. --rerun is always taken off. A call whose command runs phone-run.sh
+    it is, and the text with those calls taken out. --rerun is always taken off. A call whose command runs a turn script
     otherwise stays as it is."""
     out, rest, last, kept = [], [], 0, 0
     for found in INVOCATION.finditer(masked):
@@ -453,7 +457,7 @@ def rechecked(text, masked, cwd):
         rest.append(text[kept:max(start, kept)])
         kept = max(stop, kept)
         inner, flags = kind(joined(text[found.end():stop]), cwd), found.group(2).split()
-        if inner == PHONE:
+        if inner == TURN:
             if RERUN not in flags:
                 continue
             call = found.group(1) + (" " + CHECK if CHECK in flags else "")
@@ -467,7 +471,7 @@ def rechecked(text, masked, cwd):
 def routed_one(text, masked, cwd, alone=False):
     """One command, or a line read as one, as it should run. A heavy-run.sh call keeps it, with --check as its command
     needs. Otherwise a heavy command goes through heavy-run.sh and a check through heavy-run.sh --check, the spaces
-    around it where they were, and anything else, a phone run included, as it is. A line read as one that holds both a
+    around it where they were, and anything else, a turn script's included, as it is. A line read as one that holds both a
     heavy-run.sh call and a bare check goes to heavy-run.sh --check whole, so the check waits too. A check that is a
     command of its own (alone) and safe to start again also gets --rerun, so heavy-run.sh may stop it at OVER."""
     rerun = False
@@ -528,7 +532,7 @@ def written_secret(command):
 
 
 def filled_in_secret(command):
-    """The name of the first secret that the line's own shell puts in the text of a heavy-run.sh or phone-run.sh call before
+    """The name of the first secret that the line's own shell puts in the text of a heavy-run.sh or a turn script call before
     the call starts, since the call's command is not in single quotes, or None."""
     masked, unquoted = blank_quotes(command, blank_double=True)[0], blank_quotes(command)[0]
     for call in QUEUE_CALL.finditer(command):
@@ -549,8 +553,8 @@ def over_ssh(command):
 
 
 def in_line(command, cwd):
-    """Whether the command calls heavy-run.sh or phone-run.sh itself."""
-    return next(handed(command), None) is not None or checks(command, cwd) == PHONE
+    """Whether the command calls heavy-run.sh or a turn script itself."""
+    return next(handed(command), None) is not None or checks(command, cwd) == TURN
 
 
 def refusal(command, new, cwd):

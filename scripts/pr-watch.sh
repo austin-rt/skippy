@@ -6,12 +6,13 @@
 # nothing until it exits, and its exit is the notice. What it has reported is kept in PR_WATCH_STATE (~/.cache/pr-watch),
 # so anything that lands between one exit and the next start is reported at once, your own replies included. A first watch
 # takes what is there at its start as known, except that the pull request is ready to merge. Only one with auto-merge off
-# gets that notice, when the review bot approved its head and every check there passed, as How a merge into main works in
-# the caller asks, and again only once a watch saw it stop being so. GitHub cannot push to this Mac, so the script asks it every PR_WATCH_INTERVAL seconds (60) and
+# gets that notice, when its head is approved and every check there passed, and again only once a watch saw it stop being so. GitHub cannot push to a laptop, so the script asks it every PR_WATCH_INTERVAL seconds (60) and
 # gives up after PR_WATCH_LIMIT seconds (7200) with a line saying so. A failed gh call is retried on the next round.
+# The approval is any reviewer's, or only one of PR_WATCH_APPROVERS (login,login) where a review bot decides.
 # Exits 0 on a change, 1 on bad usage, 2 when the pull request cannot be read at the start, 3 on giving up.
 [ $# -eq 2 ] || { echo "usage: pr-watch.sh <owner/repo> <number>"; exit 1; }
 repo=$1 pr=$2
+approvers=$(jq -nc --arg a "${PR_WATCH_APPROVERS-}" '$a | split(",")')
 interval=${PR_WATCH_INTERVAL:-60} limit=${PR_WATCH_LIMIT:-7200}
 state_dir=${PR_WATCH_STATE:-~/.cache/pr-watch}
 state=$state_dir/${repo//\//_}_$pr.json
@@ -29,13 +30,13 @@ failed='[.statusCheckRollup[]?
   | {name: (.name // .context), run: ((.name // .context) + " " + (.detailsUrl // .targetUrl // .startedAt // ""))}]'
 summary="{reviews: (.reviews | length), comments: (.comments | length), failed: [$failed[].run],
   conflict: (.mergeable == \"CONFLICTING\"), ready: \$ready}"
-# Ready is the head commit that is ready to merge, or null.
+# Ready is the head commit that is ready to merge, or null, when its head is approved, nobody asks for changes and every check passed.
 # no: not ready. same: as it was known. ask: the runs and the branch's required checks decide.
-# mergeStateStatus cannot say it: a release waits for a second approval, which its merge goes past, so it reads BLOCKED.
+# mergeStateStatus cannot say it: it reads BLOCKED while a rule its merge may go past is unmet.
 readiness='.headRefOid as $head
   | [.reviews[] | select(.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))] | group_by(.author.login) | map(last)
   | any(.[]; .state == "CHANGES_REQUESTED") or (any(.[]; .state == "APPROVED" and .commit.oid == $head
-      and (.author.login | IN("review-bot", "skippy-reviews"))) | not)'
+      and (.author.login as $by | $approvers | length == 0 or any(. == $by))) | not)'
 readiness="if .state != \"OPEN\" or .isDraft or .autoMergeRequest or .mergeable == \"CONFLICTING\" or ($readiness) then \"no\"
   elif .mergeable != \"MERGEABLE\" then \"same\" else \"ask\" end"
 rules='query($owner: String!, $name: String!, $pr: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
@@ -51,7 +52,7 @@ all_passed='([$runs[].id] - [$runs | group_by([.workflow_id, .event, .head_branc
 read_ready() {
   local runs required
   ready=$(jq -c .ready <<<"$known")
-  case $(jq -r "$readiness" <<<"$now") in
+  case $(jq -r --argjson approvers "$approvers" "$readiness" <<<"$now") in
     no) ready=null ;;
     ask)
       runs=$(gh api "repos/$repo/actions/runs?head_sha=$(jq -r .headRefOid <<<"$now")&per_page=100" --paginate 2>"$errors") &&

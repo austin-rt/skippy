@@ -8,8 +8,10 @@
 # line that the new one would go past, each with the time it was first refused room (its turn, below). --need prints what a
 # kind needs to start, in MB and hundredths of a core. --playing prints yes when that run is a phone's turn past its build and
 # playing its flows (playing, below), which then owes a browser run's cost, whatever its claim says.
-# Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory or critical memory pressure), nor on
-# the small Mac during a call (call.py), and no engineer while memory pressure reads warn. Past those gates, work starts light and grows, so several starts on one
+# An engineer here is any long-lived agent session listed in the roster, the JSON file the settings name (roster), as
+# {"engineers": [{"sessionId": "..."}]}. With no roster, only heavy runs count.
+# Nothing starts while load.sh reads FULL or OVER (CPU, swap-ins, free memory or critical memory pressure), nor, on
+# a Mac whose host name holds the settings' quietOnCalls, during a call (call.py), and no engineer while memory pressure reads warn. Past those gates, work starts light and grows, so several starts on one
 # good reading would grow together: each running engineer still owes the room it may grow into, up to 1.5 GB, its heavy runs
 # aside (to a heavy run, the engineers owe 1.5 GB together at most), and each heavy run in heavy-run.sh's claims owes its kind's cost, in memory and in CPU, less what it uses now. A
 # flow run on a test phone (phone-run.sh) owes less CPU once it has bundled the app (phone_run, below), and any other run owes
@@ -19,7 +21,7 @@
 # gates, so one always moves, except at warn, where its memory has to fit. An engineer also leaves the memory of two browser runs, the ones going counted, and always of
 # one more, so that the engineers a Mac holds can run a test beside phone runs, which go on for an hour.
 # The line names each heavy run going by its kind and the session that started it.
-# BUDGET_MAC, BUDGET_ROSTER, BUDGET_SESSIONS, BUDGET_CLAIMS, BUDGET_PS (a `ps -axo pid=,ppid=,rss=,%cpu=,command=`
+# BUDGET_MAC, BUDGET_QUIET, BUDGET_ROSTER, BUDGET_SESSIONS, BUDGET_CLAIMS, BUDGET_PS (a `ps -axo pid=,ppid=,rss=,%cpu=,command=`
 # listing), BUDGET_USE (proc-use.py's lines for it), BUDGET_LOAD, BUDGET_CALL (1 on a call) and BUDGET_NOW (the time, in
 # seconds) are for the tests.
 set -u
@@ -36,19 +38,20 @@ while [ $# -gt 0 ]; do
   esac
 done
 load=${BUDGET_LOAD:-$load}
-here=$(dirname "$0")
-roster=${BUDGET_ROSTER:-~/.claude/team-roster/roster.json}
+here=$(dirname "$(realpath "$0")")
+setting() { jq -r --arg k "$1" '.[$k] // empty' "${SKIPPY_CONFIG:-$HOME/.claude/skippy.json}" 2>/dev/null; }
+roster=${BUDGET_ROSTER:-$(setting roster)}; roster=${roster/#\~/$HOME}
 sessions=${BUDGET_SESSIONS:-~/.claude/sessions}
 claims=${BUDGET_CLAIMS:-${HEAVY_LOCK:-~/.cache/heavy-run.lock}.claims}
-mac=pro; hostname | grep -qi air && mac=air
-mac=${BUDGET_MAC:-$mac}
+quiet=${BUDGET_QUIET:-$(setting quietOnCalls)}
+mac=${BUDGET_MAC:-$(hostname -s)}
 
-# What each kind needs at its peak: memory in MB by physical footprint, and CPU in hundredths of a core, measured on the large Mac.
-# A test run takes the four workers VITEST_MAX_WORKERS allows. A native build takes
-# about 8 GB (measured on the runners) and every core it is given. Docker costs nothing here: it runs in Colima's
+# What each kind needs at its peak: memory in MB by physical footprint, and CPU in hundredths of a core, measured on a
+# 12-core Mac. A test run takes the four workers VITEST_MAX_WORKERS allows. A native build takes
+# about 8 GB and every core it is given. Docker costs nothing here: it runs in Colima's
 # VM, whose size macOS's free memory already leaves out, and shims/docker gives out the memory in it. An engineer's cost leaves out its heavy runs, which load.sh's size for a
 # session includes. A single is one process's work, a type check or one test file: a type
-# check of web-app or api took 1.1 GB and 1.6 cores.
+# check of a large TypeScript app takes 1.1 GB and 1.6 cores.
 cost() {
   case $1 in
     engineer)  echo "1536 0";;
@@ -71,7 +74,7 @@ start_need() { local mb cpu; read -r mb cpu <<<"$(cost "$1")"; [ "$cpu" = all ] 
 
 snap=$(mktemp); use=$(mktemp); trap 'rm -f "$snap" "$use"' EXIT
 snapshot() { if [ -n "${BUDGET_PS:-}" ]; then cat "$BUDGET_PS"; else ps -axo pid=,ppid=,rss=,%cpu=,command=; fi > "$snap"; }
-# Whether a heavy run is on a test phone's turn: phone_run.py runs above it.
+# Whether a heavy run is on a test phone's turn: phone_run.py, a script of your own that gives them out, runs above it.
 phone_run() {
   awk -v p="$1" '{pp[$1] = $2; if ($0 ~ /^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9.]+ +[^ ]*[Pp]ython[0-9.]* [^ ]*phone_run\.py/) phone[$1] = 1}
     END {while (p > 1 && p in pp && !(p in phone)) p = pp[p]; exit !(p in phone)}' "$snap"
@@ -99,13 +102,13 @@ load=${load%%$'\n'*}
 verdict=${load%%:*}
 if [ "$verdict" != OK ]; then echo "NO ROOM: the $mac's load reads ${load:-nothing}"; exit 0; fi
 pressure=$(sed -n 's/.*(pressure \([^)]*\)).*/\1/p' <<<"$load")
-# Warn is how full the compressor is, which idle processes fill and keep full for hours. The small Mac at warn ran two browsers of
+# Warn is how full the compressor is, which idle processes fill and keep full for hours. A Mac at warn runs two browsers of
 # 4.2 GB with nothing swapped out and under 110 swap-ins a second, where load.sh reads FULL at 1000.
 # So a heavy run whose memory fits starts at warn, and an engineer, which stays for hours, waits for normal.
 [ "$pressure" = normal ] || { [ "$pressure" = warn ] && [ "$kind" != engineer ]; } || { echo "NO ROOM: the $mac's memory pressure is ${pressure:-unread}: $load"; exit 0; }
-if [ "$mac" = air ]; then
+if [ -n "$quiet" ] && [[ $(tr "[:upper:]" "[:lower:]" <<<"$mac") == *"$quiet"* ]]; then
   call=${BUDGET_CALL:-$(/usr/bin/python3 "$here/call.py" 2>/dev/null)}
-  [ "$call" = 1 ] && { echo "NO ROOM: this Mac is on a call (a microphone is in use), so nothing new starts there"; exit 0; }
+  [ "$call" = 1 ] && { echo "NO ROOM: the $mac is on a call (a microphone is in use), so nothing new starts there"; exit 0; }
 fi
 busy=$(sed -n 's/^[A-Z]*: CPU \([0-9]*\)% busy.*/\1/p' <<<"$load")
 free_pct=$(sed -n 's/.* \([0-9]*\)% memory free.*/\1/p' <<<"$load")
@@ -171,7 +174,7 @@ for f in "$sessions"/*.json; do
   read -r mb _ <<<"$(usage "$p" 1)"
   n=$((n + 1)); [ "$mb" -lt "$engineer_mb" ] && owed_mb=$((owed_mb + engineer_mb - mb))
 done
-# Engineers do not all grow at once: the small Mac's four grew by 1.5 GB together at most. So a heavy run
+# Engineers do not all grow at once: four grew by 1.5 GB together at most. So a heavy run
 # leaves room for one engineer's growth, while a new engineer leaves it for each, since it stays for hours.
 [ "$kind" != engineer ] && [ "$owed_mb" -gt "$engineer_mb" ] && owed_mb=$engineer_mb
 # The name of the session above a heavy run, or nothing for one started over SSH, which has no session here.

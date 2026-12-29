@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import './scope.ts';
 import { decide, failuresOf, rerunOf, type Job, type Rerun, type Tried } from '../hooks/rerun-gate.ts';
 import { expanded } from '../hooks/shell-words.ts';
 

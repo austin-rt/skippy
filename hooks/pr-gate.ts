@@ -1,4 +1,4 @@
-// Holds a pull request into develop until the QA agent passed on its head commit (AGENTS.md, How changes get in).
+// Holds a pull request into develop, or the branch the settings name (base), until the QA agent passed on its head commit.
 //
 // SubagentStop, for qa-tester: reads the report's last `tested: <checkout> <sha>` and
 // `verdict: <...>` lines and records the verdict for that commit, only when the checkout's HEAD is that commit and git
@@ -13,9 +13,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, fullPath, GIT_VALUE_OPTIONS, inFolders, writtenFiles, type Placed, type Words } from './shell-words.ts';
-import { MAX_OUTPUT, isObject, named, output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { MAX_OUTPUT, isObject, named, output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
-export const HELD_BASE = 'develop';
 const CREATE_MCP = 'mcp__github__create_pull_request';
 // A head branch in another fork is named owner:branch.
 const OWNER_PREFIX = /^.*:/u;
@@ -32,7 +31,7 @@ export const LENSES: ReadonlyMap<string, Lens> = new Map([
   ['qa-tester', { agent: 'qa-tester', passes: ['PASS', 'NOTHING TO TEST'] }],
 ]);
 // The Makefile targets a pull request's checks cannot run, so the gate runs them: the flow coverage of the end-to-end tests,
-// and the check of the native flows' run on iOS and Android (AGENTS.md, How tests are written).
+// and the check of the native flows' run on iOS and Android (the writing-tests skill).
 export const LOCAL_CHECKS = ['e2e-coverage', 'e2e-native-proof'];
 const MAKE_TIMEOUT_MS = 120_000;
 const DEFINES_PROBE = '__pr_gate_probe__';
@@ -53,6 +52,17 @@ const LONG_NAMES = new Map([['-B', '--base'], ['-H', '--head'], ['-R', '--repo']
 export const recordsDir = (): string => process.env['SKIPPY_PR_GATE_DIR'] ?? settings.records;
 
 const recordPath = (dir: string, sha: string, agent: string): string => path.join(dir, `${sha}.${agent}`);
+// SubagentStop's stderr reaches no one when the hook exits 0 (code.claude.com/docs/en/hooks), so the refusal carries it.
+const skipPath = (dir: string, sha: string, agent: string): string => path.join(dir, `${sha}.${agent}.not-recorded`);
+
+/** Why the agent's last report on a commit was not recorded, worded to follow "has no verdict for it", or nothing. */
+function lastSkip(dir: string, sha: string, agent: string): string {
+  try {
+    return `; its last report was not recorded because ${fs.readFileSync(skipPath(dir, sha, agent), 'utf8').trim()}`;
+  } catch {
+    return '';
+  }
+}
 
 const git = (cwd: string, args: Words): string =>
   execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -64,6 +74,29 @@ export interface StopInput extends HookInput {
   last_assistant_message?: string;
 }
 
+/** Why a report could not be recorded, and the commits whose refusal should say so: the reported one, and the checkout's
+ * HEAD when it differs. */
+interface Unrecorded {
+  why: string;
+  shas: string[];
+}
+
+/** Why a verdict for this checkout and commit cannot stand, or null when the checkout is clean at that commit. A checkout
+ * anywhere counts, a worktree among them, since the verdict is kept by commit. */
+function unrecordable(checkout: string, sha: string): Unrecorded | null {
+  let head: string;
+  let changes: string;
+  try {
+    head = git(checkout, ['rev-parse', 'HEAD']);
+    changes = git(checkout, ['status', '--porcelain']);
+  } catch {
+    return { why: `git cannot read ${checkout} as a checkout`, shas: [sha] };
+  }
+  if (head !== sha) return { why: `${checkout} is at ${head.slice(0, 12)}, not the reported ${sha.slice(0, 12)}`, shas: [sha, head] };
+  if (changes !== '') return { why: `${checkout} has uncommitted changes, which the commit does not hold`, shas: [sha] };
+  return null;
+}
+
 /** Records the verdict a finished agent reports for its commit, and answers the file written, or null. */
 export function record(data: StopInput, dir: string): string | null {
   const lens = LENSES.get((data.agent_type ?? '').replace(PLUGIN_NAME, ''));
@@ -72,9 +105,12 @@ export function record(data: StopInput, dir: string): string | null {
   const verdict = lastMatch(report, VERDICT)?.[1];
   if (lens === undefined || tested === undefined || verdict === undefined) return null;
   const [, checkout = '', sha = ''] = tested;
-  if (root(checkout) === null || git(checkout, ['rev-parse', 'HEAD']) !== sha) return null;
-  if (git(checkout, ['status', '--porcelain']) !== '') return null;
+  const unrecorded = unrecordable(checkout, sha);
   fs.mkdirSync(dir, { recursive: true });
+  if (unrecorded !== null) {
+    for (const commit of unrecorded.shas) fs.writeFileSync(skipPath(dir, commit, lens.agent), `${unrecorded.why}\n`);
+    return null;
+  }
   const file = recordPath(dir, sha, lens.agent);
   fs.writeFileSync(file, `${verdict}\n`);
   return file;
@@ -85,20 +121,20 @@ export function missing(sha: string, dir: string): string | null {
   const gaps = [...LENSES.values()].flatMap(({ agent, passes }) => {
     const file = recordPath(dir, sha, agent);
     const verdict = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null;
-    if (verdict === null) return [`${agent} has no verdict for it`];
+    if (verdict === null) return [`${agent} has no verdict for it${lastSkip(dir, sha, agent)}`];
     return passes.includes(verdict) ? [] : [`${agent} answered ${verdict}`];
   });
   return gaps.length === 0 ? null : gaps.join(', and ');
 }
 
 const refusal = (quoted: string, sha: string, gaps: string): PreToolUseOutput => output('deny',
-  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the QA agent passed on its `
+  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into ${settings.base} opens only once the QA agent passed on its `
   + `head commit ${sha.slice(0, 12)}, and ${gaps}. Commit everything, then run it on the checkout at that commit: `
-  + `Agent(subagent_type: "${named('qa-tester')}", model: "sonnet"), ` + 'and fix what it finds. A fix is a new commit, so it runs '
+  + `Agent(subagent_type: "${named('qa-tester')}", model: "sonnet"), and fix what it finds.` + ' A fix is a new commit, so it runs '
   + 'again on it.');
 
 const unreadHead = (quoted: string): PreToolUseOutput => output('deny',
-  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the QA agent passed on its `
+  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into ${settings.base} opens only once the QA agent passed on its `
   + 'head commit, and that commit cannot be read from a branch of the checkout or from GitHub. Push the branch, name it '
   + 'with --head, and run it again.');
 
@@ -300,8 +336,8 @@ function ghApiPullRequest(words: Words, cwd: string, lookups: Lookups, earlier: 
     if (method !== 'POST') return null;
     const opts = new Map<string, string>([['--head', fields.get('head') ?? '']]);
     if (repo !== undefined) opts.set('--repo', repo);
-    // A body whose base cannot be read is held as one into develop.
-    return { base: fields.get('base') ?? HELD_BASE, heads: () => createdHeads(cwd, opts, lookups, earlier.map(([command]) => command)), cwd };
+    // A body whose base cannot be read is held as one into the held branch.
+    return { base: fields.get('base') ?? settings.base, heads: () => createdHeads(cwd, opts, lookups, earlier.map(([command]) => command)), cwd };
   }
   return ready !== undefined && method === 'POST' ? existing(lookups.pullRequest(cwd, number, repo), cwd) : null;
 }
@@ -384,7 +420,7 @@ export function localProblem(cwd: string, sha: string, lookups: Lookups): string
 }
 
 const localRefusal = (quoted: string, sha: string, problem: string): PreToolUseOutput => output('deny',
-  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into develop opens only once the checks its repository `
+  `skippy/hooks/pr-gate.ts denied \`${quoted}\`: a pull request into ${settings.base} opens only once the checks its repository `
   + `runs on a person's machine pass on its head commit ${sha.slice(0, 12)}, and ${problem}\nFix what it names and make the `
   + 'call again. A change to the code goes in a new commit, which the QA agent then tests again.');
 
@@ -399,7 +435,7 @@ export function gate(data: HookInput, dir: string, lookups: Lookups = LOOKUPS): 
     ? line.map(([words, cwd], i) => [words.join(' '), openedBy(words, cwd, lookups, line.slice(0, i))])
     : [[`${tool} ${text(input['owner'])}/${text(input['repo'])}`, mcpPullRequest(tool, input, lookups, data.cwd ?? process.cwd())]];
   for (const [quoted, pr] of opened) {
-    if (pr?.base !== HELD_BASE) continue;
+    if (pr?.base !== settings.base) continue;
     let shas: string[];
     try {
       shas = pr.heads();
@@ -429,4 +465,4 @@ export function decide(data: StopInput): PreToolUseOutput | null {
   return gate(data, recordsDir());
 }
 
-if (import.meta.main) runHook(decide);
+if (import.meta.main) runHook(decide, 'pr-gate');

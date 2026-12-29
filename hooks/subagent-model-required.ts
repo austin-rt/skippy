@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { output, covered, settings, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, covered, settings, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 const GUIDE = 'Pick the least capable model that fits: haiku for lookups and file:line answers, sonnet for reading, ' +
   'summarizing and routine edits, opus or fable only for hard reasoning or design. Look-up-and-report with no analysis ' +

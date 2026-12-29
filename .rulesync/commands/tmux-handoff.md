@@ -1,6 +1,10 @@
 ---
-description: Hand a task to a new Claude Code agent in its own tmux session, with the task handoff as its first prompt. Run it only when the user types /tmux-handoff or asks in their own words for a tmux handoff. Never on your own judgement, and never in place of a subagent.
-argument-hint: [the task to hand over, or leave empty for the current task]
+targets:
+  - '*'
+description: >-
+  Hand a task to a new Claude Code agent in its own tmux session, with the task handoff as its first prompt. Run it only when the user types /tmux-handoff or asks in their own words for a tmux handoff. Never on your own judgement, and never in place of a subagent.
+claudecode:
+  argument-hint: '[the task to hand over, or leave empty for the current task]'
 ---
 
 Hand this task to a new agent in its own tmux session: $ARGUMENTS

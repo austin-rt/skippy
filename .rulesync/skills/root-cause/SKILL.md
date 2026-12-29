@@ -1,6 +1,8 @@
 ---
 name: root-cause
 description: Chase a failure to its true root before fixing anything, then fix the root and unwind the symptom fixes. Use for any failure, delay, wrong behaviour or repeated waste, and whenever the user asks "what's the root", "what's the root of this issue", "why did this happen", "5 whys", "find the root cause", "fix the root", "/root-cause", or rejects a fix as treating a symptom.
+targets:
+  - '*'
 ---
 Version 2026-12-24.
 

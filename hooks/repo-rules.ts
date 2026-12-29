@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commands } from './shell-words.ts';
-import { covered, isObject, output, readState, callRoot, runEvent, settings, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { covered, isObject, output, readState, callRoot, runEvent, settings, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 export const STATE_DIR_NAME = 'skippy-repo-rules';
 export const HOOK = 'skippy/hooks/repo-rules.ts';
@@ -206,4 +206,4 @@ export function handle(data: HookInput): Answer {
   return {};
 }
 
-if (import.meta.main) runEvent(handle);
+if (import.meta.main) runEvent('repo-rules', handle);

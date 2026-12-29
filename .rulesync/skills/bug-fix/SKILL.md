@@ -6,6 +6,8 @@ description: >-
   regression test that fails first, fix the root cause, and prove the fix through the UI or the API with a before and
   after. Use for any bug report, failed run, wrong behaviour or broken flow, for every bug, gap or broken thing found
   during other work, on "fix this bug", "this is broken", "fix #N", and "/bug-fix".
+targets:
+  - '*'
 ---
 The repository's own layer (its README and AGENTS.md) names the integration branch, the local stack,
 the checks and the way a pull request gets in. Where this skill says `develop`, read the integration branch that layer

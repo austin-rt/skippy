@@ -1,6 +1,8 @@
 ---
 name: answer-questions
 description: TRIGGER, load FIRST, before any other tool call, search or answer, whenever the user's message asks anything. A question from the user asks for clarity, never gives an instruction, so answer it and change, start, stop or pass on nothing because of it. Load it for every question, about any subject, short or simple, in any phrasing, with or without a question mark, including "why…", "what is…", "how does…", "can't we…", "couldn't we…", "why not…", "is there…", "are these…", "does it…", "should we…", "what about…", "or is there a…", "wouldn't it be better to…", "so when X happens…?" and a suggestion phrased as a question. Also use when a message mixes a question with an instruction.
+targets:
+  - '*'
 ---
 A question from the user asks for understanding. The answer is the whole task it sets.
 

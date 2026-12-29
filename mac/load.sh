@@ -8,8 +8,8 @@
 # Then the N heaviest sessions (default 5) by memory footprint, resident plus compressed, of their whole
 # process tree, and the heaviest processes by CPU. Read-only.
 # --docker-vm prints the VM's reading alone (vm_read, below) and exits with the read's status, 124 when the VM did not answer.
-# --until-over reads it once a minute and returns, with the last reading, after three in a row that read OVER or mark the VM so. The lead keeps one
-# running for each Mac, and its end is what has the lead bring the load down . It exits 1 on a reading with no verdict, and once what started it is gone,
+# --until-over reads it once a minute and returns, with the last reading, after three in a row that read OVER or mark the VM so. A session that
+# keeps one running hears from its end that the load has to come down. It exits 1 on a reading with no verdict, and once what started it is gone,
 # so a dropped SSH connection leaves none behind.
 if [ "${1:-}" = "--until-over" ]; then
   over=0
@@ -30,7 +30,7 @@ fi
 # boot, or none) are read from inside it. LOAD_DOCKER_VM replaces the read in tests.
 vm_read() {
   [ -n "${LOAD_DOCKER_VM:-}" ] && { eval "$LOAD_DOCKER_VM"; return; }
-  PATH=/opt/homebrew/bin:/usr/local/bin:$PATH "$(dirname "$0")/time-limit.sh" 10 colima ssh -- sh -c \
+  PATH=/opt/homebrew/bin:/usr/local/bin:$PATH "$(dirname "$(realpath "$0")")/time-limit.sh" 10 colima ssh -- sh -c \
     "awk '/^(MemTotal|MemAvailable):/{print \$2}' /proc/meminfo; cut -d' ' -f1 /proc/uptime; sudo dmesg | awk '/Killed process/{match(\$0, /[0-9]+[.][0-9]+/); t=substr(\$0, RSTART, RLENGTH)} END{print (t == \"\" ? \"none\" : t)}'" 2>/dev/null </dev/null
 }
 if [ "${1:-}" = "--docker-vm" ]; then (vm_read) | tr '\n' ' '; exit "${PIPESTATUS[0]}"; fi
@@ -51,8 +51,7 @@ s0=$(swapins)
 busy=$(iostat -c 4 -w 1 -n 0 | awk 'NR > 3 {b += $1 + $2; n++} END {printf "%d", n ? b / n : 0}')
 swap_rate=$(( ($(swapins) - s0) / 3 ))
 # CPU reads FULL while it still has room for one more check run, which takes four cores (VITEST_MAX_WORKERS in
-# settings.json), and five points to grow: on both Macs the same test run took 30 to 60 percent longer once it started
-# past that point. The swap and memory figures are first values from one evening's readings.
+# settings.json), and five points to grow: a test run took 30 to 60 percent longer once it started past that point.
 full_cpu=$((100 - 400 / cores - 5))
 verdict=OK
 [ "$busy" -ge "$full_cpu" ] && verdict=FULL

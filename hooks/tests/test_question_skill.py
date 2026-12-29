@@ -10,24 +10,24 @@ asks = question_skill.asks
 
 class Questions(unittest.TestCase):
     def test_a_message_ending_in_a_question_mark_asks(self):
-        self.assertTrue(asks('the lead runs next-pair.sh at the end?'))
+        self.assertTrue(asks('the release runs deploy.sh at the end?'))
 
     def test_a_question_word_with_no_question_mark_asks(self):
-        self.assertTrue(asks('why does the lead run next-pair.sh'))
+        self.assertTrue(asks('why does the release run deploy.sh'))
 
     def test_a_suggestion_phrased_as_a_question_asks(self):
         self.assertTrue(asks("can't light/dark be a switch"))
 
     def test_a_question_after_an_instruction_asks(self):
-        self.assertTrue(asks('start an engineer on this. is there a rule for which Mac'))
+        self.assertTrue(asks('start a build on this. is there a rule for which Mac'))
 
     def test_a_question_opened_with_so_asks(self):
-        self.assertTrue(asks('so when an engineer stalls, the lead clears it'))
+        self.assertTrue(asks('so when a build stalls, the queue clears it'))
 
 
 class Instructions(unittest.TestCase):
     def test_a_plain_instruction_does_not_ask(self):
-        self.assertFalse(asks('start an engineer on this'))
+        self.assertFalse(asks('start a build on this'))
 
     def test_an_instruction_starting_with_do_does_not_ask(self):
         self.assertFalse(asks('do the release now'))
@@ -39,7 +39,7 @@ class Instructions(unittest.TestCase):
         self.assertFalse(asks('/open-session what did we do?'))
 
     def test_a_question_word_inside_a_sentence_does_not_ask(self):
-        self.assertFalse(asks('file a ticket for what the lead missed'))
+        self.assertFalse(asks('file a ticket for what the review missed'))
 
 
 if __name__ == '__main__':

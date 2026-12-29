@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import './scope.ts';
 import { decide, gate, ghOptions, LOOKUPS, missing, record, recordsDir, type Lookups, type MakeRun, type PullRequest, type StopInput } from '../hooks/pr-gate.ts';
 
 const HOOK = fileURLToPath(new URL('../hooks/pr-gate.ts', import.meta.url));
@@ -105,7 +106,18 @@ void describe('recording a verdict', () => {
     assert.equal(record(stop('skippy:qa-tester', `tested: ${checkout} ${FIRST}`), records), null);
   });
 
-  void it('records nothing for a checkout outside an acme workspace', () => {
+  void it('records for a clean worktree outside the workspace folder, such as one under ~/.cache/worktrees', () => {
+    const outside = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-outside-'))), 'wt');
+    git('worktree', 'add', '-q', '--detach', outside, FIRST);
+    try {
+      assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records), path.join(records, `${FIRST}.qa-tester`));
+    } finally {
+      git('worktree', 'remove', '--force', outside);
+      fs.rmSync(path.dirname(outside), { recursive: true, force: true });
+    }
+  });
+
+  void it('records nothing for a folder git cannot read as a checkout', () => {
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-pr-gate-outside-')));
     try {
       assert.equal(record(stop('skippy:qa-tester', report(FIRST, 'PASS', outside)), records), null);
@@ -292,7 +304,7 @@ void describe('a pull request opened through the GitHub MCP tool', () => {
 
   void it('reads a head in another fork, named owner:branch, by its branch', () => {
     const fork: StopInput = { tool_name: 'mcp__github__create_pull_request', cwd: checkout,
-      tool_input: { owner: 'acme', repo: 'app', head: 'ada:feat/x', base: 'develop' } };
+      tool_input: { owner: 'acme', repo: 'app', head: 'someone:feat/x', base: 'develop' } };
     passQa(FIRST);
     assert.equal(reason(fork, remote), null);
   });

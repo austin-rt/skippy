@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it, mock } from 'node:test';
-import { decide as runAll } from '../hooks/run.ts';
+import { run as runAll } from './scope.ts';
 import { decide, reason } from '../hooks/vault-by-id.ts';
 import { serenaState, type HookInput } from '../hooks/lib.ts';
 
@@ -17,7 +17,7 @@ after(() => {
   fs.rmSync(outside, { recursive: true, force: true });
 });
 
-const ID = '00000003-0000-4000-8000-000000000000';
+const ID = '00000001-0000-4000-8000-000000000000';
 const LISTING = "bw list items --search a | jq -r '.[]|[.id,.name]|@tsv'";
 const SEARCH = 'bw list items --search x';
 const FIRST_CASE = 'def secret(q):\n    return json.loads(subprocess.check_output(["bw","list","items","--search",q]))[0]["login"]["password"]';
@@ -159,7 +159,7 @@ void describe('a search in Bash', () => {
 void describe('a read by name in Bash', () => {
   void it('is refused for a name, a short id or a variable set to a name in the line', () => {
     expect([
-      [bash('bw get password "dev: desk app administrator"'), true],
+      [bash('bw get password "Desk dev: administrator"'), true],
       [bash('bw get item 00000001'), true],
       [bash('N="a name"; bw get item "$N"'), true],
       [bash('bw get notes -- "a name"'), true],
@@ -551,7 +551,7 @@ void describe('the vault servers', () => {
     for (const server of ['mcp__bitwarden__', 'mcp__bitwarden-2__', 'mcp__gateway__bitwarden-']) {
       expect([
         [tool(`${server}list`, { type: 'items', search: 'x' }), true],
-        [tool(`${server}get`, { object: 'password', id: 'Desk app API access token' }), true],
+        [tool(`${server}get`, { object: 'password', id: 'Desk API access token' }), true],
         [tool(`${server}list`, { type: 'folders' }), false],
         [tool(`${server}get`, { object: 'password', id: ID }), false],
         [tool(`${server}get`, { object: 'folder', id: 'x' }), false],

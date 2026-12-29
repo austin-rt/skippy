@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import './scope.ts';
 import { commitSkipsHooks, decide, refusal } from '../hooks/destructive-git-guard.ts';
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-git-guard-')));

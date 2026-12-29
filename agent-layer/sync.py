@@ -18,6 +18,17 @@ import time
 import tomllib
 from pathlib import Path
 
+def setting(name, default):
+    """A setting of ~/.claude/skippy.json, or of the file SKIPPY_CONFIG names."""
+    try:
+        path = os.environ.get("SKIPPY_CONFIG") or os.path.expanduser("~/.claude/skippy.json")
+        return json.loads(Path(path).read_text()).get(name, default)
+    except (OSError, ValueError, AttributeError):
+        return default
+
+
+# What the files written for the other agents are named after.
+NAME = setting("layerName", "personal")
 WRITTEN_BY = "Written by ~/.claude/agent-layer/sync.py. Change the source in ~/.claude, not this file."
 # What every file this script writes carries, so one whose source is gone can be told from a hand-made one.
 MARK = "Written by ~/.claude/agent-layer/sync.py"
@@ -30,10 +41,10 @@ INSTRUCTIONS = ".claude/agent-layer/instructions.md"
 # Cursor's CLI takes subagents only from the workspace or from a plugin, and a plugin's files must really sit inside
 # it, not behind a link. So the one copy of the subagents lives in this plugin and ~/.claude/agents links to it.
 CURSOR_PLUGINS = ".claude/agent-layer/cursor-local"
-AGENTS_HOME = CURSOR_PLUGINS + "/ada/agents"
-PLUGIN_MANIFEST = CURSOR_PLUGINS + "/ada/.cursor-plugin/plugin.json"
+AGENTS_HOME = CURSOR_PLUGINS + "/" + NAME + "/agents"
+PLUGIN_MANIFEST = CURSOR_PLUGINS + "/" + NAME + "/.cursor-plugin/plugin.json"
 # Cursor applies a rule with this frontmatter to every workspace under ~. The other agents read it as plain text.
-CURSOR_RULE = "---\ndescription: the user's own rules, from ~/.claude/CLAUDE.md and ~/.claude/rules\nalwaysApply: true\n---\n"
+CURSOR_RULE = "---\ndescription: The user's own rules, from ~/.claude/CLAUDE.md and ~/.claude/rules\nalwaysApply: true\n---\n"
 
 LINKS = {
     ".codex/AGENTS.md": INSTRUCTIONS,
@@ -45,7 +56,7 @@ LINKS = {
     ".kiro/agents": ".claude/agents",
     ".copilot/agents": ".claude/agents",
     # Cursor reads .cursor/rules in the workspace and every folder above it, so ~/.cursor/rules covers all of ~.
-    ".cursor/rules/ada.mdc": INSTRUCTIONS,
+    ".cursor/rules/%s.mdc" % NAME: INSTRUCTIONS,
     ".cursor/plugins/local": CURSOR_PLUGINS,
     ".claude/agents": AGENTS_HOME,
 }
@@ -53,14 +64,11 @@ LINKS = {
 # The PreToolUse guards in ~/.claude/settings.json that hold for any agent, with the same matchers. Claude-only hooks
 # (memory, compaction, permission prompts) stay out. Only Codex sends Claude's payload, so only Codex runs a .sh guard:
 # agent-hook.py translates for the others and runs .py hooks only.
-GUARDS = [
-    ("Bash", "no-manual-ship.sh"),
-    ("Bash", "destructive-git-guard.py"),
-    ("Bash|mcp__github__.*", "no-coauthor.py"),
-    ("Bash|Read|Grep", "codebase-memory-first.py"),
-    ("Edit|MultiEdit|Write|Bash", "edit-requires-serena.py"),
-    ("Agent|Workflow", "subagent-model-required.py"),
-]
+# The settings' guards, a list of [matcher, script] pairs, stand in for these.
+GUARDS = setting("guards", [
+    ["Bash|Read|Grep", "codebase-memory-first.py"],
+    ["Edit|MultiEdit|Write|Bash", "edit-requires-serena.py"],
+])
 
 # Serena's context per agent. Claude's points at a context file written for Claude Code.
 SERENA_CONTEXT = {"codex": "codex", "cursor": "ide", "copilot": "ide", "kiro": "ide"}
@@ -165,12 +173,12 @@ def scoped_rules(home):
         _, body = frontmatter(text)
         body = "<!-- %s -->\n\n%s\n" % (WRITTEN_BY, body.strip())
         name, joined = path.stem, ",".join(globs)
-        about = "the user's rule %s, for files matching %s" % (name, joined)
-        out[".cursor/rules/ada-%s.mdc" % name] = File(
+        about = "The rule %s, for files matching %s" % (name, joined)
+        out[".cursor/rules/%s-%s.mdc" % (NAME, name)] = File(
             "---\ndescription: %s\nglobs: %s\nalwaysApply: false\n---\n%s" % (about, joined, body))
-        out[".copilot/instructions/ada-%s.instructions.md" % name] = File(
+        out[".copilot/instructions/%s-%s.instructions.md" % (NAME, name)] = File(
             "---\napplyTo: %s\n---\n%s" % (json.dumps(joined), body))
-        out[".kiro/steering/ada-%s.md" % name] = File(
+        out[".kiro/steering/%s-%s.md" % (NAME, name)] = File(
             "---\ninclusion: fileMatch\nfileMatchPattern: %s\n---\n%s" % (json.dumps(globs), body))
         # Codex has no rules for some files only, so it gets a skill whose description names the files.
         out[".codex/skills/%s/SKILL.md" % name] = File(
@@ -322,7 +330,7 @@ def merged_codex_config(text, servers, synced_before):
 def expected(home):
     claude = home / ".claude"
     out = {INSTRUCTIONS: File(agents_md(home)), PLUGIN_MANIFEST: File(json.dumps(
-        {"name": "ada", "description": "the user's own subagents for Cursor. " + WRITTEN_BY}, indent=2) + "\n")}
+        {"name": NAME, "description": "The user's own subagents for Cursor. " + WRITTEN_BY}, indent=2) + "\n")}
     out.update({path: Link(home / target) for path, target in LINKS.items()})
     for path in sorted((claude / "agents").glob("*.md")):
         out[".codex/agents/%s.toml" % path.stem] = File(codex_agent(path.read_text(), path.stem, home))
@@ -345,8 +353,8 @@ def synced_before(home):
 
 
 # The folders this script writes copies into, each with the pattern of what it writes there.
-WRITTEN_FILES = [(".codex/agents", "*.toml"), (".cursor/rules", "ada-*.mdc"),
-                 (".copilot/instructions", "ada-*.instructions.md"), (".kiro/steering", "ada-*.md"),
+WRITTEN_FILES = [(".codex/agents", "*.toml"), (".cursor/rules", NAME + "-*.mdc"),
+                 (".copilot/instructions", NAME + "-*.instructions.md"), (".kiro/steering", NAME + "-*.md"),
                  (".codex/skills", "*/SKILL.md")]
 
 

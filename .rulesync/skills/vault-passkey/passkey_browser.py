@@ -2,23 +2,20 @@
 
 The bw CLI stores passkeys but cannot answer a site's request for one. Chrome's virtual
 authenticator (DevTools WebAuthn domain) can, once the vault passkey is loaded into it.
-Run with ~/.local/bin/browser-python, which has Playwright. Needs bw unlocked with BW_SESSION set.
+Run with a Python that has Playwright. Needs bw unlocked with BW_SESSION set.
 """
 import base64
 import json
-import os
 import subprocess
 import time
 from contextlib import contextmanager
 
-BW_ENV = {"BITWARDENCLI_APPDATA_DIR": os.path.expanduser("~/.config/bitwarden-cli-personal")}
 # Sign-in pages serve automated Chrome a blocked page without an ordinary user agent.
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 
 
 def bw(*args):
-    env = {**BW_ENV, **os.environ}
-    out = subprocess.run(["bw", *args], capture_output=True, text=True, env=env)
+    out = subprocess.run(["bw", *args], capture_output=True, text=True)
     if out.returncode:
         raise SystemExit(f"bw {args[0]} failed: {out.stderr.strip()[:200]}. Is the vault unlocked with BW_SESSION set?")
     return json.loads(out.stdout)

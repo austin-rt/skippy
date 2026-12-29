@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import './scope.ts';
 import { cleaned, configScopes, decide, problems } from '../hooks/conventional-commits.ts';
 import type { HookInput } from '../hooks/lib.ts';
 

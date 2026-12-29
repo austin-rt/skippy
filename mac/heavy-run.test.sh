@@ -505,11 +505,11 @@ reset; rm -f "$t/ran"
 check "a check reads no device or Docker probe, so one that hangs does not stop it" \
   "$(probed_check() { env -u HEAVY_STACKS PATH="$t/probe:$PATH" HEAVY_PROBE_SECONDS=1 HEAVY_SESSION=$$ bash "$here/heavy-run.sh" --check "touch $t/ran" >/dev/null 2>&1; echo "exit $?"; }; probed_check) $(ran)" "exit 0 ran"
 
-# The purge of Docker's disk after a run, through a stand-in in a home folder of its own.
-mkdir -p "$t/home/.claude/disk-guard"; echo "touch $t/pruned" > "$t/home/.claude/disk-guard/prune.sh"
+# The purge of Docker's disk after a run, through a stand-in for prune.sh.
+mkdir -p "$t/home"; echo "touch $t/pruned" > "$t/prune.sh"
 pruned() {
   reset; rm -f "$t/pruned"
-  env -u HEAVY_STACKS HOME="$t/home" PATH="$t/dockerbin:$t/nodevices:$PATH" HEAVY_SESSION=$$ bash "$here/heavy-run.sh" "$@" >/dev/null 2>&1
+  env -u HEAVY_STACKS HEAVY_PRUNE="$t/prune.sh" HOME="$t/home" PATH="$t/dockerbin:$t/nodevices:$PATH" HEAVY_SESSION=$$ bash "$here/heavy-run.sh" "$@" >/dev/null 2>&1
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$t/pruned" ] && break; sleep 0.1; done
   [ -e "$t/pruned" ] && echo pruned || echo left
 }
@@ -669,7 +669,7 @@ single|: npm run -s typecheck
 single|: node --test test/credentials.test.ts > $t/out.log 2>&1
 single|: node --import tsx --test --test-reporter spec a.test.ts; echo "exit \$?"
 single|: npx vitest run "src/a.test.tsx" || true
-single|: bash ~/.claude/skills/team-system/scripts/time-limit.sh 300 npx tsc -p . | tee $t/out.log
+single|: bash ~/bin/time-limit.sh 300 npx tsc -p . | tee $t/out.log
 single|: npm --prefix app run typecheck
 test|: npm --prefix app run test
 test|: node --test 'infra/*.test.ts'
@@ -847,11 +847,11 @@ check "show gives the whole minutes since a run arrived" \
 reset; ticket $queued $other 0 "Thu Jan  1 00:00:00 1970"
 check "show leaves out a ticket whose waiter died" "$(queue .queue)" "[]"
 
-reset; load OVER; waiting_run $third "make -C ~/.cache/claude-sessions/00000002-0000-4000-8000-000000000000/x"
-want='"session 00000002-0000-4000-8000-000000000000"'
+reset; load OVER; waiting_run $third "make -C ~/.cache/claude-sessions/01234567-89ab-cdef-0123-456789abcdef/x"
+want='"session 01234567-89ab-cdef-0123-456789abcdef"'
 check "show names a run started over SSH by the session id in its folder" "$(shown '.queue[0].session' "$want")" "$want"
 stop_waiter $waiter
-reset; ticket $queued $third 0; perl -pi -e 's|^waiting command$|docker build in /x/claude-sessions/00000002-0000-4000-8000-000000000000/y|' "$t/lock.waiting"/*
+reset; ticket $queued $third 0; perl -pi -e 's|^waiting command$|docker build in /x/claude-sessions/01234567-89ab-cdef-0123-456789abcdef/y|' "$t/lock.waiting"/*
 check "show names a docker call started over SSH by the session id in its folder" "$(queue '.queue[0].session')" "$want"
 
 reset; ticket $queued $other 0; echo '{"slots":[],"queue":[{"session":"by hand"}]}' > "$HEAVY_QUEUE"

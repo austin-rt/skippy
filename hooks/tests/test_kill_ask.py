@@ -426,8 +426,8 @@ class Services(unittest.TestCase):
                 ("/Applications/Docker.app/Contents/MacOS/com.docker.backend", ["com.docker.backend"], "com.docker.backe"),
                 ("/opt/homebrew/bin/containerd", ["containerd"], "containerd"),
                 ("/opt/homebrew/bin/adb", ["adb", "-L", "tcp:5037", "fork-server"], "adb"),
-                ("/bin/bash", ["bash", "/Users/a/.claude/skills/team-system/scripts/phone-run.sh", "android"], "bash"),
-                ("/usr/local/bin/python3", ["python3", "/Users/a/.claude/skills/team-system/scripts/phone_run.py"], "Python"),
+                ("/bin/bash", ["bash", "/Users/a/bin/phone-run.sh", "android"], "bash"),
+                ("/usr/local/bin/python3", ["python3", "/Users/a/bin/phone_run.py"], "Python"),
                 ("/usr/local/bin/node", ["node", "/Users/a/.npm/_npx/x/node_modules/.bin/mcp-server-playwright"], "node"),
                 ("/Users/a/.local/bin/uv", ["uv", "run", "serena", "start-mcp-server"], "uv")):
             self.assertIsNotNone(hook.service(exe, argv, comm), exe)

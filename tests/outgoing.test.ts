@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { bashOutgoing, outgoing, strings } from '../hooks/outgoing.ts';
+import './scope.ts';
+import { configure, settings } from '../hooks/lib.ts';
+import { chatPost, bashOutgoing, outgoing, strings } from '../hooks/outgoing.ts';
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-outgoing-')));
 after(() => {
@@ -125,6 +127,13 @@ void describe('outgoing', () => {
     const files = [{ path: 'a', content: 'c' }];
     assert.deepEqual(outgoing({ tool_name: 'mcp__github__push_files', tool_input: { message: 'm', files } }).texts, [
       { where: 'the GitHub call', text: 'm\na\nc' }]);
+  });
+
+  void it('reads no chat post when the settings name no chat', () => {
+    const { chatPosts } = settings;
+    configure({ chatPosts: null });
+    assert.equal(chatPost('mcp__chat__send'), false);
+    configure({ chatPosts });
   });
 
   void it('reads a chat post through each of its tools', () => {

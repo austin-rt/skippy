@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import './scope.ts';
 import { decide, fileText } from '../hooks/no-coauthor.ts';
 import type { HookInput } from '../hooks/lib.ts';
 
@@ -19,7 +20,7 @@ after(() => {
 const TRAILER = 'Co-Authored-' + 'By: A <noreply@anthropic.com>';
 const refused = (tool: string, line: string): string =>
   `skippy/hooks/no-coauthor.ts denied this ${tool} call: its message carries AI attribution in the line \`${line}\`. Commits and ` +
-  "pull requests in acme repositories carry none. Remove every 'Co-Authored-By' trailer and 'Generated with Claude Code' " +
+  "pull requests carry none. Remove every 'Co-Authored-By' trailer and 'Generated with Claude Code' " +
   'line and run it again with the plain message. Its source is hooks/no-coauthor.ts in austin-rt/skippy.';
 const bash = (command: string, cwd = repo): HookInput => ({ tool_name: 'Bash', tool_input: { command }, cwd });
 const github = (tool: string, toolInput: Record<string, unknown>): HookInput => ({ tool_name: tool, tool_input: toolInput, cwd: repo });

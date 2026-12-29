@@ -1,0 +1,3 @@
+#!/bin/bash
+# docker-compose, through the docker script beside it.
+DOCKER_SHIM_NAME=docker-compose exec "$(dirname "$(realpath "$0")")/docker" "$@"

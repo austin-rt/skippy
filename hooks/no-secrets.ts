@@ -8,7 +8,7 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { outgoing, type Source } from './outgoing.ts';
-import { MAX_OUTPUT, output, covered, runHook, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { MAX_OUTPUT, output, covered, runHook, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // Credentials that carry a fixed prefix or frame, after gitleaks' default rules (github.com/gitleaks/gitleaks,
 // config/gitleaks.toml). A secret with no shape of its own, such as a password, is left to the person.

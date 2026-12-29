@@ -10,7 +10,7 @@
 // with no decision.
 import fs from 'node:fs';
 import path from 'node:path';
-import { hasState, isObject, named, output, readState, covered, runEvent, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { hasState, isObject, named, output, readState, covered, runEvent, statePath, text, writeState, type Answer, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 export const STATE_DIR_NAME = 'skippy-context-handoff';
 export const HANDOFF_FILE = 'task-handoff.md';
@@ -197,4 +197,4 @@ export function handle(data: HookInput): Answer {
   }
 }
 
-if (import.meta.main) runEvent(handle);
+if (import.meta.main) runEvent('context-handoff', handle);

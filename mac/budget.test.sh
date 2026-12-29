@@ -22,7 +22,7 @@ check() {
   [ -n "${GONE:-}" ] && echo "$GONE" > "$dir/claims/2.0-99999"
   # proc-use.py's lines: pid, footprint in MB, CPU seconds used, and those with its ended children's
   printf '%s\n' "${USE:-}" > "$dir/use"
-  local out; out=$(BUDGET_NOW=10000 BUDGET_MAC=$mac BUDGET_LOAD="$load" BUDGET_ROSTER="$dir/roster.json" BUDGET_SESSIONS="$dir/sessions" \
+  local out; out=$(BUDGET_NOW=10000 BUDGET_MAC=$mac BUDGET_QUIET=air BUDGET_LOAD="$load" BUDGET_ROSTER="$dir/roster.json" BUDGET_SESSIONS="$dir/sessions" \
     BUDGET_CLAIMS="$dir/claims" BUDGET_PS="$dir/ps" BUDGET_USE="$dir/use" BUDGET_CALL=${CALL:-0} bash "$here/budget.sh" "$@")
   if [[ $out == "$want"* && $out == *"$text"* ]]; then echo "ok   $name"; else echo "FAIL $name: $out"; fails=$((fails + 1)); fi
 }
@@ -34,13 +34,13 @@ check "three light engineers each owe what they may grow into" pro "$(L 20 61)" 
   "ROOM:" "has 19.5 GB free, keeps 6.4 GB free and owes 3.0 GB to 3 engineers and 0 heavy runs, leaving 10.1 GB"
 check "nothing starts while the load reads FULL" pro "$(L 50 61 normal 8 32 FULL)" "e1" "$three" "NO ROOM:" "load reads FULL: CPU 50%"
 check "no engineer starts while memory pressure is above normal" pro "$(L 20 61 warn)" "e1" "$three" "NO ROOM:" "memory pressure is warn"
-# The small Mac: warn, 23% busy, 46% free.
+# A 24 GB Mac: warn, 23% busy, 46% free.
 check "a browser run that fits starts at warn" air "$(L 23 46 warn 10 24)" "e1" "$three" "ROOM: a browser" "" --kind browser
 check "a native build that does not fit waits at warn, with nothing else going" air "$(L 23 46 warn 10 24)" "" "" "NO ROOM: a native" "" --kind native
 check "a Mac that swaps starts nothing at warn" air "$(L 23 46 warn 10 24 FULL)" "" "" "NO ROOM:" "load reads FULL" --kind browser
 check "nothing starts while pressure could not be read" air "$(L 23 46 'level 3' 10 24)" "" "" "NO ROOM:" "memory pressure is level 3" --kind browser
-CALL=1 check "the small Mac starts nothing during a call" air "$(L 20 61 normal 10 24)" "e1" "$three" "NO ROOM:" "this Mac is on a call"
-CALL=1 check "the large Mac ignores the call reading" pro "$(L 20 61)" "e1" "$three" "ROOM:" ""
+CALL=1 check "a Mac kept quiet on calls starts nothing during a call" air "$(L 20 61 normal 10 24)" "e1" "$three" "NO ROOM:" "the air is on a call"
+CALL=1 check "any other Mac ignores the call reading" pro "$(L 20 61)" "e1" "$three" "ROOM:" ""
 # 50% of 32 GB is 16384 MB, less the 6553 MB floor: 2695 owed leaves exactly 7136, an engineer's 1536 beside the 5600 of
 # two browser runs.
 fit="11 1 0 0 claude e1
@@ -87,20 +87,20 @@ check "a hundredth of a core short has no room" pro "$(L 45 61)" "" "500 1 0 0 b
 600 1 0 0 bash heavy-run.sh install
 601 600 1100000 209.0 npm" "NO ROOM:" "has 4.0 cores under 95% busy once 0.0 owed" --kind test
 # A phone run's flows drive a browser or an app on the phone, so past its bundling it takes one core of the Mac at most.
-phone="400 1 9000 0.0 /Applications/Python.app/Contents/MacOS/Python /Users/a/.claude/skills/team-system/scripts/phone_run.py android bash flows.sh
+phone="400 1 9000 0.0 /Applications/Python.app/Contents/MacOS/Python /Users/a/bin/phone_run.py android bash flows.sh
 500 400 0 0.0 bash heavy-run.sh browser
 501 500 1024000 0.0 node playwright
 502 501 1024000 0.0 node expo start"
 bundled=$'501 1000 40\n502 1000 80'
-USE=$bundled check "a test run starts beside a phone run on the large Mac at 25% busy" pro "$(L 25 75)" "" "$phone" "ROOM:" "has 4.6 cores under 95% busy once 1.0 owed" --kind test
-USE=$bundled check "an install starts beside a phone run on the large Mac at 33% busy" pro "$(L 33 75)" "" "$phone" "ROOM:" "has 4.0 cores" --kind install
-# The small Mac: three engineers and an iPhone run, each with much of its memory compressed.
-USE=$'100 344 9\n200 547 9\n300 1651 9\n501 1300 40\n502 1309 80' check "a browser run starts beside a phone run on the small Mac at 16% busy" \
+USE=$bundled check "a test run starts beside a phone run on a large Mac at 25% busy" pro "$(L 25 75)" "" "$phone" "ROOM:" "has 4.6 cores under 95% busy once 1.0 owed" --kind test
+USE=$bundled check "an install starts beside a phone run on a large Mac at 33% busy" pro "$(L 33 75)" "" "$phone" "ROOM:" "has 4.0 cores" --kind install
+# A 24 GB Mac: three engineers and an iPhone run, each with much of its memory compressed.
+USE=$'100 344 9\n200 547 9\n300 1651 9\n501 1300 40\n502 1309 80' check "a browser run starts beside a phone run on a small Mac at 16% busy" \
   air "$(L 16 47 normal 10 24)" "e1 e2 e3" "100 1 394240 0.0 claude e1
 200 1 400384 0.0 claude e2
 300 1 838656 0.0 claude e3
 ${phone//1024000/873472}" "ROOM:" "to 3 engineers and 1 heavy runs (browser), leaving 4.8 GB" --kind browser
-# The small Mac: five engineers and a phone run, with four runs waiting.
+# A 24 GB Mac: five engineers and a phone run, with four runs waiting.
 five="100 1 1350656 0.0 claude e1
 200 1 514048 0.0 claude e2
 300 1 365568 0.0 claude e3
@@ -108,14 +108,14 @@ five="100 1 1350656 0.0 claude e1
 420 1 307200 0.0 claude e5
 ${phone/400 1 /400 200 }"
 ids="e1 e2 e3 e4 e5" full=$'501 1300 40\n502 1309 80'
-USE=$full check "a browser run starts beside a phone run on an Air holding five engineers" \
+USE=$full check "a browser run starts beside a phone run on a small Mac holding five engineers" \
   air "$(L 10 55 normal 10 24)" "$ids" "$five" "ROOM:" "leaving 6.7 GB" --kind browser
 USE=$full check "a browser run starts beside a second phone run that began after the last engineer" \
   air "$(L 10 50 normal 10 24)" "$ids" "$five
 700 1 0 0.0 bash heavy-run.sh browser" "ROOM:" "leaving 2.8 GB" --kind browser
 USE=$full check "the line names the kind and session of each heavy run going" \
   air "$(L 10 55 normal 10 24)" "$ids" "$five" "" "1 heavy runs (browser of engineer: e2), leaving" --kind browser
-USE=$full check "a browser run past the small Mac's free memory is refused" \
+USE=$full check "a browser run past a small Mac's free memory is refused" \
   air "$(L 10 35 normal 10 24)" "$ids" "$five" "NO ROOM:" "leaving 1.9 GB" --kind browser
 USE=$full check "no engineer takes the room the others' runs need" \
   air "$(L 10 55 normal 10 24)" "$ids" "$five" "NO ROOM:" "needs 1.5 GB beside 2.7 GB kept"
@@ -191,7 +191,7 @@ AGE=900 USE=$'500 2 0 0\n501 1000 90 90' idle_test "a run whose total fell owes 
 idle_test "the record of a claim that is gone" "NO ROOM:" "once 4.0 owed"
 same "is cleared" "$(record)" none
 AGE=900 idle_test "a run whose CPU could not be read owes its CPU" "NO ROOM:" "once 4.0 owed"
-# The large Mac: a browser run and a test run an hour in, 30% busy, and one test file waiting.
+# A 32 GB Mac: a browser run and a test run an hour in, 30% busy, and one test file waiting.
 AGE=3600 USE=$'500 2 0 0\n501 1000 2000 2000\n600 2 0 0\n601 1000 1000 1000' check "one test file starts beside two runs at work on a Mac at 30% busy" pro "$(L 30 77)" "" \
 "500 1 1000 0.0 bash heavy-run.sh browser
 501 500 1024000 90.0 camoufox

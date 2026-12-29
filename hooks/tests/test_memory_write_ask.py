@@ -7,8 +7,8 @@ spec = importlib.util.spec_from_file_location("memory_write_ask", HOOK)
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 
-MEM = "~/.claude/projects/-Users-ada-code-work/memory"
-CWD = "/Users/ada/code/work"
+MEM = "~/.claude/projects/-Users-me-code-app/memory"
+CWD = "/Users/me/code/app"
 
 
 def writes(command):

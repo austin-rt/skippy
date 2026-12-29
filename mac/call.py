@@ -1,7 +1,8 @@
 """Prints 1 when some process is using a microphone on this Mac, as a Zoom, Teams or FaceTime call does, else 0.
 
 Reads each audio input device's kAudioDevicePropertyDeviceIsRunningSomewhere through CoreAudio. A call app that is only
-open, or its audio driver, leaves every input idle. budget.sh reads it on the small Mac.
+open, or its audio driver, leaves every input idle. budget.sh reads it on a Mac the settings keep
+quiet during calls.
 """
 import ctypes
 import ctypes.util

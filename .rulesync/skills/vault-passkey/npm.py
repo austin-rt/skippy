@@ -1,6 +1,6 @@
 """Approve an npm CLI sign-in or publish with the vault's npm passkey.
 
-Usage: ~/.local/bin/browser-python npm.py <url the npm CLI printed> [--item <vault item id>] [--username <npm username>]
+Usage: browser-python npm.py <url the npm CLI printed> [--item <vault item id>] [--username <npm username>]
 """
 import argparse
 import re

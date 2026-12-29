@@ -4,7 +4,7 @@
 // and a commit message that mentions one is not.
 import path from 'node:path';
 import { commandIndex, commands, commitOptions, GIT_VALUE_OPTIONS, type Words } from './shell-words.ts';
-import { output, covered, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, covered, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // [^\n] where a regex elsewhere has `.`: a word can hold a carriage return, and only a newline ends it.
 const FORCE = /^(?:--force(?:=[^\n]*)?|-[a-zA-Z]*f[a-zA-Z]*|\+[^\n]+)$/u;

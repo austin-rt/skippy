@@ -1,6 +1,8 @@
 ---
 name: generated-messages
 description: Write any message the user will send to another person, in their voice, as one markdown block quote. Use whenever the user asks to generate, write, draft, word, or sum something up for someone to read, in any phrasing, including an email, a direct message, a pull request or inline code comment, a comment on a ticket, a reply or response, a question to ask a teammate, a blurb, a note, a one-liner, a description, or an explanation for the BE, FE, or QA team. Also triggers on "so i can paste this", "so i can send it to", "explain it in a dm", "how do i ask", and "in a block quote".
+targets:
+  - '*'
 ---
 
 Produce the message the user asked for, ready to paste, and nothing else.

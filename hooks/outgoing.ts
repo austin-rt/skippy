@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, commitWords, fullPath, GIT_VALUE_OPTIONS, inFolders, type Words } from './shell-words.ts';
-import { isObject, settings, text, type HookInput } from './workspace.ts';
+import { isObject, settings, text, type HookInput } from './lib.ts';
 
 /** Whether a tool posts to a chat, by the names the settings give. */
 export const chatPost = (tool: string): boolean => settings.chatPosts?.test(tool) ?? false;
@@ -138,6 +138,6 @@ export function outgoing(data: HookInput): Outgoing {
   const input = data.tool_input ?? {};
   if (tool === 'Bash') return bashOutgoing(text(input['command']), data.cwd ?? process.cwd());
   if (tool.startsWith('mcp__github__')) return { commits: [], texts: [{ where: 'the GitHub call', text: strings(input).join('\n') }] };
-  if (CHAT_POST.test(tool)) return { commits: [], texts: [{ where: 'the chat post', text: strings(input).join('\n') }] };
+  if (chatPost(tool)) return { commits: [], texts: [{ where: 'the chat post', text: strings(input).join('\n') }] };
   return { commits: [], texts: [] };
 }

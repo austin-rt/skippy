@@ -30,7 +30,7 @@ class SessionMark(unittest.TestCase):
         self.assertEqual((pad.parent / "session").read_text(), SESSION)
 
     def test_a_scratchpad_whose_path_carries_the_session_id_gets_no_file(self):
-        pad = self.scratchpad("-Users-ada-code-work", SESSION)
+        pad = self.scratchpad("-Users-me-code-app", SESSION)
         run_hook({"session_id": SESSION, "scratchpad_dir": str(pad)})
         self.assertFalse((pad.parent / "session").exists())
 

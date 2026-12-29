@@ -20,7 +20,7 @@ open='{"state":"OPEN","mergeable":"MERGEABLE","reviews":[],"comments":[],"status
 answers() { [ -n "$KEEP" ] || rm -rf -- "${PR_WATCH_STATE:?}"; rm -rf -- "${GH_DIR:?}"; mkdir -p "$GH_DIR"; local i=0; for a in "$@"; do i=$((i + 1)); printf %s "$a" > "$GH_DIR/$i"; done; }
 with() { jq -c "$1" <<<"$open"; }
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$3], got [$2]"; fails=$((fails + 1)); fi; }
-run() { out=$(PR_WATCH_LIMIT=${limit:-60} bash "$here/pr-watch.sh" acme/app 7); printf '%s|%s' "$?" "$out"; }
+run() { out=$(PR_WATCH_LIMIT=${limit:-60} PR_WATCH_APPROVERS=review-bot,second-bot bash "$here/pr-watch.sh" acme/app 7); printf '%s|%s' "$?" "$out"; }
 
 answers "$open" "$(with '.reviews = [{"author":{"login":"review-bot"},"state":"CHANGES_REQUESTED"}]')"
 check "a new review" "$(run)" "0|acme/app#7: new review by review-bot: CHANGES_REQUESTED"
@@ -76,12 +76,12 @@ check "a notice from gh on stderr does not spoil its answer" "$(run)" "0|acme/ap
 answers "not json"
 check "an answer that is not JSON at the start" "$(run)" "2|acme/app#7: cannot read the pull request: gh answered without JSON"
 
-answers "$open" "$(with '.reviews = [{"author":{"login":"review-bot"},"state":"COMMENTED"}] | .comments = [{"author":{"login":"ada-rt"}}]')"
+answers "$open" "$(with '.reviews = [{"author":{"login":"review-bot"},"state":"COMMENTED"}] | .comments = [{"author":{"login":"ada"}}]')"
 check "everything new goes in one line" "$(run)" "0|acme/app#7: new review by review-bot: COMMENTED, new comment by ada"
 
 review='.reviews = [{"author":{"login":"review-bot"},"state":"COMMENTED"}]'
 answers "$open" "$(with "$review")"; run >/dev/null
-KEEP=1 answers "$(with "$review | .comments = [{\"author\":{\"login\":\"ada-rt\"}}]")"
+KEEP=1 answers "$(with "$review | .comments = [{\"author\":{\"login\":\"ada\"}}]")"
 check "a restart reports what landed after the last notice" "$(run)$(cat "$GH_DIR/calls")" "0|acme/app#7: new comment by ada1"
 
 answers "$open" "$(with "$review")"; run >/dev/null

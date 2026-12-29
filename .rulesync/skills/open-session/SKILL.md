@@ -1,6 +1,8 @@
 ---
 name: open-session
 description: Open a given Claude session in a terminal. Finds the session by its id, by a description of the conversation, or as the current session, optionally copies it to a folder or forks it from a given point under a new id, then puts the command that opens it with permissions skipped in the chat and on the clipboard. Use whenever the user asks to open, resume, continue, copy, move or fork a session, in any phrasing, including "give me the command to open this", "open <id> in terminal", "open the session where we did X", "copy this session to ~ and give me the command to open it", "fork this session from before I asked X and open it" and "/open-session".
+targets:
+  - '*'
 ---
 
 Script: `bash <skill>/open-session.sh`, where `<skill>` is this skill's own folder.

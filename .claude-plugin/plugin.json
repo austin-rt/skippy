@@ -1,0 +1,9 @@
+{
+  "name": "skippy",
+  "version": "1.0.0",
+  "description": "A tested agent setup: skills, subagents, commands and the hooks that hold an agent to them.",
+  "author": { "name": "Austin Ryan Taylor", "url": "https://github.com/austin-rt" },
+  "homepage": "https://github.com/austin-rt/skippy",
+  "repository": "https://github.com/austin-rt/skippy",
+  "license": "MIT"
+}

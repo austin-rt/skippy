@@ -1,6 +1,6 @@
 #!/bin/bash
 # heavy-queue.sh
-# The manager's record of the Mac's heavy slots and who waits for them, read by a status app.
+# The record of the Mac's heavy slots and who waits for them.
 #   heavy-queue.sh show                                  prints {slots: [{slot, session, what, since}], queue: [...],
 #                                                        running: {what, pid} | null} with running read from heavy-run's lock.
 #                                                        After the entries put in by hand, queue lists each run waiting in
@@ -15,8 +15,10 @@
 #   heavy-queue.sh move SESSION POSITION                 moves SESSION to POSITION in the queue, 1 first
 #   heavy-queue.sh remove SESSION                        takes SESSION out of the queue
 # A slot is named for what it holds: "heavy 1", "heavy 2", "browser", "ios", "android".
+# The settings' heavyQueue names the record's file, ~/.cache/heavy-queue.json when it names none.
 # HEAVY_QUEUE, HEAVY_LOCK and HEAVY_SESSIONS are for tests.
-q=${HEAVY_QUEUE:-~/.claude/manager/state/heavy-queue.json}
+q=${HEAVY_QUEUE:-$(jq -r '.heavyQueue // empty' "${SKIPPY_CONFIG:-$HOME/.claude/skippy.json}" 2>/dev/null)}
+q=${q:-~/.cache/heavy-queue.json} q=${q/#\~/$HOME}
 lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}
 sessions=${HEAVY_SESSIONS:-~/.claude/sessions}
 [ -s "$q" ] || { mkdir -p "$(dirname "$q")"; echo '{"slots":[],"queue":[]}' >"$q"; }
@@ -54,7 +56,7 @@ case "$cmd" in
     # device that fills the CPU keeps further slots shut by its own load.
     held=$(jq -r --arg s "$1" '[.slots[] | select(.slot != $s)] | map("\(.slot) \(.what)") | join("\n")' "$q")
     if [ -n "$held" ]; then
-      verdict=$(bash "$(dirname "$0")/load.sh" --top 0 | head -1)
+      verdict=$(bash "$(dirname "$(realpath "$0")")/load.sh" --top 0 | head -1)
       [[ "$verdict" == OK:* ]] || { echo "not given: a second slot needs the load check at OK: $verdict" >&2; exit 3; }
     fi
     write --arg s "$1" --arg n "$2" --arg w "$3" --argjson at "$now" '

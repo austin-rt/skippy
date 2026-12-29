@@ -6,8 +6,8 @@ import path from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { decide, DROP, handle, HOOK, OVERFLOW, pathValues, projectRepository, repositoryOf, STATE_DIR_NAME } from '../hooks/repo-rules.ts';
-import { decide as run } from '../hooks/run.ts';
-import type { HookInput } from '../hooks/lib.ts';
+import { run } from './scope.ts';
+import { configure, DEFAULTS, type HookInput } from '../hooks/lib.ts';
 
 const ENTRY = fileURLToPath(new URL('../hooks/repo-rules.ts', import.meta.url));
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-repo-rules-')));
@@ -198,7 +198,7 @@ void describe('around a compaction and the end of a session', () => {
     assert.deepEqual(handle({ hook_event_name: 'Notification' }), {});
   });
 
-  void it('on a locked-down Mac gives an acme checkout outside a workspace its rules, and nothing to another checkout', () => {
+  void it('gives a lone checkout the settings name its rules, and nothing to another checkout', () => {
     const clone = (name: string, origin: string): string => {
       const folder = path.join(outside, name);
       fs.mkdirSync(path.join(folder, 'src'), { recursive: true });
@@ -228,6 +228,16 @@ void describe('through run.ts and the hook command', () => {
       tool_input: { command: 'git push --force' } });
     assert.equal(decision(result), 'deny');
     assert.ok(context(result).includes('api rule one'));
+  });
+
+  void it('reads the process folder when the call names none', () => {
+    const before = process.cwd();
+    process.chdir(at('api'));
+    try {
+      assert.equal(decision(decide({ hook_event_name: 'PreToolUse', session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } })), 'deny');
+    } finally {
+      process.chdir(before);
+    }
   });
 
   void it('prints the summary note from the hook command', () => {

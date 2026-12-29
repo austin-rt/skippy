@@ -2,7 +2,7 @@
 
 Claude Code puts some sessions' scratchpads under /private/tmp/claude-<uid>/s/<n>/, a path that does not carry the
 session id. This writes the id to a `session` file beside the scratchpad, so disk-guard can remove the folder once that
-session has ended (../disk-guard/README.md). A scratchpad whose path carries the session id gets nothing."""
+session has ended. A scratchpad whose path carries the session id gets nothing."""
 import json
 import sys
 from pathlib import Path

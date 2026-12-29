@@ -1,0 +1,91 @@
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: a toolbar over pannable flowchart canvases, one per chart; screens are nodes, interactions are labeled arrows. */
+:root {
+  --bg: #f3f5f2; --surface: #ffffff; --fg: #18201c; --muted: #5a665f; --line: #d5dbd3;
+  --arrow: #3d4a43; --branch: #b4540f; --cluster: #e8ece6; --accent: #2f6b4f; --focus: #2457c5;
+  --display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --body: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #101412; --surface: #1a1f1c; --fg: #e6ebe7; --muted: #98a39c; --line: #2c3430;
+  --arrow: #b7c2bb; --branch: #f0a35e; --cluster: #161b18; --accent: #7cc79d; --focus: #8fb0ff; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #101412; --surface: #1a1f1c; --fg: #e6ebe7; --muted: #98a39c; --line: #2c3430;
+  --arrow: #b7c2bb; --branch: #f0a35e; --cluster: #161b18; --accent: #7cc79d; --focus: #8fb0ff; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 24px 64px; }
+.wrap { max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+h1, h2 { font-family: var(--display); margin: 0; text-wrap: balance; }
+h1 { font-size: 28px; } h2 { font-size: 21px; }
+p { margin: 0; max-width: 72ch; }
+.sub, .about { color: var(--muted); }
+a { color: var(--focus); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); padding-block: 10px;
+  display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; border-bottom: 1px solid var(--line); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button, .zoom button { font: inherit; font-size: 13px; color: var(--fg); background: none; border: 0; padding: 7px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.zoom { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.zoom output { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 42px; text-align: center; color: var(--muted); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); align-items: center; }
+.legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--arrow); vertical-align: middle; margin-right: 6px; }
+.legend i.b { border-color: var(--branch); }
+.toc { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 14px; }
+.chart { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 70px; }
+.stage { overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); max-height: 86vh; }
+.sizer { position: relative; }
+.canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.canvas svg { position: absolute; inset: 0; overflow: visible; }
+.cluster rect { fill: var(--cluster); stroke: var(--line); }
+.cluster text { fill: var(--muted); font: 600 15px var(--display); letter-spacing: .04em; text-transform: uppercase; }
+.edge path { fill: none; stroke: var(--arrow); stroke-width: 2; }
+.edge.branch path { stroke: var(--branch); }
+.elabel { position: absolute; transform: translate(-50%, -50%); font-size: 12px; line-height: 1.25; padding: 3px 8px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--arrow); color: var(--fg); white-space: nowrap; }
+.elabel.branch { border-color: var(--branch); }
+.node { position: absolute; display: flex; flex-direction: column; gap: 4px; }
+.node .cap { font-size: 12px; font-weight: 600; display: flex; gap: 6px; align-items: baseline; justify-content: space-between; }
+.node .split { font-size: 11px; font-weight: 500; color: var(--branch); white-space: nowrap; }
+.node .note { font-size: 11px; color: var(--muted); }
+.node .full { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+#full { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / .82); cursor: zoom-out; }
+#full[hidden] { display: none; }
+#full img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.node img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.node .miss { border: 1px dashed var(--branch); border-radius: 6px; color: var(--branch); font-size: 12px; display: grid; place-items: center; text-align: center; padding: 0 8px; }
+details.checks { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
+details.checks summary { cursor: pointer; font-weight: 500; }
+details.checks h3 { font: 600 13px var(--body); margin: 10px 0 4px; }
+details.checks ul { margin: 0; padding-left: 18px; color: var(--muted); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) { .canvas { transition: transform .15s ease-out; } }
+</style>
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:10px">
+    <h1>__TITLE__</h1>
+    <p class="sub">__INTRO__ Each box is a screen exactly as the run saw it, and each arrow names the interaction that leads to the next screen, so every interaction has its screen before and after. Orange arrows leave a screen that branches. Select a screen to open it full size.</p>
+    <nav class="toc" aria-label="Charts" id="toc"></nav>
+  </header>
+  <div class="bar">
+    <div class="seg" role="group" aria-label="View" id="views"></div>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button type="button" id="zout" aria-label="Zoom out">−</button><output id="zval">100%</output><button type="button" id="zin" aria-label="Zoom in">+</button><button type="button" id="zfit">Fit width</button>
+    </div>
+    <div class="legend"><span><i></i>Next screen</span><span><i class="b"></i>One of several ways from a screen</span></div>
+  </div>
+  <div id="charts" style="display:flex;flex-direction:column;gap:40px"></div>
+</div>
+<div id="full" role="dialog" aria-modal="true" aria-label="Screenshot full size" tabindex="-1" hidden><img alt=""></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dagre/0.8.5/dagre.min.js"></script>
+<script type="module">
+/*__PAGE__*/
+await load(fetch);
+</script>
+

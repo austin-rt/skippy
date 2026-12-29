@@ -6,8 +6,8 @@ import path from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { contextTokens, decide, GIVE_BACK, handle, HANDOFF_FILE, HOLD_MESSAGE, HOOK, MAX_HOLDS, STATE_DIR_NAME } from '../hooks/context-handoff.ts';
-import { decide as run } from '../hooks/run.ts';
-import { isObject, type HookInput } from '../hooks/lib.ts';
+import { run } from './scope.ts';
+import type { HookInput } from '../hooks/lib.ts';
 
 const ENTRY = fileURLToPath(new URL('../hooks/context-handoff.ts', import.meta.url));
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skippy-context-handoff-')));
@@ -209,22 +209,6 @@ void describe('the hook command', () => {
     const done = runHook(JSON.stringify(input('SessionStart', { source: 'compact' })));
     assert.equal(done.status, 0);
     assert.match(String(done.stdout), /TASK HANDOFF: x/u);
-  });
-
-  void it("is found from a folder under the workspace with no plugin root, the way Codex runs it, and Claude Code's root wins", () => {
-    // The first SessionEnd command in .codex/hooks.json: hooks.SessionEnd[0].hooks[0].command.
-    const field = (value: unknown, key: string | number): unknown =>
-      (Array.isArray(value) ? value[Number(key)] : isObject(value) ? value[String(key)] : undefined);
-    const hooks: unknown = JSON.parse(fs.readFileSync(new URL('../../.codex/hooks.json', import.meta.url), 'utf8'));
-    const command = String(['hooks', 'SessionEnd', 0, 'hooks', 0, 'command'].reduce(field, hooks));
-    assert.match(command, /context-handoff\.ts/u);
-    const shell = (env: NodeJS.ProcessEnv) => spawnSync('sh', ['-c', command],
-      { input: JSON.stringify({ hook_event_name: 'SessionEnd', session_id: 'hook-commands-test', cwd: ENTRY }), encoding: 'utf8',
-        cwd: path.dirname(ENTRY), env });
-    const { CLAUDE_PLUGIN_ROOT: _root, ...withoutRoot } = process.env;
-    assert.equal(shell(withoutRoot).status, 0);
-    const missing = path.join(base, 'no-plugin');
-    assert.ok(shell({ ...process.env, CLAUDE_PLUGIN_ROOT: missing }).stderr.includes(missing));
   });
 
   void it('gives no decision on input it cannot read', () => {

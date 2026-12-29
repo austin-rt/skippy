@@ -1,6 +1,8 @@
 ---
 name: share
 description: Write a share for another agent as one plain-text codeblock that copies verbatim (or, where no file exists, describes) one working element of this agent's setup, such as a hook, skill, settings slice, permission rule, MCP server, statusline, output style, CLAUDE.md rule, memory convention, script, or shell or WSL config, so the receiving agent can apply the same thing to itself. Every share traces what works, what does not, how it got this way, and what was tried and failed and why. Use whenever the user asks to share, export, package, hand over, or replicate any part of the agent's configuration or tooling, in any phrasing, including "share my X", "share this setup", "so another agent can do this", "give this to the claude on my other machine", "copy my settings to another agent", "how would another agent set this up", "write this up so a coworker's agent can apply it", "replicate this hook", and "export this skill". Also triggers on "/share". Not for handing off unfinished task work; that is task-handoff.
+targets:
+  - '*'
 ---
 
 The reader is an agent on another machine or in another harness, with none of this conversation, none of this machine's files, and none of its memory. From the block alone it must install the element, adapt it to its own machine, confirm it works, and avoid every dead end already hit here. Every rule below serves that reader.

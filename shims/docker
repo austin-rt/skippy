@@ -1,5 +1,5 @@
 #!/bin/bash
-# docker, and docker-compose through a link: a call that builds an image or starts a container waits until Docker's VM has the
+# docker, and docker-compose through the script beside it: a call that builds an image or starts a container waits until Docker's VM has the
 # memory for it, then runs as it was given, through the next docker on PATH. Every other call runs at once.
 # This folder is first on PATH in every session's Bash calls (settings.json, SessionStart) and in all that heavy-run.sh
 # runs, so a build waits however deep in scripts, a Makefile or a program its call is.
@@ -17,11 +17,11 @@
 # A compose project belongs to the Claude session that started it, in heavy-run.sh's record of what each session has up. A
 # down, stop, kill or rm of one that another running session holds is refused with exit 4, and any other runs.
 # DOCKER_ROOM_WAIT is for docker-room.test.sh, where 0 gives up a wait at once with exit 3, and so is LOAD_DOCKER_VM (load.sh).
-IMAGE_MB=2048  # web-app's image took 1992 MB, the most of those measured that name no heap limit
-here=$(cd "$(dirname "$0")" && pwd)
-name=${0##*/} real=
+IMAGE_MB=2048  # the largest app image measured that names no heap limit took 1992 MB
+here=$(dirname "$(realpath "$0")")
+name=${DOCKER_SHIM_NAME:-${0##*/}} real=; unset DOCKER_SHIM_NAME
 IFS=:  # past this folder, and past a worktree's copy of it, since two would hand each call to each other for ever
-for d in $PATH; do [[ -x $d/$name && ! $d -ef $here && ${d%/} != */team-system/shims ]] && { real=$d/$name; break; }; done; unset IFS
+for d in $PATH; do [[ -x $d/$name && ! $d -ef $here && ${d%/} != */shims ]] && { real=$d/$name; break; }; done; unset IFS
 [ -n "$real" ] || { echo "$name: command not found" >&2; exit 127; }
 [ -n "${DOCKER_ROOM_HELD:-}" ] && exec "$real" "$@"
 
@@ -240,7 +240,7 @@ gb() { awk -v m="$1" 'BEGIN {printf "%.1f", m / 1024}'; }
 # itself says what is wrong. One that does not answer in time is taken for one with no memory left.
 room() {
   local vm rc total free first
-  vm=$(bash "$here/../scripts/load.sh" --docker-vm); rc=$?
+  vm=$(bash "$here/../mac/load.sh" --docker-vm); rc=$?
   read -r total free _ <<<"$vm"
   [ $rc = 124 ] && { holds="NO ROOM in Docker's VM: it did not answer in 10 seconds"; return 1; }
   [[ $free =~ ^[0-9]+$ ]] || return 0

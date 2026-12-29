@@ -29,6 +29,7 @@ The brief gives the issue, the list of flows, the run folder (`<RUN>/<view>/<flo
 2. Open each screenshot and compare it with its node's label and the arrow that leads to it. A screen that does not show what its label says is WRONG. Read the words on the screen exactly.
 3. Check that every view the run names has every screen. A screen missing at a view is MISSING.
 4. **A recheck:** check only the earlier findings and the screens the fixes changed. Mark each earlier finding RESOLVED or OPEN. Raise a new finding only where a fix changed the screen, never on a screen no fix touched.
+5. **The final check:** do steps 1 to 3 on every flow and every screen, as a first round does. The earlier findings and their answers serve only so a point already answered is not raised again.
 
 ## Report
 

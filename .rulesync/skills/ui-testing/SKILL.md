@@ -311,11 +311,9 @@ with `node <script>.ts`:
 - Print one compact PASS or FAIL line per check, read only after the request or
   element it depends on has settled (`page.waitForResponse`, `locator.waitFor`).
 - Desktop width is a second page with `viewport: { width: 1280, height: 800 }`.
-- Screenshots of a dev site for a ticket or a flowchart carry the session
-  cookie `dev-banner=off`, so they show the page as prod does: it hides
-  the dev banner on every app, and leaves the dev favicon. Add it before the first `goto`, with
-  `await page.context().addCookies([{ name: 'dev-banner', value: 'off', url: '<site>' }])`.
-  A check of the banner itself runs without it.
+- A site that draws a banner or a badge on dev only is screenshotted without it, so
+  the shot shows the page as prod does. Its README names the cookie or setting that
+  hides it, set before the first `goto` with `page.context().addCookies(...)`.
 - Save screenshots to disk, read them only for a visual question, and delete
   them once read. Delete the scratch folder at the end. The browser stays in
   the cache.
@@ -324,7 +322,7 @@ with `node <script>.ts`:
 
 Use the Playwright MCP tools (`mcp__playwright__browser_*`), headless, only for
 what Camoufox cannot do, and say in the report what that was and why. It is
-the headless Chrome step of the browser order in AGENTS.md (Persistence). Camoufox claims
+the headless Chrome step of the browser order in the Persistence rules. Camoufox claims
 desktop identities only, so touch input and a mobile user agent are tested here.
 A page behind Cloudflare Access, such as a dev website, is tested here too,
 since a Camoufox run starts with an empty profile and the Playwright MCP's
@@ -340,12 +338,9 @@ Open a new tab, never disturb the others, and close the browser with
 `browser_console_messages` and `browser_network_requests` give the console and
 the requests.
 
-A screenshot of a dev site for a ticket or a flowchart carries the
-`dev-banner=off` cookie here too (Drive it). The MCP has no
-`addCookies`, so open the site first, set the cookie with `browser_evaluate`
-running `() => { document.cookie = 'dev-banner=off; path=/' }`, then
-`browser_navigate` to the page to screenshot. A check of the banner itself runs
-without it.
+The MCP has no `addCookies`, so a cookie that hides a dev banner is set with
+`browser_evaluate` once the site is open, then `browser_navigate` opens the page to
+screenshot.
 
 ---
 

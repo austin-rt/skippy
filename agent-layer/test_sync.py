@@ -97,17 +97,17 @@ class ScopedRules(Home):
         return sync.frontmatter(self.layer[rel].text)
 
     def test_cursor_attaches_it_to_the_matching_files(self):
-        fields, body = self.fields(".cursor/rules/ada-c-tests.mdc")
+        fields, body = self.fields(".cursor/rules/personal-c-tests.mdc")
         self.assertEqual((fields["globs"], fields["alwaysApply"]), ("**/*.test.ts,**/e2e/**", "false"))
         self.assertIn("# Tests only", body)
 
     def test_copilot_applies_it_to_the_matching_files(self):
-        fields, body = self.fields(".copilot/instructions/ada-c-tests.instructions.md")
+        fields, body = self.fields(".copilot/instructions/personal-c-tests.instructions.md")
         self.assertEqual(fields["applyTo"], "**/*.test.ts,**/e2e/**")
         self.assertIn("# Tests only", body)
 
     def test_kiro_includes_it_on_a_file_match(self):
-        fields, body = self.fields(".kiro/steering/ada-c-tests.md")
+        fields, body = self.fields(".kiro/steering/personal-c-tests.md")
         self.assertEqual((fields["inclusion"], json.loads(fields["fileMatchPattern"])),
                          ("fileMatch", ["**/*.test.ts", "**/e2e/**"]))
         self.assertIn("# Tests only", body)
@@ -123,11 +123,11 @@ class ScopedRules(Home):
 
     def test_a_copy_whose_rule_is_gone_is_removed_and_a_handmade_one_stays(self):
         self.sync()
-        mine = self.put(".cursor/rules/ada-mine.mdc", "---\nalwaysApply: true\n---\nMine.\n")
+        mine = self.put(".cursor/rules/personal-mine.mdc", "---\nalwaysApply: true\n---\nMine.\n")
         (self.home / ".claude/rules/c-tests.md").unlink()
         self.sync()
-        for rel in (".cursor/rules/ada-c-tests.mdc", ".copilot/instructions/ada-c-tests.instructions.md",
-                    ".kiro/steering/ada-c-tests.md", ".codex/skills/c-tests"):
+        for rel in (".cursor/rules/personal-c-tests.mdc", ".copilot/instructions/personal-c-tests.instructions.md",
+                    ".kiro/steering/personal-c-tests.md", ".codex/skills/c-tests"):
             self.assertFalse((self.home / rel).exists(), rel)
         self.assertTrue(mine.exists())
 
@@ -223,10 +223,11 @@ class CodexConfig(Home):
 
 class Hooks(Home):
     def test_only_codex_runs_a_shell_guard(self):
-        codex = json.dumps(sync.codex_hooks(self.home))
-        self.assertIn("no-manual-ship.sh", codex)
-        for config in sync.translated_hooks(self.home).values():
-            self.assertNotIn("no-manual-ship.sh", json.dumps(config))
+        with mock.patch.object(sync, "GUARDS", [("Bash", "guard.sh"), ("Bash", "guard.py")]):
+            codex, others = json.dumps(sync.codex_hooks(self.home)), sync.translated_hooks(self.home)
+        self.assertIn("guard.sh", codex)
+        for config in others.values():
+            self.assertNotIn("guard.sh", json.dumps(config))
 
     def test_a_guard_for_every_tool_has_no_matcher(self):
         with mock.patch.object(sync, "GUARDS", [("", "every-tool.py")]):

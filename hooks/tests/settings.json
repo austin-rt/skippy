@@ -1,0 +1,5 @@
+{
+  "heavyRun": "~/bin/heavy-run.sh",
+  "turnScripts": ["phone-run.sh"],
+  "trusted": ["~/code"]
+}

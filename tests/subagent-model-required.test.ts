@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import './scope.ts';
+import { settings } from '../hooks/lib.ts';
 import { agentCalls, decide, definitionHasModel, HOOK, namesModel, skipString } from '../hooks/subagent-model-required.ts';
 
 const RUN = fileURLToPath(new URL('../hooks/run.ts', import.meta.url));

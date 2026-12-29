@@ -1,0 +1,11 @@
+{
+  "name": "skippy",
+  "owner": { "name": "Austin Ryan Taylor", "url": "https://github.com/austin-rt" },
+  "plugins": [
+    {
+      "name": "skippy",
+      "source": "./",
+      "description": "A tested agent setup: skills, subagents, commands and the hooks that hold an agent to them."
+    }
+  ]
+}

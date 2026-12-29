@@ -1,0 +1,21 @@
+{
+  "within": ".agent-workspace",
+  "repositories": "[/:]acme/",
+  "prod": [
+    "prod-box|prod-read|192\\.0\\.2\\.10|scripts/read-db\\.sh",
+    "(?<![\\w@.-])(?!(?:dev|test)[.-])(?:[\\w-]+\\.)*example\\.com(?![\\w.-])"
+  ],
+  "chatPosts": "^mcp__chat__(?:send|upload)$",
+  "credentials": "credentials.md",
+  "on": [
+    "context-handoff",
+    "typescript-only",
+    "writing-style",
+    "vault-by-id",
+    "pr-gate",
+    "rerun-gate",
+    "no-coauthor",
+    "conventional-commits",
+    "subagent-model-required"
+  ]
+}

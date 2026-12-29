@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import './scope.ts';
 import { addedLines, changes, credential, decide, sources } from '../hooks/no-secrets.ts';
 
 // The person's own git config could change what git diff prints.

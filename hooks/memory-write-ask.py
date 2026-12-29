@@ -37,8 +37,8 @@ def ask(what):
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "ask",
-        "permissionDecisionReason": "~/.claude/hooks/memory-write-ask.py asks: %s. the user approves every memory "
-                                    "change. Do not retry or route around a refusal." % what,
+        "permissionDecisionReason": "~/.claude/hooks/memory-write-ask.py asks: %s. The user approves every "
+                                    "memory change. Do not retry or route around a refusal." % what,
     }}))
 
 

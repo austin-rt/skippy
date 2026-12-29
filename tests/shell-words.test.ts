@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { blankQuotes, commandIndex, commands, expanded, fullPath, inFolders, restoreHeredocs, splitHeredocs, type Words } from '../hooks/shell-words.ts';
+import './scope.ts';
+import { blankQuotes, commandIndex, commands, expanded, fullPath, inFolders, inlineCode, restoreHeredocs, splitHeredocs, type Words, writtenFiles } from '../hooks/shell-words.ts';
 
 interface ShellCase {
   line: string;
@@ -250,5 +251,18 @@ void describe('inFolders', () => {
   void it('runs a substitution inside another one from a quoted folder the line moved to', () => {
     assert.equal(folders('cd "/x" && y="$(echo "$(touch "a (b)")")"')[0], 'touch a (b) @ /x');
     assert.equal(folders('y=$(cd /x && echo "$(touch "a (b)")")')[0], 'touch a (b) @ /x');
+  });
+});
+
+void describe('inlineCode', () => {
+  void it('joins the code of every -c, -e and heredoc, and leaves out an option with nothing after it', () => {
+    assert.equal(inlineCode(['-c', 'a()', 'x.py', '<<', 'b()', '-e']), 'a() b()');
+  });
+});
+
+void describe('writtenFiles', () => {
+  void it('names the targets of > and >>, joined to them or apart, and the files tee is given', () => {
+    assert.deepEqual(writtenFiles(['echo', 'x', '>', 'a', '>>', 'b', '>c']), ['a', 'b', 'c']);
+    assert.deepEqual(writtenFiles(['tee', '-a', 'd']), ['d']);
   });
 });

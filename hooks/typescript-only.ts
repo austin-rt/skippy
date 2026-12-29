@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
 import { output, covered, listed, patchFiles, runHook, serenaProject, serenaState, text, writeState, type HookInput,
-  type PreToolUseOutput } from './workspace.ts';
+  type PreToolUseOutput } from './lib.ts';
 
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
 const GENERATED = /(?:^|\/)(?:dist|node_modules)\//u;

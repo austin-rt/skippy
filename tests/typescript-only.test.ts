@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import './scope.ts';
 import { bashTargets, decide, patchTargets, refused, targets } from '../hooks/typescript-only.ts';
 import { statePath } from '../hooks/lib.ts';
 

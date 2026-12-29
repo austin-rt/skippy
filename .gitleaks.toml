@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+# Values the tests make up in the shape of a real secret, since the hooks under test pass over a plain placeholder.
+[[allowlists]]
+regexTarget = "secret"
+regexes = ['''^Zq7-mVx2Lp9w$''', '''^kx93mqp2vt7w$''', '''^wJzq/K7mden/bPxr$''']

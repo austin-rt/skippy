@@ -7,7 +7,7 @@
 // host runs. It is not a sandbox: a script that hides the host or the runner is out of its scope. Any exception exits 0 with no decision.
 import path from 'node:path';
 import { blankQuotes, commandIndex, commands, expanded, HEREDOC_WORD, splitHeredocs, SUBSTITUTION, type Words } from './shell-words.ts';
-import { output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // The vendor APIs whose account prod shares, and the prod hosts, boxes and scripts the settings name.
 const VENDORS = String.raw`api\.(?:stripe|openai|anthropic)\.com`;
@@ -73,7 +73,7 @@ const REASON = (call: string, how: string): string =>
   `skippy/hooks/parallel-prod-calls.ts denied \`${call}\`: it calls a prod or vendor service ${how}. No prod service limits `
   + 'what one agent takes, and a vendor limits the account prod shares, so parallel calls can stop a prod service or use '
   + 'up its rate limit. Make the calls one at a time, in the smallest piece that answers the question: a filter, a count, '
-  + 'one record by id, or the log that already holds the answer (AGENTS.md, Project context). If this call reaches no prod '
+  + 'one record by id, or the log that already holds the answer. If this call reaches no prod '
   + 'or vendor service, fix the match in hooks/parallel-prod-calls.ts in austin-rt/skippy.';
 
 interface Job {
@@ -97,9 +97,9 @@ interface Span {
 
 const name = (word: string | undefined): string => path.basename(word ?? '');
 
-/** Whether text names a prod or vendor service: a host or script in PROD, or the Stripe CLI as a command. */
+/** Whether text names a prod or vendor service: a host or script the settings name, or the Stripe CLI as a command. */
 function namesProd(line: string): boolean {
-  return PROD.test(line) || [...commands(line), ...expanded(line)].some((w) => name(w[commandIndex(w, STRIPE)]) === 'stripe');
+  return prod().test(line) || [...commands(line), ...expanded(line)].some((w) => name(w[commandIndex(w, STRIPE)]) === 'stripe');
 }
 
 /** Whether a command only works on local files: a tool in LOCAL, alone or as every command of a shell string. No
@@ -263,7 +263,7 @@ function innerLines(line: string): [text: string, onProd: boolean][] {
       const called = name(words[at]);
       const args = words.slice(at + 1, end);
       if (called === 'eval') return [...found, [args.join(' '), false]];
-      const host = called === 'ssh' ? args.findIndex((w) => PROD.test(w)) : -1;
+      const host = called === 'ssh' ? args.findIndex((w) => prod().test(w)) : -1;
       if (host !== -1) {
         // ssh runs its input as the script only with no remote command, or a shell with no -c as it.
         const remote = args.slice(host + 1);
@@ -303,16 +303,16 @@ export function denied(command: string, onProd = false): string | null {
   if (!onProd && !namesProd(line)) return null;
   // A variable the line sets to a prod address names the service wherever the line uses it.
   const held = [...line.matchAll(ASSIGNMENT)].filter((m) => namesProd(String(m[2]))).map((m) => String(m[1]));
-  const prod = (text: string): boolean => onProd || namesProd(text)
+  const reachesProd = (text: string): boolean => onProd || namesProd(text)
     || held.some((v) => new RegExp(String.raw`\$\{?${v}(?!\w)`, 'u').test(text));
   for (const job of jobs(line)) {
-    for (const pipeline of pipelines(job.text).filter(prod)) {
+    for (const pipeline of pipelines(job.text).filter(reachesProd)) {
       for (const words of [...commands(pipeline), ...commands(wholeSubstitutions(pipeline))]) {
         const how = parallelIn(words);
         if (how !== null) return how;
       }
     }
-    if ((job.background || COPROC.test(job.text)) && prod(job.text) && !localJob(job.text)) return HOW.background;
+    if ((job.background || COPROC.test(job.text)) && reachesProd(job.text) && !localJob(job.text)) return HOW.background;
   }
   for (const [inner, there] of innerLines(line)) {
     const how = denied(inner, onProd || there);

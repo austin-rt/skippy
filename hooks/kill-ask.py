@@ -417,7 +417,7 @@ def main():
     gone = []
     why = reason((data.get("tool_input") or {}).get("command", ""), data.get("session_id", ""), gone=gone)
     if why:
-        hold(data, "%s. Only a kill by pid of this session's own processes or of a stray an ended session left runs without the user's go" % why)
+        hold(data, "%s. Only a kill by pid of this session's own processes or of a stray an ended session left runs without your go" % why)
     elif gone:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",

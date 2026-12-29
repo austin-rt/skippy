@@ -12,7 +12,7 @@ import { blankQuotes, bodyText, BW_VALUE_OPTIONS, commandIndex, expanded, fullPa
   restoreHeredocs, SHELLS, splitHeredocs, withoutRedirects, type Words } from './shell-words.ts';
 import { commandTargets, git } from './typescript-only.ts';
 import { covered, isObject, ITEM_OBJECTS, listed, output, patchFiles, scriptFile, serenaProject, settings, text, UUID,
-  type HookInput, type PreToolUseOutput } from './workspace.ts';
+  type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // Files whose words are prose, never run.
 const PROSE = /\.(?:md|txt)$|^\/dev\/null$/iu;

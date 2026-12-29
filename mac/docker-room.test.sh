@@ -99,8 +99,8 @@ done
 reset; free 0; check "DOCKER_HOST names another daemon" "$(DOCKER_HOST=ssh://dev call docker run x)" 0
 reset; free 0; check "DOCKER_CONTEXT names another daemon" "$(DOCKER_CONTEXT=runners call docker run x)" 0
 reset; free 0; check "Colima's own socket names this one" "$(DOCKER_HOST=unix://$HOME/.colima/default/docker.sock call docker run x)" 3
-mkdir -p "$t/wt/team-system/shims"; cp "$shims/docker" "$t/wt/team-system/shims/docker"
-reset; check "a worktree's copy of this script is not taken for docker" "$(PATH=$shims:$t/wt/team-system/shims:$PATH call docker ps) $(ran)" "0 1"
+mkdir -p "$t/wt/tools/shims"; cp "$shims/docker" "$t/wt/tools/shims/docker"
+reset; check "a worktree's copy of this script is not taken for docker" "$(PATH=$shims:$t/wt/tools/shims:$PATH call docker ps) $(ran)" "0 1"
 
 # Whose stack is whose. The file's project is shop, session $$ calls, and launchd stands in for another running session, since
 # reset waits for every job of this shell.

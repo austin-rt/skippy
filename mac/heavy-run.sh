@@ -32,7 +32,7 @@
 # $lock.claims until it ends: what a running run may still grow into counts against the next one, so two native builds
 # never start together. A run refused that room holds the ones behind it for HEAVY_PASS seconds, three minutes. After that one
 # that needs less memory or less CPU than each run ahead of it may start when it has room (passes), and budget.sh keeps the
-# turn of those it goes past. A test phone's turn (phone-run.sh) that builds the app and then plays its flows holds the slot
+# turn of those it goes past. The turn of a test phone, given out by a script of your own named phone-run.sh, that builds the app and then plays its flows holds the slot
 # only until the flows play: from then on the next run with room takes it (take_lock), and budget.sh counts the turn as its
 # flows, or as a native build when it builds again, which waits for nothing. A heavy-run.sh inside a run that has its room, such as a script that calls it again, runs its
 # command at once.
@@ -46,7 +46,8 @@ check=; rerun=
 [ $# -gt 0 ] || { echo "usage: heavy-run.sh [--check [--rerun]] <command...>"; exit 1; }
 lock=${HEAVY_LOCK:-~/.cache/heavy-run.lock}  # HEAVY_LOCK, HEAVY_HELD, HEAVY_LOAD, HEAVY_SESSION, HEAVY_STACKS,
 held=${HEAVY_HELD:-~/.cache/heavy-run.held}  # HEAVY_CHECK_HOLD and HEAVY_WAIT are for heavy-run.test.sh, where HEAVY_WAIT=0 gives up a wait at once
-load=${HEAVY_LOAD:-~/.claude/skills/team-system/scripts/load.sh}
+here=$(dirname "$(realpath "$0")")
+load=${HEAVY_LOAD:-$here/load.sh}
 wait_s=${HEAVY_WAIT:-30}
 reruns=$lock.reruns                            # one record per --rerun run that can still be stopped: <start time>-<pid>
 if [ -n "$check" ]; then lock=$lock.check; wait_s=${HEAVY_WAIT:-10}; fi
@@ -54,11 +55,11 @@ hold_s=${HEAVY_CHECK_HOLD:-15}
 every_s=${HEAVY_RERUN_EVERY:-60}               # HEAVY_RERUN_EVERY and HEAVY_LOG are for heavy-run.test.sh too
 log=${HEAVY_LOG:-~/Library/Logs/heavy-run.log}
 probe_s=${HEAVY_PROBE_SECONDS:-60}
-limit=$(dirname "$0")/time-limit.sh
+limit=$here/time-limit.sh
 PATH=$PATH:${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools  # a Claude Bash call's PATH often lacks adb
-PATH=$(cd "$(dirname "$0")/../shims" && pwd):$PATH  # docker, which waits for memory in its VM
+PATH=$(cd "$here/../shims" && pwd):$PATH  # docker, which waits for memory in its VM
 since_dir=$held.since                          # when each session's first held stack started, so the oldest is known
-max_devices=${HEAVY_MAX_DEVICES:-1}            # one emulator or simulator per Mac: two beside the rest pushed the large Mac into swap
+max_devices=${HEAVY_MAX_DEVICES:-1}            # one emulator or simulator per Mac: two beside the rest push a 24 GB Mac into swap
 device_cpu=${HEAVY_DEVICE_CPU:-60}             # a device starts only below this CPU share, so it lands under load.sh's 80
 device_minutes=${HEAVY_DEVICE_MINUTES:-15}     # a device this long past its record in $seen_dir, and in no run, is taken down for one waiting
 seen_dir=$held.devices                         # when each running emulator or simulator came up, or a waiter last saw it used
@@ -67,12 +68,12 @@ mkdir -p "$(dirname "$lock")" "$held" "$since_dir" "$waiting" "$seen_dir"
 cmd="$*"
 [ -n "${HEAVY_RUN_HELD:-}" ] && { bash -c "$cmd"; exit $?; }
 export HEAVY_RUN_HELD=$$                       # shims/docker frees this run's slot by it
-budget=${HEAVY_BUDGET:-$(dirname "$0")/budget.sh}  # HEAVY_BUDGET is for heavy-run.test.sh
+budget=${HEAVY_BUDGET:-$here/budget.sh}  # HEAVY_BUDGET is for heavy-run.test.sh
 claims=${HEAVY_LOCK:-~/.cache/heavy-run.lock}.claims  # budget.sh reads them from the same path
 pass_s=${HEAVY_PASS:-180}                      # HEAVY_PASS is for heavy-run.test.sh
 claim=
 # Whether the command $1 does one process's work at a time: type checks and runs of one named test file, beside nothing but the
-# shell's own small commands. Anything else in it, known or not, makes it no single: a lint of api takes 2 GB.
+# shell's own small commands. Anything else in it, known or not, makes it no single: a lint of a large repository takes 2 GB.
 single() {
   local text part word words last files any=
   local start='^[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|([^[:space:]]*/)?(time|env|npx|bunx|npm|pnpm|yarn|bun|node|c8)|((ba)?sh[[:space:]]+)?[^[:space:]]*/time-limit\.sh[[:space:]]+[0-9]+|(--prefix|--filter|--dir|-C)[[:space:]]+[^[:space:]]+|:|exec|run|-[^[:space:]]+)[[:space:]]+)*([^[:space:]]*/)?'
@@ -80,8 +81,8 @@ single() {
   local light="$start(tsc|typecheck|type-check)([[:space:]]|\$)"
   local small='^[[:space:]]*((cd|echo|printf|set|export|exit|true|sleep|tee|head|tail|grep|sed|cat|wc)([[:space:]].*)?|:|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|#.*)?[[:space:]]*$'
   text=$(sed -E 's/[0-9]*[<>]+&?[[:space:]]*[^][:space:];&|()<>]*//g' <<<"$1")
-  # A package's test script that is a runner alone, such as web-app's, runs only the file named after it. One that names
-  # its own files, such as api's, runs the whole suite. With a cd in the command, this folder's package.json is not its own.
+  # A package's test script that is a runner alone, such as "vitest run", runs only the file named after it. One that names
+  # its own files runs the whole suite. With a cd in the command, this folder's package.json is not its own.
   local npm_test='(npm|pnpm|yarn)[[:space:]]+(run[[:space:]]+)?test([[:space:]]+--)?([[:space:]]|$)'
   local moves='(^|[[:space:];&|(])cd[[:space:]]'
   if ! [[ $text =~ $moves ]] && [[ $text =~ $npm_test ]]; then
@@ -116,7 +117,7 @@ run_kind() {
   read -ra w <<<"$cmd"
   while IFS= read -r f; do
     f=${f%%[;&|]*}; f=${f/#\~/$HOME}; [ -f "$f" ] && grep -Iq . "$f" 2>/dev/null && text+=$'\n'$(head -c 200000 "$f")
-  done < <(printf '%s\n' "${w[@]:0:2}"; python3 "$(dirname "$0")/../../../hooks/heavy-gate.py" --scripts "$cmd")
+  done < <(printf '%s\n' "${w[@]:0:2}"; python3 "$here/../hooks/heavy-gate.py" --scripts "$cmd")
   local native='gradlew|xcodebuild|expo[[:space:]]+run:|fastlane|eas[[:space:]]+build'
   local emulator='(^|[[:space:]/])emulator[[:space:]]+(.*[[:space:]])?(-avd[[:space:]]|@)'
   local test='vitest|jest|c8[[:space:]]|node[[:space:]]+--test|(^|[[:space:]:])(test|e2e|coverage)([[:space:]:]|$)'
@@ -154,7 +155,7 @@ session_pid() {
 }
 me=${HEAVY_SESSION:-$(session_pid)}
 mine=$held/$me
-# What this run is to every other session, in the lock, its ticket and the log, such as "test run (vitest) of lead": its kind, the
+# What this run is to every other session, in the lock, its ticket and the log, such as "test run (vitest) of api-fix": its kind, the
 # first of these tools its command names, and its session. Never another word of the command, since any can carry a secret.
 label() {
   local tools='npm|pnpm|yarn|bun|npx|make|docker|colima|vitest|jest|playwright|browser-python|xcodebuild|gradlew|fastlane|eas|expo|pod|emulator|xcrun|adb'
@@ -320,7 +321,7 @@ note() {
 }
 # Docker's images, build cache and anonymous volumes pile up, so each run that used Docker purges them once it ends.
 prune_docker() {
-  [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash ~/.claude/disk-guard/prune.sh >/dev/null 2>&1 & }
+  [[ "$cmd" =~ (docker|colima) ]] && [ -z "${HEAVY_STACKS:-}" ] && { nohup /bin/bash "${HEAVY_PRUNE:-$here/prune.sh}" >/dev/null 2>&1 & }
 }
 # A check run starts as this script's child, so ending its whole task with TaskStop ends the command, and ending this
 # script alone ends the command and every process it started, such as each side of a pipe. A --rerun run stopped twice
@@ -436,7 +437,8 @@ device=
 # Colima serves every session's containers and image builds, and a build has no container until it ends, so a stop or
 # delete is refused while any other session holds a heavy slot in the manager's record.
 if [[ "$cmd" =~ (^|[[:space:]/])colima[[:space:]]+(stop|delete)([[:space:]]|$) ]]; then
-  queue=${HEAVY_QUEUE:-~/.claude/manager/state/heavy-queue.json}
+  queue=${HEAVY_QUEUE:-$(jq -r '.heavyQueue // empty' "${SKIPPY_CONFIG:-$HOME/.claude/skippy.json}" 2>/dev/null)}
+  queue=${queue:-~/.cache/heavy-queue.json} queue=${queue/#\~/$HOME}
   my_name=$(jq -r '.name // empty' ~/.claude/sessions/"$me".json 2>/dev/null)
   others=$(jq -r --arg n "$my_name" '[.slots[] | select(.session != $n) | "\(.session) (\(.slot): \(.what))"] | join(", ")' "$queue" 2>/dev/null)
   if [ -n "$others" ]; then
@@ -636,7 +638,7 @@ run_cmd() {
   local before rc emulator booted
   scan_or_stop; before=$stacks
   # Event-driven upkeep in place of a timer: unlock iOS signing right before an iOS build.
-  [[ "$cmd" =~ (xcodebuild|expo[[:space:]]+run:ios|eas[[:space:]]+build|fastlane) ]] && [ -z "${HEAVY_STACKS:-}" ] && ~/.local/bin/ios-signing-unlock
+  [[ "$cmd" =~ (xcodebuild|expo[[:space:]]+run:ios|eas[[:space:]]+build|fastlane) ]] && [ -z "${HEAVY_STACKS:-}" ] && [ -x ~/.local/bin/ios-signing-unlock ] && ~/.local/bin/ios-signing-unlock  # your own, where a build needs its keychain open
   if [ -n "$emulator_launch" ]; then
     bash -c "$cmd" >/dev/null 2>&1 & emulator=$!
     rc=1

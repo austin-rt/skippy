@@ -1,4 +1,4 @@
-"""Run: cd ~/.claude/skills/vault-passkey && ~/.local/bin/browser-python -m unittest test_passkey"""
+"""Run: cd <this folder> && browser-python -m unittest test_passkey"""
 import base64
 import unittest
 
@@ -6,7 +6,7 @@ from npm import start_url, username
 from passkey_browser import cdp_credential, credential_id_to_b64
 
 PASSKEY = {
-    "credentialId": "00000002-0000-4000-8000-000000000000", "keyValue": "AQID", "rpId": "www.npmjs.com",
+    "credentialId": "01234567-89ab-cdef-0123-456789abcdef", "keyValue": "AQID", "rpId": "www.npmjs.com",
     "userHandle": "BAUG", "userName": "someone@example.com", "userDisplayName": "someone", "discoverable": "false",
 }
 

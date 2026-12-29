@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BODY_FILE, chatPost, MESSAGE_FILE } from './outgoing.ts';
 import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
-import { output, covered, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, covered, runHook, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 const HEDGES = /\b(?:genuinely|honestly|worth noting)\b/iu;
 const CODE_BLOCK = /^```.*?^```/gmsu;
@@ -132,7 +132,7 @@ export function prose(data: HookInput): Prose[] {
   const input = data.tool_input ?? {};
   if (tool === 'Bash') return bashProse(text(input['command']), data.cwd ?? process.cwd());
   if (tool.startsWith('mcp__github__')) return fields(input, GITHUB_FIELDS, 'the GitHub call');
-  if (CHAT_POST.test(tool)) return fields(input, CHAT_FIELDS, 'the chat post');
+  if (chatPost(tool)) return fields(input, CHAT_FIELDS, 'the chat post');
   return [];
 }
 

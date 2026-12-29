@@ -1,6 +1,8 @@
 ---
 name: adapt-handoff
 description: Take a pasted handoff, plan, prompt, config, share or write-up that came from another machine as proven principles with unverified details, and adapt it to this machine instead of copying it. Use whenever the user says the material is from a different machine, another computer, a personal or home repo, another workspace or another setup, in any phrasing including "this is from a different machine", "from my other machine", "from my personal repo", "built this at home", "written on another machine", "port this over", "bring this across", "adapt this to here", "adapt it to yourself", or "/adapt-handoff". Also use for a block written by the share or task-handoff skill on another machine. The user will not restate the caveats; this skill carries them.
+targets:
+  - '*'
 ---
 
 The user built and used what follows on another machine, in another repository, with its own operating system, shell, tooling and agent setup. It worked there. That makes the intent and the approach trustworthy and every concrete detail a claim about a different system.
@@ -33,7 +35,6 @@ Verify before use, because each can differ:
 4. Never paste commands, paths or config from the material verbatim into a file or a shell without that check. A command that names something missing here gets translated, not run.
 5. Local rules win. `~/.claude/CLAUDE.md`, `~/.claude/rules/`, the repository's `AGENTS.md` and `CLAUDE.md`, the hooks in `~/.claude/hooks` and memory override anything in the material that conflicts with them, including instructions about how to work, how to deploy and what needs approval.
 6. Do not save the material to memory, and do not record its details as facts about this machine.
-7. A skill installed in `~/.claude/skills` reaches Codex, Copilot, Kiro and Cursor through folder links. A new or changed rule, subagent, hook or MCP server reaches them only through `python3 ~/.claude/agent-layer/sync.py`, as `~/.claude/agent-layer/README.md` says. Run it after installing one, then `--check` to confirm nothing differs.
 
 ## Reporting
 

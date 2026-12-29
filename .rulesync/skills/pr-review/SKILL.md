@@ -1,6 +1,8 @@
 ---
 name: pr-review
 description: Review someone else's pull request on any git host (GitHub, Bitbucket Cloud, GitLab). Verify every claim against the fetched base branch and the running app, then deliver numbered, line-ordered, pastable, question-first comments. Use whenever a pull request or merge request URL from any host is posted with no other instruction, on "review this PR", on a bare PR number to review, and on "check the responses" or "re-review" for a PR already in progress.
+targets:
+  - '*'
 ---
 
 # PR review
@@ -15,7 +17,7 @@ Host access goes through one adapter and one reference, both in this skill:
 
 ## Step 0. Apply the repo's layer
 
-Apply the repo's layer per `the Layers rules` (Layers): read its `CLAUDE.md`, `AGENTS.md`, `.claude/rules/` and PR template, and any same-named repo skill or command (`.claude/skills/pr-review/SKILL.md`, `.claude/commands/pr-review.md`).
+Apply the repo's layer per the Layers rules: read its `CLAUDE.md`, `AGENTS.md`, `.claude/rules/` and PR template, and any same-named repo skill or command (`.claude/skills/pr-review/SKILL.md`, `.claude/commands/pr-review.md`).
 
 What the layer adds (review conventions, the tracker, required checks, the typecheck, lint and test commands, the dev server and its port, extra review lenses) applies on top of this skill. Where it conflicts with this skill, the repo wins.
 
@@ -101,7 +103,7 @@ An exact or near copy of existing code, where the existing code drops in, is an 
 
 ## Tests for what the diff adds
 
-Check this on every PR, and only inside the diff. Do not go looking for tests the rest of the codebase is missing. The standard is the Testing rules and the `writing-tests` skill plus the repo's own testing rules. This is a reading job: no test run, no coverage run and no mutation run is needed for it. A test is cheapest to write while the code is new, so the ask belongs in this PR and not in a later one.
+Check this on every PR, and only inside the diff. Do not go looking for tests the rest of the codebase is missing. The standard is the Testing rules and the `writing-tests` skill, plus the repo's own testing rules. This is a reading job: no test run, no coverage run and no mutation run is needed for it. A test is cheapest to write while the code is new, so the ask belongs in this PR and not in a later one.
 
 - **A feature.** Owned logic the diff adds (a branch, a rule, a validator, a mapper, a derive) gets a test in the same PR, at the layer that can prove it. When it has none, ask for it and name the cases: the branch, the boundary, the error path.
 - **A bug fix.** It gets a test that fails without the fix, or a corrected test when an existing one asserted the wrong thing. When it has neither, ask for it and give the input that reproduces the bug.

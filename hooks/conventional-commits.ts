@@ -14,7 +14,7 @@ import { fileText } from './no-coauthor.ts';
 import { commitOf } from './outgoing.ts';
 import { commandIndex, commitOptions, fullPath, inFolders, type Words } from './shell-words.ts';
 import { commandTargets, git } from './typescript-only.ts';
-import { output, covered, listed, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { output, covered, listed, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // config-conventional's type-enum and header-max-length (@commitlint/config-conventional).
 export const TYPES = ['build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'refactor', 'revert', 'style', 'test'];

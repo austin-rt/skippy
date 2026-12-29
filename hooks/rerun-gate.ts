@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { ASSIGNMENT, commandIndex, inFolders, positionals, type Words } from './shell-words.ts';
-import { covered, isObject, MAX_OUTPUT, output, runHook, text, type HookInput, type PreToolUseOutput } from './workspace.ts';
+import { covered, isObject, MAX_OUTPUT, output, runHook, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 export const CAUSES: readonly string[] = ['broken test', 'broken code', 'time limit', 'slowness'];
 const WHY = new RegExp(String.raw`^RERUN_WHY=\s*[^\s:].*?:\s*(?:${CAUSES.join('|')})\s*:\s*\S`, 'isu');

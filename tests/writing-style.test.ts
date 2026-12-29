@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import './scope.ts';
 import { banned, bashProse, decide, prose, type Prose } from '../hooks/writing-style.ts';
 
 const HOOK = fileURLToPath(new URL('../hooks/writing-style.ts', import.meta.url));

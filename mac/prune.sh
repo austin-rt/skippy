@@ -6,7 +6,7 @@
 # --all, from the guard: no volume is touched, and every other image goes at any age, with the whole build cache.
 set -u
 export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE=$(dirname "$(realpath "$0")")
 LOG="$HOME/Library/Logs/disk-guard/prune.log"
 PRUNE_AT=70      # percent used: remove the other images once they are a week old
 PRUNE_HARD_AT=85 # percent used after that: remove the other images at any age, and the whole build cache

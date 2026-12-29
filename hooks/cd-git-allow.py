@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""PreToolUse: lets a Bash command that changes into one of the user's repositories and then runs git go through.
+"""PreToolUse: lets a Bash command that changes into a trusted folder and then runs git go through.
 
 Claude Code asks before a command that cds into another directory and runs git there, since git runs that directory's
 hooks, and no setting turns the check off (code.claude.com/docs/en/permissions, Read-only commands). A hook that
-answers allow skips it. This one answers allow only when every cd in the command lands under ~/code or a Claude
-scratchpad, and stays silent otherwise, or when destructive-git-guard beside it would deny.
+answers allow skips it. This one answers allow only when every cd in the command lands under one of the folders the settings
+name (trusted) or a Claude scratchpad, and stays silent otherwise. Another hook's refusal still stands: Claude Code lets a
+deny beat an allow.
 
 Fails open: any exception exits 0 with no decision.
 """
-import importlib.util
 import json
 import os
 import re
 import shlex
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-TRUSTED = [os.path.realpath(os.path.expanduser(p)) for p in ("~/code", "/private/tmp/claude-501")]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from settings import value  # noqa: E402
+
+TRUSTED = [os.path.realpath(os.path.expanduser(p)) for p in [*value("trusted", ["~/code"]), "/private/tmp/claude-%d" % os.getuid()]]
 OPERATORS = set(";&|()\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -49,18 +51,11 @@ def trusted(target, cwd):
     return any(path == root or path.startswith(root + os.sep) for root in TRUSTED)
 
 
-def guard_denies(command):
-    spec = importlib.util.spec_from_file_location("guard", os.path.join(HERE, "destructive-git-guard.py"))
-    guard = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(guard)
-    return bool(guard.force_push(command))
-
-
 def decision(command, cwd):
     parts = list(commands(command))
     targets = [p[p.index("cd") + 1] if p.index("cd") + 1 < len(p) else "~" for p in parts if first_word(p) == "cd"]
     runs_git = any(os.path.basename(first_word(p)) == "git" for p in parts)
-    if not targets or not runs_git or not all(trusted(t, cwd) for t in targets) or guard_denies(command):
+    if not targets or not runs_git or not all(trusted(t, cwd) for t in targets):
         return None
     return "allow"
 
@@ -74,7 +69,7 @@ def main():
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "allow",
-            "permissionDecisionReason": "cd into one of the user's repositories before git",
+            "permissionDecisionReason": "cd into a trusted folder before git",
         }}))
 
 
