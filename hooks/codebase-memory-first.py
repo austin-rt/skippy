@@ -63,13 +63,24 @@ def ignored(path, repo):
     return subprocess.run(["git", "-C", repo, "check-ignore", "-q", "--", path], capture_output=True).returncode == 0
 
 
+def tracks_setup(repo):
+    """Whether the repository is ~/.claude or a submodule of it, such as this package. They are repositories only to
+    track this machine's setup, so their files are read like any folder's."""
+    home = os.path.realpath(os.path.expanduser("~/.claude"))
+    git = os.path.join(repo, ".git")
+    if not os.path.isfile(git):
+        return repo == home
+    with open(git) as f:
+        folder = os.path.realpath(os.path.join(repo, f.read().removeprefix("gitdir:").strip()))
+    return folder.startswith(os.path.join(home, ".git", "modules") + os.sep)
+
+
 def repository(path):
     """The git repository a path is in, or None, as for a file git ignores."""
     path = start = os.path.realpath(path)
     while True:
         if os.path.exists(os.path.join(path, ".git")):
-            # ~/.claude is a repository only to track this machine's setup; it is read like any folder.
-            if path == os.path.realpath(os.path.expanduser("~/.claude")):
+            if tracks_setup(path):
                 return None
             # codebase-memory indexes no file git ignores, so only the plain readers can show one.
             return None if ignored(start, path) else path

@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HOOK = Path(__file__).resolve().parent.parent / "codebase-memory-first.py"
 spec = importlib.util.spec_from_file_location("codebase_memory_first", HOOK)
@@ -51,6 +52,35 @@ class Denies(unittest.TestCase):
 
     def test_cd_into_the_repo_then_cat(self):
         self.assertEqual(reads(f"cd {REPO} && cat code.ts", OUTSIDE), str(REPO))
+
+
+class Setup(unittest.TestCase):
+    """~/.claude and what git keeps in it, in a home folder of its own."""
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.claude = Path(os.path.realpath(home.name), ".claude")
+        (self.claude / ".git" / "modules" / "package").mkdir(parents=True)
+        patched = mock.patch.dict(os.environ, HOME=home.name)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def nested(self, gitdir):
+        folder = self.claude / "package"
+        folder.mkdir()
+        (folder / ".git").write_text(f"gitdir: {gitdir}\n")
+        (folder / "rule.md").write_text("x\n")
+        return folder
+
+    def test_a_submodule_of_the_setup_is_read_like_any_folder(self):
+        folder = self.nested("../.git/modules/package")
+        self.assertIsNone(hook.repository(folder / "rule.md"))
+
+    def test_a_worktree_of_another_repository_inside_the_setup_is_not(self):
+        folder = self.nested(REPO / ".git" / "worktrees" / "package")
+        with mock.patch.object(hook, "ignored", return_value=False):
+            self.assertEqual(hook.repository(folder / "rule.md"), str(folder))
 
 
 class Allows(unittest.TestCase):

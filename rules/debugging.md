@@ -17,7 +17,7 @@ This holds for a failure anywhere: on a pull request, in a batch, on a release, 
 4. **A test that passes only on a second try inside one run counts as a first failure.** Playwright's `github` reporter lists it as flaky on the run's page. The agent whose run it was looks into it as in step 1.
 5. **A longer time limit or one more retry is a fix only for a cause that was found.** The change that raises either names that cause.
 
-`gh run rerun` takes the look with it: `RERUN_WHY="<what failed>: <broken test | broken code | time limit | slowness>: <the evidence>" gh run rerun <id>`, with the issue or pull request that holds the cause in the evidence once the same job has failed twice. The `rerun-gate` hook refuses it otherwise.
+`gh run rerun` takes the look with it: `RERUN_WHY="<what failed>: <broken test | broken code | time limit | slowness>: <the evidence>" gh run rerun <id>`, with the issue or pull request that holds the cause in the evidence once the same job has failed twice. Where the `rerun-gate` hook is on, it refuses it otherwise.
 
 ## Root cause
 
