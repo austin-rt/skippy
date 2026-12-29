@@ -1,14 +1,17 @@
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 HOOK = Path(__file__).resolve().parent.parent / "rm-guard.py"
 
 
-def decision(command):
+def decision(command, home=None):
     out = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True,
+                         env={**os.environ, "HOME": home or os.environ["HOME"]},
                          input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})).stdout.strip()
     return json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else "allow"
 
@@ -21,8 +24,12 @@ class KeepsSsh(unittest.TestCase):
             self.assertEqual(decision(command), "deny", command)
 
     def test_overwriting_an_existing_file_is_refused(self):
-        self.assertEqual(decision("echo x > ~/.ssh/config"), "deny")
-        self.assertEqual(decision("cp /tmp/k ~/.ssh/config"), "deny")
+        with tempfile.TemporaryDirectory() as home:
+            config = Path(home, ".ssh", "config")
+            config.parent.mkdir()
+            config.touch()
+            self.assertEqual(decision("echo x > ~/.ssh/config", home), "deny")
+            self.assertEqual(decision("cp /tmp/k ~/.ssh/config", home), "deny")
 
     def test_appending_reading_and_a_new_name_run(self):
         for command in ("echo 'Host x' >> ~/.ssh/config", "cat ~/.ssh/config", "ssh-keygen -l -f ~/.ssh/other-mac",
