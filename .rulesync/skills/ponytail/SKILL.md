@@ -2,7 +2,7 @@
 name: ponytail
 description: >-
   Set how hard the agent cuts scope for the rest of the session: lite, full or
-  ultra. Full is The Simplest complete solution rule, always on.
+  ultra. Full is the Simplest complete solution rule, always on.
   Use on "/ponytail", "/ponytail lite", "/ponytail full", "/ponytail ultra",
   "be lazy", "simplest solution", "yagni", or a complaint about
   over-engineering or bloat.
