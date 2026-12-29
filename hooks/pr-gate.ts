@@ -499,9 +499,9 @@ const localRefusal = (quoted: string, sha: string, problem: string): PreToolUseO
   + `call again. A change to the code goes in a new commit, which the QA agent then tests again. A draft opens `
   + `without make ${NOT_FOR_A_DRAFT} only from a line this hook can read whole. It runs nothing beside the draft but `
   + `${[...BESIDE_A_DRAFT].join(', ')}, with set given only -e, -u and -o pipefail. It holds no pattern, brace list, comment, `
-  + 'subshell, backtick, input redirect, heredoc that runs a command, or keyword such as if. The draft flag is written out, and '
-  + 'a variable or $(...) stands inside double quotes, as in --title "$T", in the value of an option. A gh api call with --input '
-  + 'is the only command of its line and writes out the file\'s path, with no variable and no ~.');
+  + 'subshell, backtick, input redirect, redirect that stands alone, heredoc that runs a command, or keyword such as if. The draft '
+  + 'flag is written out, and a variable or $(...) stands inside double quotes, as in --title "$T", in the value of an '
+  + 'option. A gh api call with --input is the only command of its line and writes out the file\'s path, with no ~, .. or variable in it.');
 
 const openedBy = (words: Words, cwd: string, lookups: Lookups, earlier: Placed[]): Opening | null =>
   ghPullRequest(words, cwd, lookups, earlier.map(([command]) => command)) ?? ghApiPullRequest(words, cwd, lookups, earlier);
@@ -545,8 +545,9 @@ function opensOnlyDrafts(command: string, cwd: string, lookups: Lookups): boolea
     if (BESIDE_A_DRAFT.has(name)) return true;
     const body = bodyFile(call);
     // An earlier command could write the file a gh api body comes from, git among them, so such a call stands alone. gh opens
-    // a ~ or $HOME the shell leaves in the path as it is, as in --input=~/a, where fullPath() reads the home folder.
-    return writesOutDraft(call, cwd, lookups) && (body === undefined || (line.length === 1 && !/^[~$]/u.test(body)));
+    // a ~ or $HOME the shell leaves in the path as it is, as in --input=~/a, where fullPath() reads the home folder, and a ..
+    // takes out of the path the part before it, a variable or a linked folder too.
+    return writesOutDraft(call, cwd, lookups) && (body === undefined || (line.length === 1 && !/^[~$]|\.\.\//u.test(body)));
   }) === true;
 }
 

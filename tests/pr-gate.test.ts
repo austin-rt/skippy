@@ -770,6 +770,12 @@ void describe("the checks only a person's machine runs", () => {
       assert.equal(refusedForPhoneRun(bash('gh api repos/acme/app/pulls --input "$F"')), true);
     });
 
+    void it('holds a draft to it when a .. in the path of its body file leaves out a folder the shell fills in or follows', () => {
+      fs.writeFileSync(path.join(base, 'draft.json'), JSON.stringify({ head: 'feat/x', base: 'develop', draft: true }));
+      assert.deepEqual([`"${base}/$D/../draft.json"`, `${base}/linked/../draft.json`]
+        .map((file) => refusedForPhoneRun(bash(`gh api repos/acme/app/pulls --input ${file}`))), [true, true]);
+    });
+
     void it('holds a draft to it when gh would take the ~ or $HOME in the path of its body file as it is', () => {
       const home = process.env['HOME'];
       process.env['HOME'] = base;
