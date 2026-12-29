@@ -261,8 +261,18 @@ void describe('a gh pr create', () => {
     assert.deepEqual([reason(bash('gh pr create --base main --head develop')), reason(bash('gh pr create'))], [null, null]);
   });
 
+  void it('is held as gh pr new, and with its repository named before pr', () => {
+    assert.deepEqual(['gh pr new --base develop', 'gh -R acme/app pr create --base develop', 'gh --repo acme/app pr create --base develop',
+      'gh --repo=acme/app pr create --base develop'].map((line) => reason(bash(line)) !== null), [true, true, true, true]);
+  });
+
+  void it('is held through a REST route with a query', () => {
+    assert.notEqual(reason(bash('gh api "repos/acme/app/pulls?a=b" -f head=feat/x -f base=develop')), null);
+  });
+
   void it('is the only gh pr command held, beside gh pr ready', () => {
-    assert.deepEqual([reason(bash('gh pr view 5')), reason(bash('gh pr edit 5 --base develop')), reason(bash('git push'))], [null, null, null]);
+    assert.deepEqual([reason(bash('gh pr view 5')), reason(bash('gh pr edit 5 --base develop')), reason(bash('gh pr')), reason(bash('git push')),
+      reason(bash('gh issue create --base develop'))], [null, null, null, null, null]);
   });
 });
 
@@ -277,6 +287,20 @@ void describe('a pull request marked ready', () => {
     passQa(FIRST);
     assert.deepEqual([reason(bash('gh pr ready 5'), lookups({ base: 'develop', sha: FIRST })),
       reason(bash('gh pr ready 5 --undo'), lookups({ base: 'develop', sha: '2'.repeat(40) }))], [null, null]);
+  });
+
+  void it('is looked up in the repository named before ready or before pr', () => {
+    const repos: unknown[] = [];
+    const named: Lookups = { ...NO_LOOKUPS, pullRequest: (_cwd, _target, repo) => { repos.push(repo); return { base: 'main', sha: FIRST }; } };
+    for (const line of ['gh pr -R acme/app ready 5', 'gh --repo=acme/app pr ready 5']) reason(bash(line), named);
+    assert.deepEqual([...new Set(repos)], ['acme/app']);
+  });
+
+  void it('or opened inside a substitution is refused when a variable the line set before it holds the number, the command or the base', () => {
+    const five: Lookups = { ...NO_LOOKUPS, pullRequest: (_cwd, target) => ({ base: target === '5' ? 'develop' : 'main', sha: FIRST }) };
+    assert.deepEqual(['N=5; x="$(gh pr ready "$N")"', 'P=ready; x="$(gh pr $P 5)"', 'B=develop; x="$(gh pr create --base "$B")"',
+      'N=5; x="$(gh api -X POST repos/acme/app/pulls/$N/ccr/ready_for_review)"'].map((line) => reason(bash(line), five) !== null),
+    [true, true, true, true]);
   });
 
   void it('through the MCP tool is held only when it sets draft to false', () => {
@@ -333,6 +357,11 @@ void describe('a pull request opened or marked ready through gh api', () => {
     assert.deepEqual([...refused, ...calls.map((call) => reason(call))], [true, true, null, null]);
   });
 
+  void it('is held when a variable names the method, which may be POST', () => {
+    assert.deepEqual(['-X "$M"', '-iX "$M"', '--method="$M"'].map((method) =>
+      reason(bash(`gh api repos/acme/app/pulls -f base=develop -f head=feat/x ${method}`)) !== null), [true, true, true]);
+  });
+
   void it('reads the base and head from the JSON file --input names', () => {
     const body = path.join(base, 'body.json');
     fs.writeFileSync(body, JSON.stringify({ head: 'feat/x', base: 'develop', draft: true }));
@@ -384,6 +413,150 @@ void describe('a pull request opened or marked ready through gh api', () => {
     assert.deepEqual([refused !== null, reason(call, ready({ base: 'develop', sha: FIRST }))], [true, null]);
   });
 
+  void it('is refused through GraphQL, whose base and head commit the hook cannot read', () => {
+    passQa(FIRST);
+    assert.deepEqual(['markPullRequestReadyForReview(input:{pullRequestId:"x"})', 'createPullRequest(input:{baseRefName:"develop"})'].map((mutation) =>
+      (reason(bash(`gh api graphql -f query='mutation{${mutation}{clientMutationId}}'`)) ?? '').includes('through GraphQL')), [true, true]);
+  });
+
+  void it('holds no other GraphQL call, and no other command that names the mutation', () => {
+    assert.deepEqual(["gh api graphql -f query='mutation{addPullRequestReview(input:{}){clientMutationId}}'", 'gh api graphql --input missing.json',
+      'echo markPullRequestReadyForReview', 'grep -rn createPullRequest graphql', 'gh search code createPullRequest graphql', 'gh api search/code -f q=createPullRequest',
+      'gh api repos/acme/app/contents/graphql | grep createPullRequest']
+      .map((call) => reason(bash(call))), [null, null, null, null, null, null, null]);
+  });
+
+  const MUTATION = 'mutation{markPullRequestReadyForReview(input:{pullRequestId:"x"}){clientMutationId}}';
+  const refusedThroughGraphQL = (calls: string[]) => calls.map((call) => (reason(bash(call)) ?? '').includes('through GraphQL'));
+
+  const saved = (name: string): string => {
+    fs.writeFileSync(path.join(base, name), MUTATION);
+    return path.join(base, name);
+  };
+
+  void it('is refused through GraphQL whose query sits in a file one of its options names', () => {
+    const query = saved('mark ready=1.graphql');
+    assert.deepEqual(refusedThroughGraphQL([`gh api graphql -F query=@"${query}"`, `gh api graphql -Fquery=@"${query}"`,
+      `gh api graphql -F=query=@"${query}"`, `gh api graphql --field=query=@"${query}"`, `gh api graphql --input "${query}"`,
+      `gh api graphql --input="${query}"`, `gh api graphql -iFquery=@"${query}"`]), [true, true, true, true, true, true, true]);
+  });
+
+  void it('is refused through GraphQL whose query sits in a file a substitution names in quotes', () => {
+    saved("the lead's (1).graphql");
+    saved('mark ready.graphql');
+    assert.deepEqual(refusedThroughGraphQL([`gh api graphql -f query="$(cat "${base}/the lead's (1).graphql")"`,
+      `gh api graphql -f query="$(<'${base}/mark ready.graphql')"`, `gh api graphql -f query="$(<"${base}/mark ready.graphql")"`]), [true, true, true]);
+  });
+
+  void it('is refused through GraphQL whose query sits in a file with a space in its name, in a folder the line sets', () => {
+    fs.mkdirSync(path.join(base, 'my queries'));
+    saved('my queries/mark ready.graphql');
+    const query = 'gh api graphql -f query="$(cat "$D/mark ready.graphql")"';
+    assert.deepEqual(refusedThroughGraphQL([`export D="${base}/my queries"; ${query}`, `D='${base}/my queries' && ${query}`,
+      `D=${base}/my\\ queries; ${query}`, `S=${base}; D="$S/my queries"; ${query}`]), [true, true, true, true]);
+  });
+
+  void it("is refused through GraphQL whose query sits in a file with a quote in its name, in a folder the line sets in quotes", () => {
+    saved("the lead's (1).graphql");
+    assert.deepEqual(refusedThroughGraphQL([`D="${base}"; gh api graphql --input "$D/the lead's (1).graphql"`]), [true]);
+  });
+
+  void it("is refused through GraphQL whose query sits in a file with no space between its name and the line's other text", () => {
+    const query = saved('ready.graphql');
+    assert.deepEqual(refusedThroughGraphQL([`gh api graphql -F query=@${query}`, `gh api graphql --input=${query}`,
+      `gh api graphql --input ${query};true`, `gh api graphql --input ${query}&&true`, `cat ${query}|gh api graphql --input -`,
+      `gh api graphql -f query="\`cat ${query}\`"`]), [true, true, true, true, true, true]);
+  });
+
+  void it('holds no GraphQL read with a word longer than the name of a file may be', () => {
+    assert.deepEqual(refusedThroughGraphQL([`gh api graphql -f query='{ ${'a'.repeat(300)} }'`]), [false]);
+  });
+
+  void it('is refused through GraphQL whose query sits in a file named in parts, each quoted its own way', () => {
+    saved('mark ready.graphql');
+    assert.deepEqual(refusedThroughGraphQL([`gh api graphql --input "${base}"/mark\\ ready.graphql`,
+      `gh api graphql --input ${base}/"mark ready".graphql`]), [true, true]);
+  });
+
+  void it('is refused through GraphQL whose query sits in a file named with a variable the line does not set', () => {
+    saved('ready.graphql');
+    process.env['PR_GATE_QUERIES'] = base;
+    try {
+      assert.deepEqual(refusedThroughGraphQL([`cd ${base} && gh api graphql --input "$PWD/ready.graphql"`,
+        'gh api graphql --input "${PR_GATE_QUERIES}/ready.graphql"', 'gh api graphql --input "$PR_GATE_UNSET/ready.graphql"']), [true, true, false]);
+    } finally {
+      delete process.env['PR_GATE_QUERIES'];
+    }
+  });
+
+  void it('is refused through GraphQL whose query sits in a file a redirect or a substitution names', () => {
+    const query = saved('ready.graphql');
+    assert.deepEqual(refusedThroughGraphQL([`gh api graphql --input - <${query}`, `gh api graphql -f query="$(<${query})"`,
+      `D=${base}; gh api graphql -f query="$(cat $D/ready.graphql)"`]), [true, true, true]);
+  });
+
+  void it('is refused through GraphQL whose query sits in a file an earlier command of the pipe reads', () => {
+    const query = saved('ready.graphql');
+    assert.deepEqual(refusedThroughGraphQL([`cat ${query} | gh api graphql --input -`, `cat<${query} | gh api graphql --input -`]), [true, true]);
+  });
+
+  void it('is refused through GraphQL whose query sits in a file code on the line opens', () => {
+    const query = saved('ready.graphql');
+    assert.deepEqual(refusedThroughGraphQL([`python3.12 -c "print(open('${query}').read())" | gh api graphql --input -`,
+      `node <<'EOF' | gh api graphql --input -\nconsole.log(fs.readFileSync("${query}", 'utf8'))\nEOF`]), [true, true]);
+  });
+
+  void it('holds no GraphQL call whose text only mentions a file that holds the mutation', () => {
+    const query = saved('ready.graphql');
+    assert.deepEqual(refusedThroughGraphQL([`gh api graphql -f path=${query} -f query='mutation{addPullRequestReviewThread}'`,
+      `gh api graphql -f body='Fixed in \`${query}\` and "${query}" now' -f query='mutation{addComment}'`]), [false, false]);
+  });
+
+  void it('reads no device a call names, whose read would never end', () => {
+    assert.deepEqual(['graphql', 'repos/acme/app/issues'].map((route) => spawnSync(process.execPath, [HOOK],
+      { input: JSON.stringify(bash(`gh api ${route} --input /dev/zero`)), timeout: 20_000 }).status), [0, 0]);
+  });
+
+  void it('is refused through GraphQL whose JSON body puts the mutation after an escaped line break', () => {
+    assert.deepEqual(refusedThroughGraphQL([String.raw`echo '{"query":"mutation{\nmarkPullRequestReadyForReview\n(input:{})}"}' | gh api graphql --input -`]), [true]);
+  });
+
+  void it('is refused through GraphQL whose mutation the line puts together as it runs', () => {
+    const template = path.join(base, 'template.graphql');
+    fs.writeFileSync(template, 'mutation{NAME(input:{}){clientMutationId}}');
+    assert.deepEqual(refusedThroughGraphQL(['N=PullRequest; gh api graphql -f query="mutation{create$N(input:{}){clientMutationId}}"',
+      'for M in createPullRequest; do gh api graphql -f query="mutation{$M(input:{}){clientMutationId}}"; done',
+      `sed 's/NAME/createPullRequest/' ${template} | gh api graphql --input -`, "gh api graphql -f query='mutation{createPullRequest # why\n(input:{}){clientMutationId}}'"]),
+    [true, true, true, true]);
+  });
+
+  void it('is refused through GraphQL whose query sits in the folder a variable the line does not set moves it to', () => {
+    fs.mkdirSync(path.join(base, 'queries'));
+    saved('queries/ready.graphql');
+    process.env['PR_GATE_QUERIES'] = base;
+    try {
+      assert.deepEqual(refusedThroughGraphQL(['cd "$PR_GATE_QUERIES" && gh api graphql -F query=@queries/ready.graphql',
+        'cd $PR_GATE_QUERIES/queries && gh api graphql -F query=@ready.graphql', `cd ${base}/queries && cd $PWD && gh api graphql -F query=@ready.graphql`]), [true, true, true]);
+    } finally {
+      delete process.env['PR_GATE_QUERIES'];
+    }
+  });
+
+  void it('holds no GraphQL read that only mentions the mutation', () => {
+    assert.deepEqual(refusedThroughGraphQL([`gh api graphql -f query='{search(query:"createPullRequest"){issueCount}}'`,
+      `gh api graphql -f query='{__schema{mutationType{fields{name}}}}' --jq '.[] | select(.name=="createPullRequest")'`,
+      `gh api graphql -f query='{viewer{login}}' && gh pr comment 5 --body "markPullRequestReadyForReview is refused"`]), [false, false, false]);
+  });
+
+  void it("is refused at every address gh takes for GitHub's GraphQL", () => {
+    assert.deepEqual(refusedThroughGraphQL([`gh api /graphql -f query='${MUTATION}'`, `gh api https://api.github.com/graphql -f query='${MUTATION}'`,
+      `gh api 'graphql?a=1' -f query='${MUTATION}'`]), [true, true, true]);
+  });
+
+  void it('is held with the repository named before the action, as after it', () => {
+    assert.deepEqual(['gh pr -R acme/app create --base develop', 'gh pr --repo acme/app create --base develop', 'gh pr -Racme/app create --base develop']
+      .map((call) => (reason(bash(call)) ?? '').includes('qa-tester has no verdict')), [true, true, true]);
+  });
 });
 
 void describe("the checks only a person's machine runs", () => {
@@ -511,6 +684,144 @@ void describe("the checks only a person's machine runs", () => {
     reason(bash('gh pr ready 5'), { ...machine('e2e-coverage:\n'), pullRequest: () => ({ base: 'develop', sha: FIRST }) });
     assert.deepEqual(runs, [`${checkout} e2e-coverage`]);
   });
+
+  void describe('for a draft, whose phone run may still be missing', () => {
+    const noPhoneRun = (sha = FIRST): Lookups => ({ ...machine(BOTH, { 'e2e-native-proof': { status: 2 } }),
+      remoteSha: () => sha, pullRequest: () => ({ base: 'develop', sha }) });
+    const refusedForPhoneRun = (data: StopInput): boolean => (reason(data, noPhoneRun()) ?? '').includes('make e2e-native-proof failed');
+    const API = 'gh api repos/acme/app/pulls -f head=feat/x -f base=develop';
+    const mcp = (draft?: boolean): StopInput => ({ tool_name: 'mcp__github__create_pull_request', cwd: checkout,
+      tool_input: { owner: 'acme', repo: 'app', head: 'feat/x', base: 'develop', draft } });
+
+    void it('lets each form of a draft open without it', () => {
+      assert.deepEqual([bash('gh pr create --base develop --draft'), bash('gh pr create -d --base develop'), bash(`${API} -F draft=true`), mcp(true)]
+        .map((call) => reason(call, noPhoneRun())), [null, null, null, null]);
+    });
+
+    void it('holds each form that opens ready to it', () => {
+      assert.deepEqual([bash('gh pr create --base develop'), bash('gh pr create --base develop --draft=false'), bash(`${API} -F draft=false`),
+        bash(API), mcp(false), mcp()].map(refusedForPhoneRun), [true, true, true, true, true, true]);
+    });
+
+    void it('lets a draft open without it when what the shell fills in is quoted and holds only values', () => {
+      assert.deepEqual(['gh pr create --base develop --draft --title "$T" -F "$F" --repo="$R" --label "$L" -a"$A"', 'gh pr -R "$R" create --base develop --draft',
+        'gh pr create --base develop -dt "$T"', 'gh pr create --base develop --draft --body-file ~/body.md',
+        'gh pr create --base develop --draft --body "$(cat <<\'EOF\'\n- `gh pr ready` $X\nEOF\n)"',
+        `${API} -F draft=true -f title="$T" -fbody="$B" --raw-field="title=$T"`]
+        .map((line) => reason(bash(line), noPhoneRun())), [null, null, null, null, null, null]);
+    });
+
+    void it('lets a draft open without it when a value reads like a redirect or a comment', () => {
+      assert.deepEqual(['--body "> quoted" --draft', '--draft --body "<!-- note -->"', '--title "# a" --draft']
+        .map((rest) => reason(bash(`gh pr create --base develop ${rest}`), noPhoneRun())), [null, null, null]);
+    });
+
+    void it('lets a draft open without it beside commands that open no pull request', () => {
+      assert.deepEqual(['cd . && git push -q origin feat/x && gh pr create --base develop --draft 2>&1 | tail -2',
+        'cat >"$F" <<EOF\ngh pr ready\nEOF\nGH_DEBUG=1 gh pr create --base develop --draft >"$LOG"', 'URL=$(gh pr create --base develop --draft); echo $URL',
+        'gh pr create --base develop --draft &>log; echo done >&2']
+        .map((line) => reason(bash(line), noPhoneRun())), [null, null, null, null]);
+    });
+
+    void it('lets a draft open without it after set stops the line at an error', () => {
+      assert.deepEqual(['set -e', 'set -euo pipefail', 'set +e -u'].map((set) =>
+        reason(bash(`${set}; gh pr create --base develop --draft`), noPhoneRun())), [null, null, null]);
+    });
+
+    void it('holds a draft to it after set does anything else', () => {
+      assert.deepEqual(['set -x', 'set -- a --draft=false', 'set "$X"', 'set -f'].map((set) =>
+        refusedForPhoneRun(bash(`${set}; gh pr create --base develop --draft`))), [true, true, true, true]);
+    });
+
+    void it('holds a draft to it when what the shell fills in is no option\'s value', () => {
+      assert.deepEqual(['gh pr create --base develop --draft "$X"', 'gh pr create --base develop -d"$X"', 'gh pr create --base develop -d --title "$T" "$X"',
+        'gh pr create --base develop -d ~', `${API} -F draft=true "$X"`, 'R=acme/app; gh api "repos/$R/pulls" -f head=feat/x -f base=develop -F draft=true']
+        .map((line) => refusedForPhoneRun(bash(line))), [true, true, true, true, true, true]);
+    });
+
+    void it('holds a draft to it when the shell may split what it fills in', () => {
+      assert.deepEqual(['--title $T', '--label=$L', '--head $(git branch --show-current)'].map((rest) =>
+        refusedForPhoneRun(bash(`gh pr create --base develop --draft ${rest}`))), [true, true, true]);
+    });
+
+    void it('holds a draft to it from a line that is not in plain forms', () => {
+      assert.deepEqual(['gh pr create --base develop --draft {--draft=false,}', 'if true; then gh pr create --base develop --draft; fi',
+        'gh pr create --base develop --draft --body "$(cat <<EOF\n$(gh pr ready 5)\nEOF\n)"'].map((line) => refusedForPhoneRun(bash(line))), [true, true, true]);
+    });
+
+    void it('holds a draft to it when a variable holds the flag', () => {
+      assert.deepEqual(['gh pr create --base develop --draft="$X"', `${API} -F draft="$X"`].map((line) => refusedForPhoneRun(bash(line))), [true, true]);
+    });
+
+    void it('holds a draft to it when a variable may name another field', () => {
+      assert.deepEqual([`${API} -F draft=true -F "$X"`, `${API} -F draft=true --field="$X"`, `${API} -F draft=true -f "$X=false"`]
+        .map((line) => refusedForPhoneRun(bash(line))), [true, true, true]);
+    });
+
+    void it('lets a draft whose body is in a file open without it only from a line with nothing else, which could write that file', () => {
+      const body = path.join(base, 'draft.json');
+      fs.writeFileSync(body, JSON.stringify({ head: 'feat/x', base: 'develop', draft: true }));
+      const call = `gh api repos/acme/app/pulls --input ${body}`;
+      assert.deepEqual([call, `git checkout other -- ${body} && ${call}`, `cat ready.json 1>${body}; ${call}`].map((line) => refusedForPhoneRun(bash(line))),
+        [false, true, true]);
+    });
+
+    void it('holds a draft to it when a variable holds the path of its body file', () => {
+      assert.equal(refusedForPhoneRun(bash('gh api repos/acme/app/pulls --input "$F"')), true);
+    });
+
+    void it('holds a draft to it when gh would take the ~ or $HOME in the path of its body file as it is', () => {
+      const home = process.env['HOME'];
+      process.env['HOME'] = base;
+      try {
+        fs.writeFileSync(path.join(base, 'home.json'), JSON.stringify({ head: 'feat/x', base: 'develop', draft: true }));
+        assert.deepEqual(['=~/home.json', " '~/home.json'", " '$HOME/home.json'"]
+          .map((file) => refusedForPhoneRun(bash(`gh api repos/acme/app/pulls --input${file}`))), [true, true, true]);
+      } finally {
+        process.env['HOME'] = home;
+      }
+    });
+
+    void it('holds a draft to it beside a command that may open or mark ready another', () => {
+      assert.deepEqual(['gh pr new --base develop', 'gh pr ready $U --undo', 'gh pr $A', 'gh api $P', '$G pr create', 'eval "$X"', 'env $X', './open.sh', 'bash open.sh']
+        .map((other) => refusedForPhoneRun(bash(`gh pr create --base develop --draft; ${other}`))), [true, true, true, true, true, true, true, true, true]);
+    });
+
+    void it('holds a draft to it when the line cuts its call short or hands it more words', () => {
+      assert.deepEqual(['gh pr create --base develop --draft --title $(git log -1) --draft=false', 'gh pr create --base develop --draft 2>&1 --draft=false',
+        'cat words | xargs gh pr create --base develop --draft', './with-words.sh gh pr create --base develop --draft'].map((line) => refusedForPhoneRun(bash(line))),
+      [true, true, true, true]);
+    });
+
+    void it('holds the draft to it once it is marked ready', () => {
+      assert.equal(refusedForPhoneRun(bash('gh pr ready 5')), true);
+    });
+
+    void it('takes no option\'s value as the draft flag', () => {
+      assert.equal(refusedForPhoneRun(bash('gh pr create --base develop --title -d')), true);
+    });
+
+    void it('still runs the check that needs no phone', () => {
+      reason(bash('gh pr create --base develop --draft'), noPhoneRun());
+      assert.deepEqual(runs, [`${checkout} e2e-coverage`]);
+    });
+
+    void it('holds a draft the same line marks ready, before GitHub has it to look up', () => {
+      const unopened: Lookups = { ...noPhoneRun(), pullRequest: () => { throw new Error('no pull request yet'); } };
+      assert.deepEqual(['gh pr ready', 'gh pr ready 5', 'gh pr -R acme/app ready', 'gh pr --repo=acme/app ready', 'echo "$(gh pr ready)"',
+        'gh api -X POST repos/acme/app/pulls/$n/ccr/ready_for_review', 'gh api -X POST "repos/acme/app/pulls/5/ccr/ready_for_review?x=1"',
+        'gh api -X POST repos/acme/app/pulls/$(gh pr view --json number -q .number)/ccr/ready_for_review'].map((ready) =>
+        (reason(bash(`gh pr create --base develop --draft && ${ready}`), unopened) ?? '').includes('make e2e-native-proof failed')),
+      [true, true, true, true, true, true, true, true]);
+    });
+
+    void it('reads the flag from the body --input names, not from a field beside it, which gh sends in the address', () => {
+      const body = path.join(base, 'ready.json');
+      fs.writeFileSync(body, JSON.stringify({ head: 'feat/x', base: 'develop' }));
+      assert.equal(refusedForPhoneRun(bash(`gh api repos/acme/app/pulls --input ${body} -F draft=true`)), true);
+    });
+
+  });
 });
 
 void describe('the make lookups', () => {
@@ -563,11 +874,23 @@ void describe('a call that is not a pull request opening', () => {
 void describe('gh pr options', () => {
   void it('reads long and short names, values after = and the pull request named', () => {
     const [opts, target] = ghOptions(['5', '-B', 'develop', '--head=feat/x', '-R', 'acme/app', '--draft']);
-    assert.deepEqual([Object.fromEntries(opts), target], [{ '--base': 'develop', '--head': 'feat/x', '--repo': 'acme/app' }, '5']);
+    assert.deepEqual([Object.fromEntries(opts), target], [{ '--base': 'develop', '--head': 'feat/x', '--repo': 'acme/app', '--draft': 'true' }, '5']);
+  });
+
+  void it('reads a value written against its short option', () => {
+    assert.deepEqual(Object.fromEntries(ghOptions(['-Bdevelop', '-H=feat/x', '-tdraft'])[0]), { '--base': 'develop', '--head': 'feat/x', '-t': 'draft' });
+  });
+
+  void it('reads short options written as one word, the last with its value', () => {
+    assert.deepEqual(Object.fromEntries(ghOptions(['-fdB', 'develop'])[0]), { '--draft': 'true', '--base': 'develop' });
+  });
+
+  void it('takes the word after --attach as its file, not as an option', () => {
+    assert.deepEqual(Object.fromEntries(ghOptions(['--attach', '-d.png'])[0]), { '--attach': '-d.png' });
   });
 
   void it('reads an option left with no value as empty', () => {
-    assert.deepEqual(Object.fromEntries(ghOptions(['--base'])[0]), { '--base': '' });
+    assert.deepEqual(['--base', '-B'].map((word) => ghOptions([word])[0].get('--base')), ['', '']);
   });
 });
 

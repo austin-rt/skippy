@@ -195,6 +195,10 @@ void describe('inFolders', () => {
     assert.deepEqual(folders('echo "$(cd /x && touch a)"'), ['touch a @ /x', 'echo $(cd /x && touch a) @ /w']);
   });
 
+  void it('runs the substitution a cd takes its folder from in the folder before that cd', () => {
+    assert.deepEqual(folders('cd /x && cd "$(touch a)"'), ['touch a @ /x']);
+  });
+
   void it('starts a subshell or a shell string in the folder its line had reached', () => {
     assert.deepEqual([folders('cd /x; (cd y; touch a); touch b'), folders("cd /x; bash -c 'touch a'"), folders('cd /x; eval touch a')],
       [['touch a @ /x/y', 'touch b @ /x'], ['touch a @ /x'], ['touch a @ /x']]);
@@ -246,6 +250,29 @@ void describe('inFolders', () => {
 
   void it('runs a quoted substitution from a quoted folder the line moved to', () => {
     assert.equal(folders('cd "/x" && y="$(touch a)"')[0], 'touch a @ /x');
+  });
+
+  const readBy = (line: string, fills?: boolean): Words | undefined => inFolders(line, '/w', fills)[0]?.[0];
+
+  void it('leaves a variable in a substitution as it stands, since the line may have changed it in a way not read here', () => {
+    assert.deepEqual(readBy('D=/x; if true; then D=/y; fi; echo "$(cat "$D/a b")"'), ['cat', '$D/a b']);
+  });
+
+  void it('fills a variable in a substitution with what the line has set by then, when asked', () => {
+    assert.deepEqual(readBy('D=/x; echo "$(cat "$D/a b")"; D=/z', true), ['cat', '/x/a b']);
+  });
+
+  void it('fills a variable in a substitution of a shell string, an eval or another substitution too, when asked', () => {
+    assert.deepEqual([`bash -c 'D=/x; echo "$(cat $D/a)"'`, `eval 'D=/x; echo "$(cat $D/a)"'`, 'echo "$(D=/x; echo "$(cat $D/a)")"'].map((line) => readBy(line, true)),
+      [['cat', '/x/a'], ['cat', '/x/a'], ['cat', '/x/a']]);
+  });
+
+  void it('leaves a variable the line sets only later as it stands before a substitution, when asked to fill', () => {
+    assert.deepEqual(inFolders('cat $D/a; D=/x; echo "$(date)"', '/w', true).map(([words]) => words)[1], ['cat', '$D/a']);
+  });
+
+  void it('fills a variable in the substitution that sets it anew with what it held before, when asked', () => {
+    assert.deepEqual(['D=/x; D="$(cat "$D/a")"', 'D=/x && D=/y$(cat $D/a)'].map((line) => readBy(line, true)), [['cat', '/x/a'], ['cat', '/x/a']]);
   });
 
   void it('runs a substitution inside another one from a quoted folder the line moved to', () => {

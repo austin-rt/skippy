@@ -42,7 +42,9 @@ const HERE_STRING = /^\d*<<<([\s\S]+)?$/u;
 // A # that starts a word, which the line it sits on has blanked when quoted.
 const COMMENT = /(?:^|(?<=[\s;&|()]))#/u;
 const RESTORED_END = 'SKIPPY_HEREDOC_END';
-const VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/gu;
+// Ends the word a substitution sits in, which no line can hold: NAME=$(...) sets NAME only once the substitution has run.
+const UNFINISHED = '\0';
+export const VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/gu;
 // cd's own options, which name no folder.
 const CD_OPTION = /^(?:-[LPe@]+|--)$/u;
 
@@ -358,7 +360,7 @@ function cdTarget(args: Words, scope: Scope): string {
 
 /** expanded() with the folder each command runs in, from start. A cd moves the commands after it in its own ( ),
  * substitution or shell string, and none after it closes. */
-function walk(line: string, depth: number, values: Map<string, string>, start: Scope): Walked {
+function walk(line: string, depth: number, values: Map<string, string>, start: Scope, fills = false): Walked {
   const out: [Words, string][] = [];
   const [kept, bodies] = splitHeredocs(line);
   if (depth < MAX_DEPTH) {
@@ -372,8 +374,11 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       // It runs from the folder the line has moved to by then, with a double quote still open there closed.
       const before = kept.slice(0, found.index);
       const openQuotes = blankQuotes(before)[1].filter((quote) => quote === '"').length;
-      const from = walk(restoreHeredocs(before + '"'.repeat(openQuotes % 2), bodies), MAX_DEPTH, new Map(values), start).scope;
-      out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, values, from).commands);
+      const upToHere = restoreHeredocs(before + '"'.repeat(openQuotes % 2), bodies);
+      const from = walk(upToHere, MAX_DEPTH, new Map(values), start).scope;
+      const known = fills ? new Map(values) : values;
+      if (fills) walk(upToHere + UNFINISHED, MAX_DEPTH, known, start);
+      out.push(...walk(restoreHeredocs(kept.slice(at, at + match.length - open - 1), bodies), depth + 1, known, from, fills).commands);
     }
   }
   const parents: Scope[] = [];
@@ -407,7 +412,7 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
     const name = path.basename(words[j] ?? '');
     if (depth < MAX_DEPTH && name === 'eval') {
       // eval runs in this shell, so a cd in it moves the commands after it too, unless it sits between backticks.
-      const evaluated = walk(words.slice(j + 1).join(' '), depth + 1, values, scope);
+      const evaluated = walk(words.slice(j + 1).join(' '), depth + 1, values, scope, fills);
       out.push(...evaluated.commands);
       if (!ticked) scope = evaluated.scope;
       continue;
@@ -416,7 +421,7 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       const k = words.findIndex((w, n) => n > j && (SHELL_CODE_OPTION.test(w) || w === '<<' || HERE_STRING.test(w)));
       const code = k < 0 ? undefined : bodyText(words, k) ?? words[k + 1];
       if (code !== undefined) {
-        out.push(...walk(code, depth + 1, values, scope).commands);
+        out.push(...walk(code, depth + 1, values, scope, fills).commands);
         continue;
       }
     }
@@ -438,7 +443,7 @@ export function bodyText(words: Words, k: number): string | undefined {
 function remember(word: string, values: Map<string, string>): boolean {
   if (!ASSIGNMENT.test(word)) return false;
   const at = word.indexOf('=');
-  values.set(word.slice(0, at), word.slice(at + 1));
+  if (!word.endsWith(UNFINISHED)) values.set(word.slice(0, at), word.slice(at + 1));
   return true;
 }
 
@@ -460,9 +465,11 @@ export function writtenFiles(command: Words): string[] {
 }
 
 /** Each command of a line but its cds, as expanded() reads them, with the folder it runs in from start. A cd moves the
- * commands after it in its own ( ), substitution, shell string or heredoc fed to a shell, and none after that closes. */
-export const inFolders = (line: string, start: string): Placed[] =>
-  walk(line, 0, new Map(), { cwd: start, previous: start }).commands.filter(([words]) => cdIndex(words) < 0);
+ * commands after it in its own ( ), substitution, shell string or heredoc fed to a shell, and none after that closes.
+ * A variable in a substitution stays $NAME, which a hook takes as unknown, since a value read from the line can be out of
+ * date by then (T=a; if true; then T=b; fi). With fills it holds what the line gave it last. */
+export const inFolders = (line: string, start: string, fills = false): Placed[] =>
+  walk(line, 0, new Map(), { cwd: start, previous: start }, fills).commands.filter(([words]) => cdIndex(words) < 0);
 
 /** A command of the line, with the folder it runs in. */
 export type Placed = [words: Words, folder: string];

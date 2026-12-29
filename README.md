@@ -100,7 +100,7 @@ The rest hold work to one way of doing it, so each runs only once `on` names it:
 | `context-handoff` | Holds an automatic compaction until the agent has written down where its task stands, and gives that back after it |
 | `conventional-commits` | Requires a Conventional Commit |
 | `no-coauthor` | Refuses a commit or pull request with an AI attribution line |
-| `pr-gate` | Holds a pull request until `qa-tester` has passed on its head commit |
+| `pr-gate` | Holds a pull request until `qa-tester` has passed on its head commit, and `make e2e-coverage` and `make e2e-native-proof` pass there where its Makefile has them. A draft opens without the second |
 | `rerun-gate` | Holds a second run of a failed check until someone has said why it failed |
 | `subagent-model-required` | Requires each subagent launch to name its model |
 | `typescript-only` | Refuses a new JavaScript or Python file |
