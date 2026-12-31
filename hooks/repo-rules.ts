@@ -3,7 +3,8 @@
 // repository under it. This hook does.
 // PreToolUse: finds the repositories a call touches: a path in a path field, a word of a Bash command, a file of a Codex
 // patch, the session's folder, a codebase-memory project name, the project Serena works in, or a worktree whose .git file
-// points into a repository. The first call into a repository is denied with that repository's AGENTS.md (or CLAUDE.md) in
+// points into a repository. Where the workspace is itself a clone, a folder of it that holds its own AGENTS.md counts as a
+// repository, and so does that folder in a worktree of the workspace. The first call into a repository is denied with that repository's AGENTS.md (or CLAUDE.md) in
 // the reason, and the agent makes the call again. Rules it cannot read deny every call into that repository until they
 // can be read. run.ts runs this part, and this file runs on the other events.
 // PreCompact: asks the compaction summary to leave out the rules it gave.
@@ -44,6 +45,7 @@ export const DROP = (repos: string): string => `Leave the rules of these reposit
 
 interface State {
   given: string[];
+  /** The path of the project Serena was pointed at. */
   serena: string | null;
 }
 
@@ -62,21 +64,32 @@ function resolved(name: string): string {
 export const repositories = (workspace: string): Set<string> =>
   new Set(fs.readdirSync(workspace).filter((name) => exists(path.join(workspace, name, '.git'))));
 
-/** The repository a path is in, from its place under the workspace or, for a worktree elsewhere, its .git file. */
-export function repositoryOf(name: string, workspace: string, repos: Set<string>): string | null {
-  const full = homePath(name);
-  const rel = path.relative(workspace, resolved(full));
-  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
-    const first = rel.slice(0, `${rel}${path.sep}`.indexOf(path.sep));
-    return repos.has(first) ? first : null;
+/** The nearest folder at or above a path, below the workspace's root, that holds an AGENTS.md of its own. */
+function ownFolder(rel: string, workspace: string): string | null {
+  for (let folder = rel; folder !== '' && folder !== '.'; folder = path.dirname(folder)) {
+    if (isFile(path.join(workspace, folder, 'AGENTS.md'))) return folder;
   }
+  return null;
+}
+
+/** The repository a path is in, from its place under the workspace or, for a worktree elsewhere, its .git file. In a
+ * workspace that is itself a clone, a folder of it with its own AGENTS.md counts as one, in its worktrees too. */
+export function repositoryOf(name: string, workspace: string, repos: Set<string>): string | null {
+  const full = resolved(homePath(name));
+  const rel = path.relative(workspace, full);
+  const first = rel.slice(0, `${rel}${path.sep}`.indexOf(path.sep));
+  if (repos.has(first)) return first;
   // The nearest folder holding a .git: a worktree's .git file points into its repository, and a clone's .git folder is
-  // a repository outside the workspace.
-  let folder = path.resolve(full);
+  // the workspace's own or a repository outside it.
+  let folder = full;
   while (!exists(path.join(folder, '.git')) && folder !== path.dirname(folder)) folder = path.dirname(folder);
+  if (folder === workspace) return ownFolder(rel, workspace);
   const dotGit = path.join(folder, '.git');
   const pointer = isFile(dotGit) ? fs.readFileSync(dotGit, 'utf8').trim() : '';
-  return pointer.startsWith(GITDIR) ? repositoryOf(pointer.slice(GITDIR.length).trim(), workspace, repos) : null;
+  if (!pointer.startsWith(GITDIR)) return null;
+  const target = resolved(pointer.slice(GITDIR.length).trim());
+  if (path.dirname(target) === path.join(workspace, '.git', 'worktrees')) return ownFolder(path.relative(folder, full), workspace);
+  return repositoryOf(target, workspace, repos);
 }
 
 /** The repository a codebase-memory project name stands for: its folder path with / as -. */
@@ -114,10 +127,10 @@ function touched(data: HookInput, state: State, workspace: string, repos: Set<st
   } else if (tool.startsWith(SERENA)) {
     if (tool === `${SERENA}activate_project`) {
       const project = text(input['project']);
-      if (project.includes('/')) state.serena = repositoryOf(project, workspace, repos);
-      else state.serena = repos.has(project) ? project : null;
+      if (project.includes('/')) state.serena = project;
+      else state.serena = repos.has(project) ? path.join(workspace, project) : null;
     }
-    found.add(state.serena);
+    if (state.serena !== null) found.add(repositoryOf(path.join(homePath(state.serena), text(input['relative_path'])), workspace, repos));
   } else if (tool === PATCH) {
     for (const match of text(input['command']).matchAll(PATCH_FILE)) add(String(match[1]).trim());
   } else {

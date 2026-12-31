@@ -88,7 +88,7 @@ npx rulesync generate --input-roots .composed
 
 | Hook | What it does |
 |---|---|
-| `repo-rules` | Shows a repository's `AGENTS.md` the first time a call touches that repository |
+| `repo-rules` | Shows a repository's `AGENTS.md`, or that of an app folder in a workspace that is itself a clone, the first time a call touches it |
 | `no-secrets` | Refuses a commit, or text sent to GitHub, that holds a credential |
 | `destructive-git-guard` | Refuses a force push, and a commit or push that skips the git hooks |
 | `parallel-prod-calls` | Refuses calls to a production or vendor service made several at a time |

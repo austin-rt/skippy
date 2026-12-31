@@ -151,6 +151,41 @@ void describe('what a call touches', () => {
   });
 });
 
+void describe('a workspace that is itself a clone', () => {
+  const worktree = path.join(base, 'cache', 'work-7');
+  beforeEach(() => {
+    fs.mkdirSync(at('.git', 'worktrees', 'work-7'), { recursive: true });
+    fs.mkdirSync(at('apps', 'shop', 'src'), { recursive: true });
+    fs.writeFileSync(at('AGENTS.md'), 'root rule');
+    fs.writeFileSync(at('apps', 'shop', 'AGENTS.md'), 'shop rule');
+    fs.mkdirSync(path.join(worktree, 'apps', 'shop'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${at('.git', 'worktrees', 'work-7')}\n`);
+  });
+
+  void it('gives a folder of its own the rules that folder holds', () => {
+    assert.ok(context(read(at('apps', 'shop', 'src', 'a.ts'))).includes('--- apps/shop/AGENTS.md ---\nshop rule'));
+  });
+
+  void it('gives nothing for a folder with no rules of its own, since the session already has the root rules', () => {
+    assert.equal(read(at('apps', 'other', 'a.ts')), null);
+  });
+
+  void it('gives a clone inside it that clone alone', () => {
+    fs.mkdirSync(at('api', 'apps', 'shop'), { recursive: true });
+    fs.writeFileSync(at('api', 'apps', 'shop', 'AGENTS.md'), 'inner rule');
+    assert.ok(context(read(at('api', 'apps', 'shop', 'a.ts'))).endsWith('--- api/AGENTS.md ---\napi rule one'));
+  });
+
+  void it("gives the same folder's rules in a worktree of it", () => {
+    assert.ok(context(read(path.join(worktree, 'apps', 'shop', 'a.ts'))).includes('shop rule'));
+  });
+
+  void it('reads the file a Serena call names in the project it was pointed at', () => {
+    assert.equal(call('mcp__serena__activate_project', { project: worktree }), null);
+    assert.ok(context(call('mcp__serena__find_symbol', { name_path: 'x', relative_path: 'apps/shop/a.ts' })).includes('shop rule'));
+  });
+});
+
 void describe('rules it cannot read', () => {
   void it('hold every call into that repository, beside the rules it can read', () => {
     fs.writeFileSync(at('api', 'AGENTS.md'), Buffer.from([0xff, 0xfe, 0xfa]));
