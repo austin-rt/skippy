@@ -285,6 +285,7 @@ code('a script run through another command', HOW.script, [`bash time-limit.sh 60
   `npx jiti ${reads}`, `if true; then ${reads}; fi`, `bash ${script('runs-reads.sh', `cd ${scripts}\nnode reads.mts`)}`,
   `node --import ${inTurn} ${reads}`, `node --import=${inTurn} ${reads}`, `npx tsx --require=${inTurn} ${reads}`,
   `bun --preload ${inTurn} ${reads}`, `uv run --with pytest ${readsPython}`, `uv run --group test ${readsPython}`, `uv run -n ${readsPython}`,
+  `uv run --group ruff ${readsPython}`, `uv run -w pytest ${readsPython}`, `uv run --no-group ruff ${readsPython}`, `uv run --extra mypy ${readsPython}`, `uv run --package black ${readsPython}`,
   `uv run bash ${readsShell}`, `uv run timeout 60 python ${readsPython}`, `uv run --index-url https://pypi.org/simple ${readsPython}`,
   `uv run python ${readsPython}`, `uv run coverage run ${readsPython}`, `deno run --check ${reads}`, `deno run -c deno.json ${reads}`, `bun -c bunfig.toml ${reads}`, `python3 -m cProfile ${readsPython}`,
   `time-limit.sh 60 bash -c 'node ${reads}'`, `time-limit.sh 60 bash -lc 'cd ${scripts} && node reads.mts'`,
@@ -315,6 +316,7 @@ code('a script that reads prod once after a forEach that calls nothing', null, [
 
 code('a line that checks such a script, hands it to a tool or writes of it', null, [`node --check ${reads}`, `node -c ${reads}`,
   `bash -n ${readsShell}`, `uv run pytest ${readsPython}`, `uv run ruff check ${readsPython}`, `uv run --group dev isort ${readsPython}`,
+  `uv add --script ${readsPython} httpx`, `uv remove --script ${readsPython} httpx`, `uv lock --script ${readsPython}`, `python3 -m pytest -m trace ${readsPython}`,
   `python3 -m coverage run -m pytest ${readsPython}`, `uv run pre-commit run --files ${readsPython}`, `uv run python -m mypy ${readsPython}`, `uv run python -c 'print(1)' ${readsPython}`,
   `deno check ${reads}`, `bun test ${reads}`, `python3 -c 'print(1)' ${readsPython}`, `python3 -m pytest ${readsPython}`, `node ${script('eslint.js', 'lint();')} ${reads}`, `node --import ${reads} ${inTurn}`,
   `gh issue create --body-file - <<'EOF'\n${AT_ONCE}\nEOF`, `cat > ${scripts}/kept.mts <<'EOF'\n${AT_ONCE}\nEOF`]);

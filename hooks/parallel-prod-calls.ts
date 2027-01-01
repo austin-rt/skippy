@@ -88,16 +88,17 @@ const RUNTIME = /^(?:node|tsx|ts-node|jiti|bun|deno|uv|(?:.+-)?python[\d.]*)$/u;
 const INLINE = new Set<string | undefined>(['-c', '-e', '-p', '-pe', '--eval', '--print', '<<']);
 const INLINE_JOINED = /^--(?:eval|print)=/u;
 // What reads a script without running it, or runs it as a test, when it comes before the script, by the program it is given
-// to. After python's -c the script is only an argument. Any other tool uv runs counts as running it.
+// to. Any other tool uv runs counts as running it.
 const ONLY_CHECKS: [RegExp, Set<string>][] = [[/^(?:ba|z|da)?sh$/u, new Set(['-n'])], [/^(?:deno|bun)$/u, new Set(['test', 'check', 'lint', 'fmt'])],
-  [/python[\d.]*$/u, new Set(['-c'])],
-  [/^uv$/u, new Set(['-c', 'pytest', 'ruff', 'mypy', 'pyright', 'basedpyright', 'ty', 'black', 'yapf', 'isort', 'pylint', 'flake8', 'bandit', 'pre-commit'])]];
-// node's, and those of what runs on it.
+  [/^uv$/u, new Set(['-c', 'add', 'remove', 'lock', 'pytest', 'ruff', 'mypy', 'pyright', 'basedpyright', 'ty', 'black', 'yapf', 'isort', 'pylint', 'flake8', 'bandit', 'pre-commit'])]];
+// Those of node, what runs on it, and Python, after whose -c the script is only an argument.
 const NODE_CHECKS = new Set(['--test', '--check', '-c']);
 // The modules Python's -m runs that run the script they are given. Every other one only works on it, as pytest does.
 const RUNS_SCRIPT = new Set<string | undefined>(['cProfile', 'profile', 'pdb', 'trace', 'coverage']);
-// The options that load a file or a package before the script.
-const LOADS = new Set<string | undefined>(['-r', '--require', '--import', '--loader', '--experimental-loader', '--preload', '--with']);
+// uv's options that name a package or a group, which can be called after a checker.
+const NAMES_PACKAGE = /^(?:-[wP]|--with|--(?:\w+-)*(?:group|extra|package))$/u;
+// The options that load a file before the script.
+const LOADS = new Set<string | undefined>(['-r', '--require', '--import', '--loader', '--experimental-loader', '--preload']);
 // What runs the command after it, and what a runner is given before it: an option, a count or a time, or NAME=value.
 const RUNNER = /^(?:sudo|env|time|command|exec|nohup|timeout|nice|source|\.)$/u;
 const RUNNER_GIVEN = /^(?:-.*|\d[\d.]*[smhd]?|\w+=.*)$/su;
@@ -416,10 +417,8 @@ function byName(words: Words): Words {
 
 /** Whether the words between a program and a script say it is only checked, or run as a test. */
 function onlyChecked(program: string, before: Words): boolean {
-  const module = before.lastIndexOf('-m');
-  if (module !== -1) return !RUNS_SCRIPT.has(before[module + 1]);
   const checks = ONLY_CHECKS.find(([runs]) => runs.test(program))?.[1] ?? NODE_CHECKS;
-  return before.some((w, k) => checks.has(w) && !LOADS.has(before[k - 1]));
+  return before.some((w, k) => (w === '-m' ? !RUNS_SCRIPT.has(before[k + 1]) : checks.has(w) && !NAMES_PACKAGE.test(before[k - 1] ?? '')));
 }
 
 /** The script files a command runs: those it runs by name, and the one it gives a runtime or a shell, with what that one
