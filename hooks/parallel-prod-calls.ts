@@ -4,16 +4,16 @@
 // runs something other than a local tool several at a time: through xargs -P with more than one process, GNU parallel
 // with more than one job, curl --parallel, or a command sent to the background with & that names the service itself. A
 // local tool is one in LOCAL, alone or as every command of a shell string, so a search run in parallel that only names a
-// host runs. It reads the code the line runs as well, inline or from a script file, and refuses one that names a prod or
-// vendor service, or loads a vendor's SDK, and sends its calls at once. A file git tracks is the repository's own reviewed
-// code, and a test run answers its own calls, so both run. It is not a sandbox: a script that takes the host from a file or
-// a module of its own is out of its scope. Any exception exits 0 with no decision.
+// host runs. It reads the code the line runs as well, inline, from a script file or from one the line writes first, and
+// refuses one that names a prod or vendor service, or loads a vendor's SDK, and sends its calls at once. A file git has in
+// its last commit is the repository's own code, and a test run answers its own calls, so both run. It is not a sandbox: a
+// script that takes the host from a file or a module of its own, one whose name has no extension and one piped to a
+// runtime are out of its scope. Any exception exits 0 with no decision.
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
-import { blankQuotes, commandIndex, commands, expanded, fullPath, HEREDOC_WORD, inFolders, splitHeredocs, SUBSTITUTION,
-  type Words } from './shell-words.ts';
-import { output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './lib.ts';
+import { blankQuotes, commandIndex, commands, expanded, fullPath, HEREDOC_WORD, inFolders, type Placed, splitHeredocs,
+  SUBSTITUTION, writtenFiles, type Words } from './shell-words.ts';
+import { output, covered, runHook, scriptFile, settings, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // The vendor APIs whose account prod shares, and the prod hosts, boxes and scripts the settings name.
 const VENDORS = String.raw`api\.(?:stripe|openai|anthropic)\.com`;
@@ -66,20 +66,30 @@ const WORD = /(?:'[^']*'?|"(?:[^"\\]|\\.)*"?|\\.?|[^\s'"\\])+/gsu;
 const QUOTING = /'([^']*)'?|"((?:[^"\\]|\\.)*)"?|\\(.?)/gsu;
 // NAME=value, which the line may use as $NAME.
 const ASSIGNMENT = /(?<![\w$])([A-Za-z_]\w*)=(\S+)/gu;
-// 2>&1 and &>, which the word splitter would cut into commands of their own.
-const REDIRECTS = /\d*>&\d+|&>/gu;
 // A vendor's SDK, whose calls name no host: from 'stripe', require('openai'), import anthropic.
 const SDK = /\b(?:from|import|require)\b[\s('"]+(?:stripe|openai|anthropic|@anthropic-ai\/sdk)(?![\w./-])/u;
 // What sends calls at once in TypeScript, JavaScript and Python. Promise.race is left out, since it puts a time limit on
 // one call.
-const AT_ONCE = new RegExp([String.raw`\bPromise\s*\.\s*all(?:Settled)?\b`, String.raw`\.forEach\(\s*async\b`,
-  String.raw`\basyncio\s*\.\s*(?:gather|create_task|TaskGroup|as_completed)\b`, String.raw`\bThread(?:PoolExecutor|Pool)?\(`].join('|'), 'u');
-const RUNTIME = /^(?:node|tsx|ts-node|bun|deno|(?:.+-)?python[\d.]*)$/u;
+const AT_ONCE = new RegExp([String.raw`\bPromise\s*\.\s*(?:all(?:Settled)?|any)\b`, String.raw`\.forEach\(\s*async\b`,
+  String.raw`\.forEach\([^;{]*\bfetch\(`, String.raw`\basyncio\s*\.\s*(?:gather|create_task|TaskGroup|as_completed)\b`,
+  String.raw`\b(?:Thread(?:Pool)?|(?:Thread|Process)PoolExecutor)\(`, String.raw`\bmultiprocessing\b`].join('|'), 'u');
+const RUNTIME = /^(?:node|tsx|ts-node|jiti|bun|deno|uv|(?:.+-)?python[\d.]*)$/u;
 // The options whose next word is code, and << as the word splitter gives a heredoc.
 const INLINE = new Set<string | undefined>(['-c', '-e', '-p', '-pe', '--eval', '--print', '<<']);
+const INLINE_JOINED = /^--(?:eval|print)=/u;
+// The options that read a script without running it, or that run a module over it: node's --test and --check, a shell's
+// -n and Python's -m, as in python3 -m pytest.
+const ONLY_CHECKS = new Set(['--test', '--check', '-n', '-m']);
+// node's options that load a file before the script.
+const LOADS = new Set<string | undefined>(['-r', '--require', '--import', '--loader', '--experimental-loader']);
+// What runs the command after it, a shell script such as time-limit.sh included, and what a runner is given before it: an
+// option, a count or a time, or NAME=value.
+const RUNNER = /^(?:sudo|env|time|command|exec|nohup|timeout|nice|source|\.|.+\.(?:ba|z)?sh)$/u;
+const RUNNER_GIVEN = /^(?:-.*|\d[\d.]*[smhd]?|\w+=.*)$/su;
 const SCRIPT = /\.(?:[cm]?[jt]sx?|py|(?:ba|z)?sh)$/u;
 const SHELL_SCRIPT = /\.(?:ba|z)?sh$/u;
-const NONE = new Set<string>();
+// How many shell scripts deep, each run by the one before, the hook reads.
+const MAX_DEPTH = 3;
 // How a line runs calls at once, as the reason names it.
 export const HOW: Readonly<Record<'xargs' | 'parallel' | 'curl' | 'background' | 'script', string>> = {
   script: 'from code it runs that sends its calls at once',
@@ -230,7 +240,7 @@ function jobs(line: string): Job[] {
 /** Whether a job runs only local tools, past its compounds' own words and the word lists of a for, select or case, with
  * the commands inside $( ) or backticks, a header's included. */
 function localJob(text: string): boolean {
-  return expanded(text.replaceAll(REDIRECTS, '')).every((words) => {
+  return expanded(text).every((words) => {
     const k = words.findIndex((w) => !KEYWORDS.has(w));
     return k === -1 || HEADERS.has(String(words[k])) || local(words.slice(k));
   });
@@ -340,37 +350,65 @@ export function denied(command: string, onProd = false): string | null {
   return null;
 }
 
-/** The words a command gives the runtime or shell it runs, or the script it runs by its own name. */
+/** The words a command gives the runtime or shell it runs, none when it runs neither. */
 function programWords(words: Words): Words {
   const at = words.findIndex((w) => RUNTIME.test(name(w)) || SHELLS.has(name(w)));
-  const start = commandIndex(words, NONE);
-  return at === -1 ? words.slice(start, start + 1) : words.slice(at + 1);
+  return at === -1 ? [] : words.slice(at + 1);
 }
 
-/** Whether git tracks a file, which makes it the repository's own code. */
-const tracked = (file: string): boolean =>
-  spawnSync('git', ['-C', path.dirname(file), 'ls-files', '--error-unmatch', '--', file], { stdio: 'ignore' }).status === 0;
+/** What a command runs by name: its program, past each runner, such as env or a script given a command to run. */
+function byName(words: Words): Words {
+  const ran: Words = [];
+  for (const word of words.filter((w) => !KEYWORDS.has(w) && !RUNNER_GIVEN.test(w))) {
+    ran.push(word);
+    if (!RUNNER.test(name(word))) break;
+  }
+  return ran;
+}
 
-/** Whether code sends calls to a prod or vendor service at once, where named says the line around it names one. */
+/** The script files a command runs: the one it gives a runtime or a shell, with what that one runs when it is a shell
+ * script given a command, or those it runs by name. */
+function scriptsRun(words: Words): Words {
+  const args = programWords(words);
+  if (args.length === 0) return byName(words).filter((w) => SCRIPT.test(w));
+  const first = args.findIndex((w, k) => SCRIPT.test(w) && !LOADS.has(args[k - 1]));
+  if (first === -1 || args.slice(0, first).some((w) => ONLY_CHECKS.has(w))) return [];
+  const file = String(args[first]);
+  return [file, ...(SHELL_SCRIPT.test(file) ? scriptsRun(args.slice(first + 1)) : [])];
+}
+
+/** Whether git has a file in the last commit, which makes it the repository's own code. */
+const committed = (file: string): boolean =>
+  spawnSync('git', ['-C', path.dirname(file), 'cat-file', '-e', `HEAD:./${path.basename(file)}`], { stdio: 'ignore' }).status === 0;
+
+/** Whether code sends calls to a prod or vendor service at once, where named says the command that runs it names one. */
 const sendsAtOnce = (code: string, named: boolean): boolean =>
   AT_ONCE.test(code) && (named || prod().test(code) || SDK.test(code));
 
-/** Whether a script file sends calls to a prod or vendor service at once. */
-function scriptSendsAtOnce(file: string, named: boolean): boolean {
-  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
-  const code = fs.readFileSync(file, 'utf8');
-  return (SHELL_SCRIPT.test(file) ? denied(code, named) !== null : sendsAtOnce(code, named)) && !tracked(file);
-}
+/** The files a line writes from a heredoc, each with its text. */
+const writtenOnLine = (run: Placed[]): Map<string, string> => new Map(run.flatMap(([words, folder]) => {
+  const at = words.indexOf('<<');
+  return at === -1 ? [] : writtenFiles(words).map((file): [string, string] => [fullPath(file, folder), String(words[at + 1])]);
+}));
 
-/** Whether the code a line runs, inline or from a script file, sends calls to a prod or vendor service at once. */
-function codeSendsAtOnce(line: string, cwd: string): boolean {
-  const named = namesProd(line);
-  return inFolders(line, cwd, true).some(([words, folder]) => {
+/** Whether the code a line runs, inline, from a script file or from one the line writes first, sends calls to a prod or
+ * vendor service at once. onProd says what runs the line names one. */
+function codeSendsAtOnce(line: string, cwd: string, onProd = false, depth = 0): boolean {
+  const given = onProd || [...line.matchAll(ASSIGNMENT)].some((m) => namesProd(String(m[2])));
+  const run = inFolders(line, cwd, true);
+  const written = writtenOnLine(run);
+  return run.some(([words, folder]) => {
     if (local(words)) return false;
-    const args = programWords(words);
-    if (args.includes('--test')) return false;
-    return args.some((word, k) => (INLINE.has(args[k - 1]) ? sendsAtOnce(word, named)
-      : SCRIPT.test(word) && scriptSendsAtOnce(fullPath(word, folder), named)));
+    const named = given || namesProd(words.join(' '));
+    const fileSends = (file: string): boolean => {
+      const code = written.get(file) ?? scriptFile(file) ?? '';
+      const sends = SHELL_SCRIPT.test(file)
+        ? denied(code, named) !== null || (depth < MAX_DEPTH && codeSendsAtOnce(code, folder, named, depth + 1))
+        : sendsAtOnce(code, named);
+      return sends && (written.has(file) || !committed(file));
+    };
+    return programWords(words).some((word, k, args) => (INLINE.has(args[k - 1]) || INLINE_JOINED.test(word)) && sendsAtOnce(word, named))
+      || scriptsRun(words).some((file) => fileSends(fullPath(file, folder)));
   });
 }
 

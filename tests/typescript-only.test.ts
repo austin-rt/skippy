@@ -48,6 +48,10 @@ void describe('bashTargets', () => {
     assert.deepEqual(bashTargets('make 2>&1', '/w'), []);
   });
 
+  void it('reads the target of a >| and an &>', () => {
+    assert.deepEqual(bashTargets('echo x >|a.py; echo x &>b.py', '/w'), ['/w/a.py', '/w/b.py']);
+  });
+
   void it('takes a > with nothing after it for no file', () => {
     assert.deepEqual(bashTargets('echo x >', '/w'), []);
   });

@@ -9,16 +9,13 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commandIndex, fullPath, inFolders, type Words } from './shell-words.ts';
+import { commandIndex, COPIES_OUTPUT, fullPath, inFolders, type Words, WRITES } from './shell-words.ts';
 import { output, covered, listed, patchFiles, runHook, serenaProject, serenaState, text, writeState, type HookInput,
   type PreToolUseOutput } from './lib.ts';
 
 const REFUSED = /\.(?:js|mjs|cjs|jsx|py)$/u;
 const GENERATED = /(?:^|\/)(?:dist|node_modules)\//u;
 const SERENA = 'mcp__serena__';
-// A redirect word: an optional file descriptor, then > or >>, then the file when no space follows. The words split at
-// & and |, so >&1 and >| leave no file in the word.
-const REDIRECT = /^\d*>>?/u;
 const WRITERS = new Set(['tee', 'touch', 'cp', 'mv']);
 const REASON = (file: string): string =>
   `skippy/hooks/typescript-only.ts refused this call: it creates ${file}, a new JavaScript or Python file. `
@@ -42,7 +39,8 @@ export function commandTargets(words: Words, cwd: string): string[] {
       fileFollows = false;
       continue;
     }
-    const redirect = REDIRECT.exec(word);
+    if (COPIES_OUTPUT.test(word)) continue;
+    const redirect = WRITES.exec(word);
     if (!redirect) {
       operands.push(word);
       continue;

@@ -40,6 +40,12 @@ void describe('force pushes', () => {
     }
   });
 
+  void it('refuses a force push behind a redirect', () => {
+    for (const command of ['2>/dev/null git push -f', '2>&1 git push -f', '>| log git push -f']) {
+      assert.equal(decision(command), 'deny', command);
+    }
+  });
+
   void it('refuses a force push after a shell keyword', () => {
     for (const command of ['if true; then git push -f; fi', 'for b in a b; do git push --force origin $b; done',
       'while true; do git push -f; done', 'until false; do git push -f; done', 'if false; then true; else git push -f; fi',

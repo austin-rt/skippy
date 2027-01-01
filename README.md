@@ -91,7 +91,7 @@ npx rulesync generate --input-roots .composed
 | `repo-rules` | Shows a repository's `AGENTS.md`, or that of an app folder in a workspace that is itself a clone, the first time a call touches it |
 | `no-secrets` | Refuses a commit, or text sent to GitHub, that holds a credential |
 | `destructive-git-guard` | Refuses a force push, and a commit or push that skips the git hooks |
-| `parallel-prod-calls` | Refuses calls to a production or vendor service made several at a time, on the line or in a script it runs that git does not track |
+| `parallel-prod-calls` | Refuses calls to a production or vendor service made several at a time, on the line or in a script it runs that is not in git's last commit |
 
 The rest hold work to one way of doing it, so each runs only once `on` names it:
 

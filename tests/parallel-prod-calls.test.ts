@@ -268,15 +268,61 @@ code('a line that only works on such a script, runs it as a test, or names none 
   `npx eslint ${reads}`, 'node missing.mts', 'node folder.mts', 'echo done']);
 fs.mkdirSync(path.join(base, 'folder.mts'));
 
+const readsShell = script('reads-at-once.sh', `xargs -P4 -I{} curl ${API}/{} < ids`);
+const readsPython = script('reads.py', `await asyncio.gather(*[get("${API}/" + i) for i in ids])`);
+
+code('a script run through another command', HOW.script, [`time-limit.sh 60 ${reads}`, `bash time-limit.sh 60 node ${reads}`,
+  `env K=1 ${reads}`, `timeout -k 5 60s ${reads}`, `nohup ${readsShell}`, `source ${readsShell}`, `. ${readsShell}`, `uv run ${readsPython}`,
+  `npx jiti ${reads}`, `if true; then ${reads}; fi`, `bash ${script('runs-reads.sh', `cd ${scripts}\nnode reads.mts`)}`,
+  `node --import ${inTurn} ${reads}`]);
+
+code('a script the line writes before it runs it', HOW.script, [
+  `cat > ${scripts}/written.mts <<'EOF'\n${AT_ONCE}\nEOF\nnode ${scripts}/written.mts`,
+  `cd ${scripts} && tee over.mts <<'EOF'\n${AT_ONCE}\nEOF\nnode over.mts`]);
+script('over.mts', IN_TURN);
+
+code('more ways code sends calls at once', HOW.script, [
+  `node ${script('any.mts', AT_ONCE.replace('all', 'any'))}`,
+  `node ${script('plain-each.mts', `ids.forEach((id) => fetch('${API}/' + id));`)}`,
+  `python3 ${script('processes.py', `with ProcessPoolExecutor(8) as pool: pool.map(get, ["${API}/1"])`)}`,
+  `python3 ${script('multi.py', `from multiprocessing import Pool\nPool(8).map(get, ["${API}/1"])`)}`,
+  `python3 ${script('threads.py', `for i in ids: threading.Thread(target=get, args=("${API}/" + i,)).start()`)}`,
+  `node --eval='${AT_ONCE}'`]);
+
+code('a line that checks such a script, hands it to a tool or writes of it', null, [`node --check ${reads}`, `bash -n ${readsShell}`,
+  `python3 -m pytest ${readsPython}`, `node ${script('eslint.js', 'lint();')} ${reads}`, `node --import ${reads} ${inTurn}`,
+  `gh issue create --body-file - <<'EOF'\n${AT_ONCE}\nEOF`, `cat > ${scripts}/kept.mts <<'EOF'\n${AT_ONCE}\nEOF`]);
+
+code('a prod read beside a script that reads local files at once', null, [
+  `curl -s ${API}/1 -o a.json; node ${script('summary.mts', 'await Promise.all(files.map(read));')}`]);
+
+// A chain of shell scripts, each running the next, whose last one runs a script that reads prod at once.
+const chain = (links: number): string => {
+  let last = `node ${reads}`;
+  for (let k = 0; k < links; k += 1) last = `bash ${script(`chain-${String(links)}-${String(k)}.sh`, last)}`;
+  return last;
+};
+code('a script run three shell scripts deep', HOW.script, [chain(3)]);
+code('a script run deeper than the hook reads', null, [chain(4)]);
+
 void describe('a script in a repository', () => {
-  void it('runs once git tracks it', () => {
-    const file = script('tracked.mts', AT_ONCE, repository);
-    spawnSync('git', ['-C', repository, 'add', 'tracked.mts']);
+  void it('runs once git has it in a commit', () => {
+    const file = script('committed.mts', AT_ONCE, repository);
+    spawnSync('git', ['-C', repository, 'add', 'committed.mts']);
+    spawnSync('git', ['-C', repository, '-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'core.hooksPath=/dev/null',
+      '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']);
     assert.equal(how(`node ${file}`), null);
   });
 
-  void it('is refused while git does not', () => {
-    assert.equal(how(`node ${script('new.mts', AT_ONCE, repository)}`), HOW.script);
+  void it('is refused while it is only added', () => {
+    const file = script('added.mts', AT_ONCE, repository);
+    spawnSync('git', ['-C', repository, 'add', 'added.mts']);
+    assert.equal(how(`node ${file}`), HOW.script);
+  });
+
+  void it('is refused when the line writes over it first', () => {
+    const file = script('committed.mts', AT_ONCE, repository);
+    assert.equal(how(`cat > ${file} <<'EOF'\n${AT_ONCE}\nEOF\nnode ${file}`), HOW.script);
   });
 });
 

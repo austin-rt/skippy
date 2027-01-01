@@ -75,6 +75,8 @@ function tokens(line: string): string[] {
   let word = '';
   let open = false;
   let quote: "'" | '"' | null = null;
+  // Whether the character before was an unquoted < or >, which a & or | after it belongs to, as in 2>&1 and >|.
+  let redirecting = false;
   const close = (): void => {
     if (open) out.push(word);
     word = '';
@@ -82,6 +84,8 @@ function tokens(line: string): string[] {
   };
   for (let i = 0; i < line.length; i += 1) {
     const c = line.charAt(i);
+    const inRedirect = redirecting;
+    redirecting = quote === null && (c === '<' || c === '>');
     if (quote === "'") {
       if (c === "'") quote = null;
       else word += c;
@@ -94,6 +98,12 @@ function tokens(line: string): string[] {
       else word += c;
     } else if (WHITESPACE.has(c)) {
       close();
+    } else if (inRedirect && (c === '&' || c === '|')) {
+      word += c;
+    } else if (c === '&' && line.charAt(i + 1) === '>') {
+      close();
+      word = c;
+      open = true;
     } else if (OPERATORS.has(c)) {
       close();
       let run = c;
@@ -127,14 +137,14 @@ function parts(line: string): Part[] {
   let current: Words = [];
   for (const token of found) {
     if (OPERATOR_TOKEN.test(token)) {
-      if (current.length) out.push(current);
+      if (current.length) out.push(redirectsLast(current));
       current = [];
       for (const c of token) if (c === '(' || c === ')') out.push(c);
     } else {
       current.push(token);
     }
   }
-  if (current.length) out.push(current);
+  if (current.length) out.push(redirectsLast(current));
   return out;
 }
 
@@ -422,13 +432,12 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       scope = parents.pop() ?? scope;
       continue;
     }
-    const read: Words = [];
+    const words: Words = [];
     for (const word of part.map((w) => w.replaceAll(VARIABLE, (m, name: string) => values.get(name) ?? m))) {
       const marker = HEREDOC_WORD.exec(word);
-      if (marker) read.push('<<', bodies[Number(marker[1])] ?? '');
-      else read.push(word.replaceAll(HEREDOC_MARKER, (_m, n: string) => `<< ${bodies[Number(n)] ?? ''}`));
+      if (marker) words.push('<<', bodies[Number(marker[1])] ?? '');
+      else words.push(word.replaceAll(HEREDOC_MARKER, (_m, n: string) => `<< ${bodies[Number(n)] ?? ''}`));
     }
-    const words = redirectsLast(read);
     const ticked = inBackticks;
     if (part.join(' ').split('`').length % 2 === 0) inBackticks = !inBackticks;
     if (DECLARATIONS.has(words[0])) {
@@ -484,10 +493,18 @@ export function fullPath(name: string, cwd: string): string {
   return path.resolve(cwd, name.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u, () => os.homedir()));
 }
 
-/** The files a command writes: the targets of its > and >> redirections, and the files tee is given. */
+/** What opens a word that writes its output to a file, as in >f, 2>>f, >|f, &>f and >&f, and a word that only copies or
+ * closes an output, as in 2>&1 and >&-. */
+export const WRITES = /^(?:\d*|&)>>?[|&]?/u;
+export const COPIES_OUTPUT = /^\d*>&(?:\d+|-)$/u;
+
+/** The files a command writes: the targets of its redirections, and the files tee is given. */
 export function writtenFiles(command: Words): string[] {
-  const files = command.slice(1).filter((_, i) => command[i] === '>' || command[i] === '>>');
-  files.push(...command.filter((w) => w.startsWith('>')).map((w) => w.replace(/^>+/u, '')).filter((w) => w !== ''));
+  const files = command.flatMap((word, i) => {
+    const redirect = COPIES_OUTPUT.test(word) ? null : WRITES.exec(word);
+    const file = redirect === null ? undefined : word.slice(redirect[0].length) || command[i + 1];
+    return file === undefined ? [] : [file];
+  });
   if (path.basename(String(command[0])) === 'tee') files.push(...command.slice(1).filter((w) => !w.startsWith('-')));
   return files;
 }

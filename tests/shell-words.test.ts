@@ -158,6 +158,10 @@ void describe('commands', () => {
   void it('joins a line continued with a backslash', () => {
     assert.deepEqual(commands('git \\\n  push'), [['git', 'push']]);
   });
+
+  void it('moves a redirect in front of a command behind it', () => {
+    assert.deepEqual(commands('2>/dev/null git push'), [['git', 'push', '2>/dev/null']]);
+  });
 });
 
 void describe('fullPath', () => {
@@ -315,5 +319,13 @@ void describe('writtenFiles', () => {
   void it('names the targets of > and >>, joined to them or apart, and the files tee is given', () => {
     assert.deepEqual(writtenFiles(['echo', 'x', '>', 'a', '>>', 'b', '>c']), ['a', 'b', 'c']);
     assert.deepEqual(writtenFiles(['tee', '-a', 'd']), ['d']);
+  });
+
+  void it('names the targets of 2>, >|, &> and >&', () => {
+    assert.deepEqual(writtenFiles(['make', '2>a', '>|', 'b', '&>c', '>&d']), ['a', 'b', 'c', 'd']);
+  });
+
+  void it('names none for an output copied or closed, or a > with nothing after it', () => {
+    assert.deepEqual(writtenFiles(['make', '2>&1', '>&-', '>']), []);
   });
 });
