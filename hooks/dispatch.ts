@@ -38,10 +38,5 @@ export function dispatch(data: HookInput, hooks: Entry[]): PreToolUseOutput | nu
     if (answer === null || SEVERITY[result.hookSpecificOutput.permissionDecision] > SEVERITY[answer.hookSpecificOutput.permissionDecision]) answer = result;
   }
   if (answer === null) return null;
-  let decision = answer.hookSpecificOutput;
-  const reason = decision.permissionDecisionReason;
-  // Under strict every refusal ends with the closing sentence, whichever hook gave it.
-  if (decision.permissionDecision === 'deny' && closing !== null && !reason.endsWith(closing)) decision = { ...decision, permissionDecisionReason: `${reason} ${closing}` };
-  if (contexts.length > 0) decision = { ...decision, additionalContext: contexts.join('\n\n') };
-  return decision === answer.hookSpecificOutput ? answer : { hookSpecificOutput: decision };
+  return contexts.length === 0 ? answer : { hookSpecificOutput: { ...answer.hookSpecificOutput, additionalContext: contexts.join('\n\n') } };
 }

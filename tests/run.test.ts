@@ -115,11 +115,9 @@ void describe('strict', () => {
       'The broken hook could not check this call, and here a call it could not check does not run. Ask first.');
   });
 
-  void it('ends every refusal with its sentence once, and leaves asks as they were', () => {
+  void it('leaves a refusal a hook gave as it is', () => {
     configure({ strict: () => 'Ask first.' });
-    const reason = (kind: 'deny' | 'ask', text: string): string | undefined => reasonOf(dispatch(bash('x'), [['h', 'Bash', fixed(output(kind, text))]]));
-    assert.deepEqual([reason('deny', 'denied.'), reason('deny', 'denied. Ask first.'), reason('ask', 'asked.')],
-      ['denied. Ask first.', 'denied. Ask first.', 'asked.']);
+    assert.equal(reasonOf(dispatch(bash('x'), [['h', 'Bash', fixed(output('deny', 'denied.'))]])), 'denied.');
   });
 });
 

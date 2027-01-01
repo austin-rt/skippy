@@ -37,7 +37,7 @@ export interface Settings {
   chatPosts: RegExp | null;
   /** The file that says which vault item serves which use. */
   credentials: string;
-  /** The sentence every refusal ends with where a call no hook could check must not run. Null lets such a call run. */
+  /** The sentence that ends the refusal of a call no hook could check, where such a call must not run. Null lets it run. */
   strict: () => string | null;
   /** The hooks turned on beside the ones that run by default, and the ones turned off, by name (run.ts). */
   on: string[];
