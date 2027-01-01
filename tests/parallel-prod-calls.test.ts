@@ -287,7 +287,7 @@ code('a script run through another command', HOW.script, [`bash time-limit.sh 60
   `bun --preload ${inTurn} ${reads}`, `uv run --with pytest ${readsPython}`, `uv run --group test ${readsPython}`, `uv run -n ${readsPython}`,
   `uv run --group ruff ${readsPython}`, `uv run -w pytest ${readsPython}`, `uv run --no-group ruff ${readsPython}`, `uv run --extra mypy ${readsPython}`, `uv run --package black ${readsPython}`,
   `uv run bash ${readsShell}`, `uv run timeout 60 python ${readsPython}`, `uv run --index-url https://pypi.org/simple ${readsPython}`,
-  `uv run python ${readsPython}`, `uv run coverage run ${readsPython}`, `deno run --check ${reads}`, `deno run -c deno.json ${reads}`, `bun -c bunfig.toml ${reads}`, `python3 -m cProfile ${readsPython}`,
+  `uv run python ${readsPython}`, `uv run coverage run ${readsPython}`, `deno run --check ${reads}`, `deno run -c deno.json ${reads}`, `bun -c bunfig.toml ${reads}`, `python3 -m cProfile ${readsPython}`, `python3 -m pdb -c continue ${readsPython}`, `uv run python -m pdb -c continue ${readsPython}`,
   `time-limit.sh 60 bash -c 'node ${reads}'`, `time-limit.sh 60 bash -lc 'cd ${scripts} && node reads.mts'`,
   `bash ${scripts}/in-own-folder.sh`, `bash ${script('beside.sh', 'node "$(dirname "${BASH_SOURCE[0]}")/reads.mts"')}`]);
 

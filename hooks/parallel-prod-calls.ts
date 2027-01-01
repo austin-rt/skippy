@@ -418,7 +418,11 @@ function byName(words: Words): Words {
 /** Whether the words between a program and a script say it is only checked, or run as a test. */
 function onlyChecked(program: string, before: Words): boolean {
   const checks = ONLY_CHECKS.find(([runs]) => runs.test(program))?.[1] ?? NODE_CHECKS;
-  return before.some((w, k) => (w === '-m' ? !RUNS_SCRIPT.has(before[k + 1]) : checks.has(w) && !NAMES_PACKAGE.test(before[k - 1] ?? '')));
+  // What follows -m is the module's own, as pdb's -c is.
+  const module = before.indexOf('-m');
+  const own = module === -1 ? before : before.slice(0, module);
+  return own.some((w, k) => checks.has(w) && !NAMES_PACKAGE.test(before[k - 1] ?? ''))
+    || before.some((w, k) => w === '-m' && !RUNS_SCRIPT.has(before[k + 1]));
 }
 
 /** The script files a command runs: those it runs by name, and the one it gives a runtime or a shell, with what that one
