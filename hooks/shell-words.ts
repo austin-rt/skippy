@@ -169,8 +169,8 @@ export function commandIndex(words: Words, names: Set<string>, start = 0): numbe
 export const commitOptions = (args: Words): [name: string, value: string][] => commitWords(args)[0];
 
 /** A redirect word, and one written apart from its target or heredoc body, which takes the next word with it. */
-const REDIRECT = /^\d*(?:&>|[<>])/u;
-const REDIRECT_ALONE = /^\d*(?:&>>?|>>?|>\||<>?|>&|<&|<<<?)$/u;
+export const REDIRECT = /^\d*(?:&>|[<>])/u;
+export const REDIRECT_ALONE = /^\d*(?:&>>?|>>?|>\||<>?|>&|<&|<<<?)$/u;
 
 /** bw's options that take the next word as their value (bw --help, bw list --help, bw get --help). */
 export const BW_VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--folderid', '--collectionid', '--organizationid',

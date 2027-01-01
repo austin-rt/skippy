@@ -62,9 +62,9 @@ const FILE = new Set(['-F', '--file']);
 const REUSED = new Set(['-C', '--reuse-message', '-c', '--reedit-message', '--fixup', '--squash']);
 // The -F names that read standard input.
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0)$/u;
-// A > that writes a command's output to a file, with the file in the same word or, for a bare one, the next.
-const OUTPUT = /^\d*>(?!>)/u;
-const BARE_OUTPUT = /^\d*>$/u;
+// A >, >|, >& or &> that writes a command's output to a file, with the file in the same word or, for a bare one, the next.
+const OUTPUT = /^(?:\d*|&)>(?!>)/u;
+const BARE_OUTPUT = /^(?:\d*>[|&]?|&>)$/u;
 const GIT = new Set(['git']);
 const REASON = (found: string[], scopes: string[]): string =>
   `skippy/hooks/conventional-commits.ts refused this commit: its message is not a Conventional Commit, as ${found.join(', and ')}. `

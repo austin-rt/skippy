@@ -14,8 +14,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FILLED, LOOSE, plainCommands } from './plain-line.ts';
-import { ASSIGNMENT, commandIndex, fullPath, GIT_VALUE_OPTIONS, inFolders, VARIABLE, writtenFiles, type Placed,
-  type Words } from './shell-words.ts';
+import { ASSIGNMENT, commandIndex, fullPath, GIT_VALUE_OPTIONS, inFolders, REDIRECT, REDIRECT_ALONE, VARIABLE,
+  writtenFiles, type Placed, type Words } from './shell-words.ts';
 import { MAX_OUTPUT, isObject, named, output, covered, runHook, settings, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 const CREATE_MCP = 'mcp__github__create_pull_request';
@@ -164,7 +164,8 @@ function ghOptionList(args: Words, valueOptions: ReadonlySet<string>, longNames:
     else if (word.startsWith('-') && eq > 0) found.push([word.slice(0, eq), word.slice(eq + 1)]);
     else if (valueOptions.has(word)) found.push([word, rest.shift() ?? '']);
     else if (word === '--draft') found.push([word, 'true']);
-    else if (!word.startsWith('-')) target ??= word;
+    else if (REDIRECT_ALONE.test(word)) rest.shift();
+    else if (!word.startsWith('-') && !REDIRECT.test(word)) target ??= word;
   }
   return [found, target];
 }

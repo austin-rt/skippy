@@ -174,7 +174,8 @@ refuses('a call sent to the background through a shell string, beside a redirect
   `x=1; curl ${API}/1 & wait`]);
 
 allows('a local job sent to the background beside one prod read', [`npm run dev & sleep 5; curl -s ${API}/healthz`,
-  'grep -l flows.example.com f 2>&1 & wait', `grep x f & curl -s ${API}/1; wait`]);
+  'grep -l flows.example.com f 2>&1 & wait', `grep x f & curl -s ${API}/1; wait`,
+  'for f in a b; do grep -l flows.example.com $f; done 2>&1 & wait', '{ grep -l flows.example.com a; } > out.txt 2>&1 & wait']);
 
 refuses('a whole pipeline, and-list, group or loop sent to the background, which bash runs as one job', HOW.background, [
   `curl -s ${API}/1 | jq .data & curl -s ${API}/2 | jq .data & wait`, `for i in 1 2 3; do curl -s ${API}/$i | jq .id & done; wait`,
@@ -255,7 +256,12 @@ code("each way code loads a vendor's SDK", HOW.script, ["import Stripe from 'str
   "import OpenAI from 'openai';", "import Anthropic from '@anthropic-ai/sdk';", 'import anthropic', "const sdk = await import('openai');"]
   .map((load, k) => `node ${script(`sdk-${String(k)}.mts`, `${load}\nawait Promise.all(ids.map(read));`)}`));
 
-code('a script given the prod host on the line', HOW.script, [`HOST=${API} node ${script('given.mts', 'await Promise.all(ids.map(read));')}`]);
+const given = script('given.mts', 'await Promise.all(ids.map(read));');
+const READS_INPUT = 'await Promise.all(urls.map((url) => fetch(url)));';
+code('code given the prod host on the line', HOW.script, [`HOST=${API} node ${given}`, `A=${API}; node ${given} $A`,
+  `export HOST=${API}; node ${given}`, `A=${API}; export A; node ${given}`, `A=${API}; export HOST=$A/1; node ${given}`,
+  `printf '%s\\n' ${API}/1 ${API}/2 | node -e '${READS_INPUT}'`, `A=${API}; D=${scripts}; echo $A/1 | sort | node $D/given.mts`,
+  `cat <<'EOF' | node ${given}\n${API}/1\nEOF`, `echo ${API}/1 | while read url; do date; node ${given} "$url"; done`]);
 
 code('a shell script that reads prod several at a time', HOW.script, [`bash ${script('reads.sh', `xargs -P4 -I{} curl ${API}/{} < ids`)}`]);
 
@@ -271,30 +277,48 @@ fs.mkdirSync(path.join(base, 'folder.mts'));
 const readsShell = script('reads-at-once.sh', `xargs -P4 -I{} curl ${API}/{} < ids`);
 const readsPython = script('reads.py', `await asyncio.gather(*[get("${API}/" + i) for i in ids])`);
 
-code('a script run through another command', HOW.script, [`time-limit.sh 60 ${reads}`, `bash time-limit.sh 60 node ${reads}`,
+script('in-own-folder.sh', 'cd "$(dirname "$0")" && node reads.mts');
+code('a script run through another command', HOW.script, [`bash time-limit.sh 60 node ${reads}`,
   `env K=1 ${reads}`, `timeout -k 5 60s ${reads}`, `nohup ${readsShell}`, `source ${readsShell}`, `. ${readsShell}`, `uv run ${readsPython}`,
   `npx jiti ${reads}`, `if true; then ${reads}; fi`, `bash ${script('runs-reads.sh', `cd ${scripts}\nnode reads.mts`)}`,
-  `node --import ${inTurn} ${reads}`]);
+  `node --import ${inTurn} ${reads}`, `node --import=${inTurn} ${reads}`, `npx tsx --require=${inTurn} ${reads}`,
+  `bun --preload ${inTurn} ${reads}`, `uv run --with pytest ${readsPython}`, `python3 -m cProfile ${readsPython}`,
+  `time-limit.sh 60 bash -c 'node ${reads}'`, `time-limit.sh 60 bash -lc 'cd ${scripts} && node reads.mts'`,
+  `bash ${scripts}/in-own-folder.sh`, `bash ${script('beside.sh', 'node "$(dirname "${BASH_SOURCE[0]}")/reads.mts"')}`]);
+
+code('a script given by its name alone to a shell script, which may only work on it', null, [`time-limit.sh 60 ${reads}`,
+  `${script('format.sh', 'npx prettier --write "$1"')} ${reads}`, `bash ${scripts}/format.sh ${reads}`]);
 
 code('a script the line writes before it runs it', HOW.script, [
   `cat > ${scripts}/written.mts <<'EOF'\n${AT_ONCE}\nEOF\nnode ${scripts}/written.mts`,
-  `cd ${scripts} && tee over.mts <<'EOF'\n${AT_ONCE}\nEOF\nnode over.mts`]);
+  `cd ${scripts} && tee over.mts <<'EOF'\n${AT_ONCE}\nEOF\nnode over.mts`,
+  `cd ${scripts}\ncat > late.mts <<'EOF'\n${AT_ONCE}\nEOF\ncat > late.sh <<'EOF'\nnode late.mts\nEOF\nbash late.sh`]);
 script('over.mts', IN_TURN);
 
 code('more ways code sends calls at once', HOW.script, [
   `node ${script('any.mts', AT_ONCE.replace('all', 'any'))}`,
   `node ${script('plain-each.mts', `ids.forEach((id) => fetch('${API}/' + id));`)}`,
+  `node ${script('braces-each.mts', `ids.forEach((id) => { console.log('id)'); fetch('${API}/' + id); });`)}`,
+  `node ${script('function-each.mts', `ids.forEach(function (id) {\n  fetch('${API}/' + id)\n})`)}`,
+  `node ${script('unclosed-each.mts', `ids.forEach((id) => fetch('${API}/' + id)`)}`,
   `python3 ${script('processes.py', `with ProcessPoolExecutor(8) as pool: pool.map(get, ["${API}/1"])`)}`,
   `python3 ${script('multi.py', `from multiprocessing import Pool\nPool(8).map(get, ["${API}/1"])`)}`,
   `python3 ${script('threads.py', `for i in ids: threading.Thread(target=get, args=("${API}/" + i,)).start()`)}`,
   `node --eval='${AT_ONCE}'`]);
 
-code('a line that checks such a script, hands it to a tool or writes of it', null, [`node --check ${reads}`, `bash -n ${readsShell}`,
-  `python3 -m pytest ${readsPython}`, `node ${script('eslint.js', 'lint();')} ${reads}`, `node --import ${reads} ${inTurn}`,
+code('a script that reads prod once after a forEach that calls nothing', null, [
+  `node ${script('then-reads.mts', `files.forEach((file) => read(file))\nconst found = await fetch('${API}/1')`)}`]);
+
+code('a line that checks such a script, hands it to a tool or writes of it', null, [`node --check ${reads}`, `node -c ${reads}`,
+  `bash -n ${readsShell}`, `uv run pytest ${readsPython}`, `uv run ruff check ${readsPython}`, `uv run mypy ${readsPython}`,
+  `deno check ${reads}`, `bun test ${reads}`, `python3 -c 'print(1)' ${readsPython}`, `python3 -m pytest ${readsPython}`, `node ${script('eslint.js', 'lint();')} ${reads}`, `node --import ${reads} ${inTurn}`,
   `gh issue create --body-file - <<'EOF'\n${AT_ONCE}\nEOF`, `cat > ${scripts}/kept.mts <<'EOF'\n${AT_ONCE}\nEOF`]);
 
 code('a prod read beside a script that reads local files at once', null, [
-  `curl -s ${API}/1 -o a.json; node ${script('summary.mts', 'await Promise.all(files.map(read));')}`]);
+  `curl -s ${API}/1 -o a.json; node ${script('summary.mts', 'await Promise.all(files.map(read));')}`,
+  `A=${API}; curl -s "$A/1" -o a.json; node ${scripts}/summary.mts`,
+  `{ curl -s ${API}/1 | jq . > a.json; node ${scripts}/summary.mts; }`,
+  `curl -s ${API}/1 | jq . > a.json && node ${scripts}/summary.mts`]);
 
 // A chain of shell scripts, each running the next, whose last one runs a script that reads prod at once.
 const chain = (links: number): string => {
@@ -305,13 +329,33 @@ const chain = (links: number): string => {
 code('a script run three shell scripts deep', HOW.script, [chain(3)]);
 code('a script run deeper than the hook reads', null, [chain(4)]);
 
+/** Writes a script in the repository and commits it. */
+function commit(file: string, code: string): string {
+  const full = script(file, code, repository);
+  spawnSync('git', ['-C', repository, 'add', file]);
+  spawnSync('git', ['-C', repository, '-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'core.hooksPath=/dev/null',
+    '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']);
+  return full;
+}
+
 void describe('a script in a repository', () => {
   void it('runs once git has it in a commit', () => {
-    const file = script('committed.mts', AT_ONCE, repository);
-    spawnSync('git', ['-C', repository, 'add', 'committed.mts']);
-    spawnSync('git', ['-C', repository, '-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'core.hooksPath=/dev/null',
-      '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']);
-    assert.equal(how(`node ${file}`), null);
+    assert.equal(how(`node ${commit('committed.mts', AT_ONCE)}`), null);
+  });
+
+  void it('is refused once it differs from the commit', () => {
+    const file = commit('edited.mts', IN_TURN);
+    script('edited.mts', AT_ONCE, repository);
+    assert.equal(how(`node ${file}`), HOW.script);
+  });
+
+  void it('runs when it is a committed shell script that reads at once itself', () => {
+    assert.equal(how(`bash ${commit('own.sh', `xargs -P4 -I{} curl ${API}/{} < ids\nnode -e '${AT_ONCE}'`)}`), null);
+  });
+
+  void it('is refused when a committed shell script runs it uncommitted', () => {
+    script('uncommitted.mts', AT_ONCE, repository);
+    assert.equal(how(`bash ${commit('runs.sh', `cd ${repository} && node uncommitted.mts`)}`), HOW.script);
   });
 
   void it('is refused while it is only added', () => {

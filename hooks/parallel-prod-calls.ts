@@ -5,15 +5,17 @@
 // with more than one job, curl --parallel, or a command sent to the background with & that names the service itself. A
 // local tool is one in LOCAL, alone or as every command of a shell string, so a search run in parallel that only names a
 // host runs. It reads the code the line runs as well, inline, from a script file or from one the line writes first, and
-// refuses one that names a prod or vendor service, or loads a vendor's SDK, and sends its calls at once. A file git has in
-// its last commit is the repository's own code, and a test run answers its own calls, so both run. It is not a sandbox: a
-// script that takes the host from a file or a module of its own, one whose name has no extension and one piped to a
-// runtime are out of its scope. Any exception exits 0 with no decision.
+// refuses one that names a prod or vendor service, or loads a vendor's SDK, and sends its calls at once. A file unchanged
+// since git's last commit is the repository's own code, and a test run answers its own calls, so both run. It is not a
+// sandbox. Out of its scope are a script that takes the host from a file or a module of its own, one whose name has no
+// extension, one piped to a runtime, one given by its name alone to a shell script that runs it (time-limit.sh 60
+// ./reads.mts), one named through a substitution other than $(dirname "$0"), and one more than MAX_DEPTH shell scripts
+// deep. Any exception exits 0 with no decision.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { blankQuotes, commandIndex, commands, expanded, fullPath, HEREDOC_WORD, inFolders, type Placed, splitHeredocs,
-  SUBSTITUTION, writtenFiles, type Words } from './shell-words.ts';
-import { output, covered, runHook, scriptFile, settings, text, type HookInput, type PreToolUseOutput } from './lib.ts';
+  restoreHeredocs, SUBSTITUTION, withoutRedirects, writtenFiles, type Words } from './shell-words.ts';
+import { MAX_OUTPUT, output, covered, runHook, scriptFile, settings, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // The vendor APIs whose account prod shares, and the prod hosts, boxes and scripts the settings name.
 const VENDORS = String.raw`api\.(?:stripe|openai|anthropic)\.com`;
@@ -70,24 +72,34 @@ const ASSIGNMENT = /(?<![\w$])([A-Za-z_]\w*)=(\S+)/gu;
 const SDK = /\b(?:from|import|require)\b[\s('"]+(?:stripe|openai|anthropic|@anthropic-ai\/sdk)(?![\w./-])/u;
 // What sends calls at once in TypeScript, JavaScript and Python. Promise.race is left out, since it puts a time limit on
 // one call.
-const AT_ONCE = new RegExp([String.raw`\bPromise\s*\.\s*(?:all(?:Settled)?|any)\b`, String.raw`\.forEach\(\s*async\b`,
-  String.raw`\.forEach\([^;{]*\bfetch\(`, String.raw`\basyncio\s*\.\s*(?:gather|create_task|TaskGroup|as_completed)\b`,
+const AT_ONCE = new RegExp([String.raw`\bPromise\s*\.\s*(?:all(?:Settled)?|any)\b`,
+  String.raw`\basyncio\s*\.\s*(?:gather|create_task|TaskGroup|as_completed)\b`,
   String.raw`\b(?:Thread(?:Pool)?|(?:Thread|Process)PoolExecutor)\(`, String.raw`\bmultiprocessing\b`].join('|'), 'u');
+// A forEach, which waits for none of the calls its callback makes: one that is async, or that holds a fetch.
+const EACH = /\.forEach\(/gu;
+const EACH_CALLS = /^\s*async\b|\bfetch\(/u;
+// A quoted string in code, whose parentheses close nothing.
+const CODE_STRING = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/gu;
 const RUNTIME = /^(?:node|tsx|ts-node|jiti|bun|deno|uv|(?:.+-)?python[\d.]*)$/u;
 // The options whose next word is code, and << as the word splitter gives a heredoc.
 const INLINE = new Set<string | undefined>(['-c', '-e', '-p', '-pe', '--eval', '--print', '<<']);
 const INLINE_JOINED = /^--(?:eval|print)=/u;
-// The options that read a script without running it, or that run a module over it: node's --test and --check, a shell's
-// -n and Python's -m, as in python3 -m pytest.
-const ONLY_CHECKS = new Set(['--test', '--check', '-n', '-m']);
-// node's options that load a file before the script.
-const LOADS = new Set<string | undefined>(['-r', '--require', '--import', '--loader', '--experimental-loader']);
-// What runs the command after it, a shell script such as time-limit.sh included, and what a runner is given before it: an
-// option, a count or a time, or NAME=value.
-const RUNNER = /^(?:sudo|env|time|command|exec|nohup|timeout|nice|source|\.|.+\.(?:ba|z)?sh)$/u;
+// What reads a script without running it, or runs it as a test, when it comes before the script: node's --test, --check
+// and -c, a shell's -n, deno's and bun's subcommands, and the Python tools uv run is given. After python's -c the script is
+// only an argument.
+const ONLY_CHECKS = new Set(['--test', '--check', '-c', '-n', 'test', 'check', 'pytest', 'ruff', 'mypy', 'pyright', 'black',
+  'pylint', 'flake8']);
+// The modules Python's -m runs that run the script they are given. Every other one only works on it, as pytest does.
+const RUNS_SCRIPT = new Set<string | undefined>(['cProfile', 'profile', 'pdb', 'trace', 'coverage']);
+// The options that load a file or a package before the script.
+const LOADS = new Set<string | undefined>(['-r', '--require', '--import', '--loader', '--experimental-loader', '--preload', '--with']);
+// What runs the command after it, and what a runner is given before it: an option, a count or a time, or NAME=value.
+const RUNNER = /^(?:sudo|env|time|command|exec|nohup|timeout|nice|source|\.)$/u;
 const RUNNER_GIVEN = /^(?:-.*|\d[\d.]*[smhd]?|\w+=.*)$/su;
 const SCRIPT = /\.(?:[cm]?[jt]sx?|py|(?:ba|z)?sh)$/u;
 const SHELL_SCRIPT = /\.(?:ba|z)?sh$/u;
+// The folder a shell script sits in, as the script names it.
+const OWN_FOLDER = /\$\(\s*dirname\s+(?:--\s+)?"?\$\{?(?:0|BASH_SOURCE(?:\[0\])?)\}?"?\s*\)/gu;
 // How many shell scripts deep, each run by the one before, the hook reads.
 const MAX_DEPTH = 3;
 // How a line runs calls at once, as the reason names it.
@@ -105,15 +117,26 @@ const REASON = (call: string, how: string): string =>
   + 'one record by id, or the log that already holds the answer. If this call reaches no prod '
   + 'or vendor service, fix the match in hooks/parallel-prod-calls.ts in austin-rt/skippy.';
 
+/** A pipe: where its pipeline starts, where it stands, and where the pipeline ends once that is read. */
+interface Pipe {
+  from: number;
+  at: number;
+  to?: number;
+}
+
+/** A job's text, whether & sends it to the background, and each of its own pipes as the text before it and after it. */
 interface Job {
   text: string;
   background: boolean;
+  pipes: [before: string, after: string][];
 }
 
-/** A compound the job reader is inside: where its current job starts, the word that closes it, and the compound around
- * it. */
+/** A compound the job reader is inside: where its current job and pipeline start, the job's pipes, the word that closes
+ * it, and the compound around it. */
 interface Frame {
   start: number;
+  pipeline: number;
+  pipes: Pipe[];
   closer: string;
   parent?: Frame;
 }
@@ -215,32 +238,42 @@ function jobs(line: string): Job[] {
   const [head] = splitHeredocs(line);
   const [blanked] = blankQuotes(head, true);
   const found: Job[] = [];
-  let frame: Frame = { start: 0, closer: '' };
+  const opened = (start: number, closer: string, parent?: Frame): Frame =>
+    ({ start, pipeline: start, pipes: [], closer, ...(parent === undefined ? {} : { parent }) });
+  const ended = (of: Frame, end: number, background: boolean): void => {
+    found.push({ text: head.slice(of.start, end), background,
+      pipes: of.pipes.map(({ from, at, to = end }) => [head.slice(from, at), head.slice(at, to).replace(/^\|&?/u, '')]) });
+  };
+  let frame = opened(0, '');
   let commandStart = true;
   for (const token of blanked.matchAll(TOKEN)) {
     const [word] = token;
     const opens = OPENS.get(word);
+    const after = token.index + word.length;
     if (word === ';' || word === '\n' || word === '&') {
-      found.push({ text: head.slice(frame.start, token.index), background: word === '&' });
-      frame.start = token.index + 1;
+      ended(frame, token.index, word === '&');
+      Object.assign(frame, { start: after, pipeline: after, pipes: [] });
+    } else if (word === '|' || word === '|&') {
+      frame.pipes.push({ from: frame.pipeline, at: token.index });
+    } else if (word === '&&' || word === '||') {
+      for (const pipe of frame.pipes) pipe.to ??= token.index;
+      frame.pipeline = after;
     } else if (frame.parent !== undefined && word === frame.closer && (commandStart || word === ')' || word === '`')) {
-      found.push({ text: head.slice(frame.start, token.index), background: false });
+      ended(frame, token.index, false);
       frame = frame.parent;
     } else if (opens !== undefined && (commandStart || word === '(' || word === '`')) {
-      frame = { start: token.index + word.length, closer: opens, parent: frame };
+      frame = opened(after, opens, frame);
     }
     commandStart = LEADS.has(word);
   }
-  for (let open: Frame | undefined = frame; open !== undefined; open = open.parent) {
-    found.push({ text: head.slice(open.start), background: false });
-  }
+  for (let open: Frame | undefined = frame; open !== undefined; open = open.parent) ended(open, head.length, false);
   return found;
 }
 
-/** Whether a job runs only local tools, past its compounds' own words and the word lists of a for, select or case, with
- * the commands inside $( ) or backticks, a header's included. */
+/** Whether a job runs only local tools, past its compounds' own words, its redirects and the word lists of a for, select
+ * or case, with the commands inside $( ) or backticks, a header's included. */
 function localJob(text: string): boolean {
-  return expanded(text).every((words) => {
+  return expanded(text).map(withoutRedirects).every((words) => {
     const k = words.findIndex((w) => !KEYWORDS.has(w));
     return k === -1 || HEADERS.has(String(words[k])) || local(words.slice(k));
   });
@@ -326,14 +359,21 @@ function pipelines(job: string): string[] {
   return [...cuts, job.length].map((end, k) => job.slice(k === 0 ? 0 : Number(cuts[k - 1]) + 2, end));
 }
 
+/** The variables a line sets to a prod address. */
+const heldIn = (line: string): string[] =>
+  [...line.matchAll(ASSIGNMENT)].filter((m) => namesProd(String(m[2]))).map((m) => String(m[1]));
+
+/** Whether text names a prod or vendor service, itself or through one of the variables that hold its address. */
+const reaches = (text: string, held: string[]): boolean =>
+  namesProd(text) || held.some((v) => new RegExp(String.raw`\$\{?${v}(?!\w)`, 'u').test(text));
+
 /** Why this shell command is denied, or null. onProd says it runs on a prod host, so every call in it is a prod call. */
 export function denied(command: string, onProd = false): string | null {
   const line = command.replaceAll('\\\n', ' ');
   if (!onProd && !namesProd(line)) return null;
   // A variable the line sets to a prod address names the service wherever the line uses it.
-  const held = [...line.matchAll(ASSIGNMENT)].filter((m) => namesProd(String(m[2]))).map((m) => String(m[1]));
-  const reachesProd = (text: string): boolean => onProd || namesProd(text)
-    || held.some((v) => new RegExp(String.raw`\$\{?${v}(?!\w)`, 'u').test(text));
+  const held = heldIn(line);
+  const reachesProd = (text: string): boolean => onProd || reaches(text, held);
   for (const job of jobs(line)) {
     for (const pipeline of pipelines(job.text).filter(reachesProd)) {
       for (const words of [...commands(pipeline), ...commands(wholeSubstitutions(pipeline))]) {
@@ -356,7 +396,7 @@ function programWords(words: Words): Words {
   return at === -1 ? [] : words.slice(at + 1);
 }
 
-/** What a command runs by name: its program, past each runner, such as env or a script given a command to run. */
+/** What a command runs by name: its program, past each runner, such as env. */
 function byName(words: Words): Words {
   const ran: Words = [];
   for (const word of words.filter((w) => !KEYWORDS.has(w) && !RUNNER_GIVEN.test(w))) {
@@ -366,48 +406,108 @@ function byName(words: Words): Words {
   return ran;
 }
 
-/** The script files a command runs: the one it gives a runtime or a shell, with what that one runs when it is a shell
- * script given a command, or those it runs by name. */
+/** Whether the words between a runtime and a script say it is only checked, or run as a test. */
+const onlyChecked = (before: Words): boolean => before.some((w, k) =>
+  (w === '-m' ? !RUNS_SCRIPT.has(before[k + 1]) : ONLY_CHECKS.has(w) && !LOADS.has(before[k - 1])));
+
+/** The script files a command runs: those it runs by name, and the one it gives a runtime or a shell, with what that one
+ * gives a runtime in turn when it is a shell script. */
 function scriptsRun(words: Words): Words {
   const args = programWords(words);
-  if (args.length === 0) return byName(words).filter((w) => SCRIPT.test(w));
-  const first = args.findIndex((w, k) => SCRIPT.test(w) && !LOADS.has(args[k - 1]));
-  if (first === -1 || args.slice(0, first).some((w) => ONLY_CHECKS.has(w))) return [];
+  const named = byName(words).filter((w) => SCRIPT.test(w));
+  const first = args.findIndex((w, k) => SCRIPT.test(w) && !w.startsWith('-') && !LOADS.has(args[k - 1]));
+  if (first === -1 || onlyChecked(args.slice(0, first))) return named;
   const file = String(args[first]);
-  return [file, ...(SHELL_SCRIPT.test(file) ? scriptsRun(args.slice(first + 1)) : [])];
+  const given = args.slice(first + 1);
+  return [...named, file, ...(SHELL_SCRIPT.test(file) && programWords(given).length > 0 ? scriptsRun(given) : [])];
 }
 
-/** Whether git has a file in the last commit, which makes it the repository's own code. */
-const committed = (file: string): boolean =>
-  spawnSync('git', ['-C', path.dirname(file), 'cat-file', '-e', `HEAD:./${path.basename(file)}`], { stdio: 'ignore' }).status === 0;
+/** The code a command gives a shell with -c, behind a runner the line reader does not know, such as time-limit.sh. */
+function shellCode(words: Words): string | undefined {
+  const shell = words.findIndex((w) => SHELLS.has(name(w)));
+  const flag = shell === -1 ? -1 : words.findIndex((w, k) => k > shell && SHELL_STRING_FLAG.test(w));
+  return flag === -1 ? undefined : words[flag + 1];
+}
+
+/** Whether a file holds what git's last commit holds, which makes it the repository's own code. */
+const committed = (file: string, code: string): boolean =>
+  spawnSync('git', ['-C', path.dirname(file), 'show', `HEAD:./${path.basename(file)}`], { encoding: 'utf8', maxBuffer: MAX_OUTPUT })
+    .stdout === code;
+
+/** Code up to the parenthesis that closes the one it starts inside. */
+function upToClose(code: string): string {
+  let depth = 1;
+  for (const paren of code.matchAll(/[()]/gu)) {
+    depth += paren[0] === '(' ? 1 : -1;
+    if (depth === 0) return code.slice(0, paren.index);
+  }
+  return code;
+}
+
+/** Whether a forEach in code starts calls it does not wait for. */
+function eachSends(code: string): boolean {
+  const plain = code.replaceAll(CODE_STRING, (quoted) => '_'.repeat(quoted.length));
+  return [...plain.matchAll(EACH)].some((each) => EACH_CALLS.test(upToClose(plain.slice(each.index + each[0].length))));
+}
 
 /** Whether code sends calls to a prod or vendor service at once, where named says the command that runs it names one. */
 const sendsAtOnce = (code: string, named: boolean): boolean =>
-  AT_ONCE.test(code) && (named || prod().test(code) || SDK.test(code));
+  (named || prod().test(code) || SDK.test(code)) && (AT_ONCE.test(code) || eachSends(code));
 
 /** The files a line writes from a heredoc, each with its text. */
-const writtenOnLine = (run: Placed[]): Map<string, string> => new Map(run.flatMap(([words, folder]) => {
+const writtenOnLine = (run: Placed[]): [file: string, code: string][] => run.flatMap(([words, folder]) => {
   const at = words.indexOf('<<');
   return at === -1 ? [] : writtenFiles(words).map((file): [string, string] => [fullPath(file, folder), String(words[at + 1])]);
-}));
+});
 
-/** Whether the code a line runs, inline, from a script file or from one the line writes first, sends calls to a prod or
- * vendor service at once. onProd says what runs the line names one. */
-function codeSendsAtOnce(line: string, cwd: string, onProd = false, depth = 0): boolean {
-  const given = onProd || [...line.matchAll(ASSIGNMENT)].some((m) => namesProd(String(m[2])));
+/** Whether a line exports a variable that holds a prod address, which every command after it can read. */
+const exportsProd = (line: string, held: string[]): boolean =>
+  commands(line).some(([first, ...rest]) => first === 'export' && rest.some((w) => reaches(w, held) || held.includes(w)));
+
+/** The commands of a line that a pipe feeds text naming a prod or vendor service. */
+function fedProd(line: string, held: string[]): Words[] {
+  const [, bodies] = splitHeredocs(line);
+  return jobs(line).flatMap(({ pipes }) => pipes).filter(([before]) => reaches(restoreHeredocs(before, bodies), held))
+    .flatMap(([, after]) => expanded(restoreHeredocs(after, bodies)));
+}
+
+/** Whether two commands are one, where only the first still has its variables as written. */
+const same = (written: Words, words: Words): boolean =>
+  written.length === words.length && written.every((w, k) => w === words[k] || w.includes('$'));
+
+/** What is known of a line a script holds: whether what runs it names a prod or vendor service, how many shell scripts
+ * deep it is, the files written before it with their text, and whether it is in git's last commit. */
+interface Within {
+  onProd: boolean;
+  depth: number;
+  written: ReadonlyMap<string, string>;
+  own: boolean;
+}
+
+/** Whether the code a line runs, inline, from a script file or from one written before it runs, sends calls to a prod or
+ * vendor service at once. */
+function codeSendsAtOnce(line: string, cwd: string, within: Within = { onProd: false, depth: 0, written: new Map(), own: false }): boolean {
+  const { onProd, depth, own } = within;
+  const held = heldIn(line);
+  const given = onProd || exportsProd(line, held);
+  const fed = fedProd(line, held);
   const run = inFolders(line, cwd, true);
-  const written = writtenOnLine(run);
+  const written = new Map([...within.written, ...writtenOnLine(run)]);
   return run.some(([words, folder]) => {
     if (local(words)) return false;
-    const named = given || namesProd(words.join(' '));
+    const named = given || namesProd(words.join(' ')) || fed.some((command) => same(command, words));
+    const deeper = (code: string, inGit: boolean): boolean =>
+      depth < MAX_DEPTH && codeSendsAtOnce(code, folder, { onProd: named, depth: depth + 1, written, own: inGit });
     const fileSends = (file: string): boolean => {
       const code = written.get(file) ?? scriptFile(file) ?? '';
-      const sends = SHELL_SCRIPT.test(file)
-        ? denied(code, named) !== null || (depth < MAX_DEPTH && codeSendsAtOnce(code, folder, named, depth + 1))
-        : sendsAtOnce(code, named);
-      return sends && (written.has(file) || !committed(file));
+      const inGit = (): boolean => !written.has(file) && committed(file, code);
+      if (!SHELL_SCRIPT.test(file)) return sendsAtOnce(code, named) && !inGit();
+      const shell = code.replaceAll(OWN_FOLDER, () => path.dirname(file));
+      const unchanged = inGit();
+      return (!unchanged && denied(shell, named) !== null) || deeper(shell, unchanged);
     };
-    return programWords(words).some((word, k, args) => (INLINE.has(args[k - 1]) || INLINE_JOINED.test(word)) && sendsAtOnce(word, named))
+    const inline = programWords(words).filter((word, k, args) => INLINE.has(args[k - 1]) || INLINE_JOINED.test(word));
+    return (!own && inline.some((code) => sendsAtOnce(code, named))) || deeper(shellCode(words) ?? '', own)
       || scriptsRun(words).some((file) => fileSends(fullPath(file, folder)));
   });
 }

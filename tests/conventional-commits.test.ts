@@ -283,6 +283,12 @@ void describe('a git commit in an acme repository', () => {
     assert.equal(decide(bash("cat > fresh.txt <<'EOF'\nfix: x\nEOF\ngit commit -F fresh.txt")), null);
   });
 
+  void it('reads that heredoc whichever way the line writes the whole output to the file', () => {
+    for (const write of ['>| clobbered.txt', '>|clobbered.txt', '&> clobbered.txt', '&>clobbered.txt', '>& clobbered.txt', '>&clobbered.txt']) {
+      assert.equal(decide(bash(`cat ${write} <<'EOF'\nfix: x\nEOF\ngit commit -F clobbered.txt`)), null, write);
+    }
+  });
+
   void it('reads only a heredoc a bare cat writes or pipes, since another command or operand changes what git gets', () => {
     fs.writeFileSync(path.join(api, 'fed.txt'), 'fix: correct it\n');
     assert.equal(decide(bash("git commit -F /dev/fd/0 <<'EOF'\nfix: correct it\nEOF")), null);

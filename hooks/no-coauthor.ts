@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BODY_FILE, MESSAGE_FILE, strings } from './outgoing.ts';
-import { commandIndex, COMMIT_ATTACHED_LETTERS, COMMIT_VALUE_LETTERS, fullPath, GIT_VALUE_OPTIONS, inFolders, SPACE, type Words } from './shell-words.ts';
+import { commandIndex, COMMIT_ATTACHED_LETTERS, COMMIT_VALUE_LETTERS, fullPath, GIT_VALUE_OPTIONS, inFolders, SPACE, WRITES,
+  type Words } from './shell-words.ts';
 import { output, covered, text, type HookInput, type PreToolUseOutput } from './lib.ts';
 
 // The i of with and anthropic also matches the dotted İ and the dotless ı, which the u flag's case folding leaves apart.
@@ -151,7 +152,7 @@ export function bashTexts(line: string, start: string): string[] {
       const [args, folder, short] = command;
       const [found, elsewhere] = messageTexts(args, folder, short);
       const files = new Set(messageFiles(args, short).map((f) => fullPath(f, folder)));
-      const namedBefore = lines.some(([earlier, where]) => earlier.some((w) => files.has(fullPath(w.replace(/^>+/u, ''), where))));
+      const namedBefore = lines.some(([earlier, where]) => earlier.some((w) => files.has(fullPath(w.replace(WRITES, ''), where))));
       texts.push(...found);
       fromLine = fromLine || elsewhere || namedBefore;
     }

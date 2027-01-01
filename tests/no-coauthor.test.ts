@@ -121,6 +121,8 @@ void describe('attribution in a message', () => {
     for (const command of [`cat > ${file} <<'EOF'\nfix\n\n${TRAILER}\nEOF\ngit commit -F ${file}`,
       `cd ${files} && cat > ./${name} <<'EOF'\nfix\n\n${TRAILER}\nEOF\ngit commit -F ${name}`,
       `printf 'fix\\n\\n${TRAILER}\\n' >${file}; git commit -F ${file}`,
+      `cat <<'EOF' >|${file}\nfix\n\n${TRAILER}\nEOF\ngit commit -F ${file}`,
+      `cat <<'EOF' &>${file}\nfix\n\n${TRAILER}\nEOF\ngit commit -F ${file}`,
       `cd ${files} && cat > ${name} <<'EOF'\nfix\n\n${TRAILER}\nEOF\ncd sub && git commit -F ../${name}`,
       `printf 'fix\\n\\n${TRAILER}\\n' >${file}; git commit --file= ${file}`]) {
       assert.equal(decision(bash(command)), 'deny', command);

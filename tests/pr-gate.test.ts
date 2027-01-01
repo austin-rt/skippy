@@ -895,6 +895,11 @@ void describe('gh pr options', () => {
     assert.deepEqual(Object.fromEntries(ghOptions(['--attach', '-d.png'])[0]), { '--attach': '-d.png' });
   });
 
+  void it('takes no redirect for the pull request, and a value that starts like one for the value', () => {
+    assert.deepEqual([['&>log'], ['>', 'log'], ['2>&1', '5'], ['>|', 'log', '5']].map((args) => ghOptions(args)[1]), [undefined, undefined, '5', '5']);
+    assert.deepEqual(Object.fromEntries(ghOptions(['--body', '> quoted', '--base', 'develop'])[0]), { '--body': '> quoted', '--base': 'develop' });
+  });
+
   void it('reads an option left with no value as empty', () => {
     assert.deepEqual(['--base', '-B'].map((word) => ghOptions([word])[0].get('--base')), ['', '']);
   });
