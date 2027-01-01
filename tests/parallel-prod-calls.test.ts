@@ -296,6 +296,17 @@ void describe('decide', () => {
     assert.match(reason, /one at a time, in the smallest piece/u);
   });
 
+  void it("reads a script from the hook's own folder when the call names none", () => {
+    script('own-folder.mts', AT_ONCE);
+    const from = process.cwd();
+    process.chdir(base);
+    try {
+      assert.notEqual(decide({ tool_name: 'Bash', tool_input: { command: 'node scripts/own-folder.mts' } }), null);
+    } finally {
+      process.chdir(from);
+    }
+  });
+
   void it('gives no decision for another tool, an allowed command or a call outside an acme workspace', () => {
     const command = `xargs -P4 -I{} curl ${API}/{} < ids`;
     assert.deepEqual([decide({ tool_name: 'Read', tool_input: { command }, cwd: base }),
