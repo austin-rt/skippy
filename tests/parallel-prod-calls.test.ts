@@ -261,7 +261,8 @@ const READS_INPUT = 'await Promise.all(urls.map((url) => fetch(url)));';
 code('code given the prod host on the line', HOW.script, [`HOST=${API} node ${given}`, `A=${API}; node ${given} $A`,
   `export HOST=${API}; node ${given}`, `A=${API}; export A; node ${given}`, `A=${API}; export HOST=$A/1; node ${given}`,
   `printf '%s\\n' ${API}/1 ${API}/2 | node -e '${READS_INPUT}'`, `A=${API}; D=${scripts}; echo $A/1 | sort | node $D/given.mts`,
-  `if true; then export A=${API}; fi; node ${given}`, `{ echo ${API}/1; } | node ${given}`,
+  `curl -s ${API} | jq -r '.data[] | "${API}/" + .id' | node ${given}`, `seq 1 50 | sed 's|^|${API}/|' | node ${given}`,
+  `awk '{print "${API}/" $1}' ids | node ${given}`, `if true; then export A=${API}; fi; node ${given}`, `{ echo ${API}/1; } | node ${given}`,
   `cat <<'EOF' | node ${given}\n${API}/1\nEOF`, `echo ${API}/1 | while read url; do date; node ${given} "$url"; done`]);
 
 code('a shell script that reads prod several at a time', HOW.script, [`bash ${script('reads.sh', `xargs -P4 -I{} curl ${API}/{} < ids`)}`]);
@@ -284,6 +285,7 @@ code('a script run through another command', HOW.script, [`bash time-limit.sh 60
   `npx jiti ${reads}`, `if true; then ${reads}; fi`, `bash ${script('runs-reads.sh', `cd ${scripts}\nnode reads.mts`)}`,
   `node --import ${inTurn} ${reads}`, `node --import=${inTurn} ${reads}`, `npx tsx --require=${inTurn} ${reads}`,
   `bun --preload ${inTurn} ${reads}`, `uv run --with pytest ${readsPython}`, `uv run --group test ${readsPython}`, `uv run -n ${readsPython}`,
+  `uv run bash ${readsShell}`, `uv run timeout 60 python ${readsPython}`, `uv run --index-url https://pypi.org/simple ${readsPython}`,
   `uv run python ${readsPython}`, `uv run coverage run ${readsPython}`, `deno run --check ${reads}`, `deno run -c deno.json ${reads}`, `bun -c bunfig.toml ${reads}`, `python3 -m cProfile ${readsPython}`,
   `time-limit.sh 60 bash -c 'node ${reads}'`, `time-limit.sh 60 bash -lc 'cd ${scripts} && node reads.mts'`,
   `bash ${scripts}/in-own-folder.sh`, `bash ${script('beside.sh', 'node "$(dirname "${BASH_SOURCE[0]}")/reads.mts"')}`]);
@@ -313,7 +315,7 @@ code('a script that reads prod once after a forEach that calls nothing', null, [
 
 code('a line that checks such a script, hands it to a tool or writes of it', null, [`node --check ${reads}`, `node -c ${reads}`,
   `bash -n ${readsShell}`, `uv run pytest ${readsPython}`, `uv run ruff check ${readsPython}`, `uv run --group dev isort ${readsPython}`,
-  `uv run pre-commit run --files ${readsPython}`, `uv run python -m mypy ${readsPython}`, `uv run python -c 'print(1)' ${readsPython}`,
+  `python3 -m coverage run -m pytest ${readsPython}`, `uv run pre-commit run --files ${readsPython}`, `uv run python -m mypy ${readsPython}`, `uv run python -c 'print(1)' ${readsPython}`,
   `deno check ${reads}`, `bun test ${reads}`, `python3 -c 'print(1)' ${readsPython}`, `python3 -m pytest ${readsPython}`, `node ${script('eslint.js', 'lint();')} ${reads}`, `node --import ${reads} ${inTurn}`,
   `gh issue create --body-file - <<'EOF'\n${AT_ONCE}\nEOF`, `cat > ${scripts}/kept.mts <<'EOF'\n${AT_ONCE}\nEOF`]);
 

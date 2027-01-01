@@ -27,8 +27,8 @@ const STRIPE = new Set(['stripe']);
 const LOCAL = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'wc', 'cat', 'head', 'tail', 'cut', 'sort', 'uniq', 'tr',
   'jq', 'yq', 'sed', 'awk', 'ls', 'stat', 'file', 'du', 'echo', 'printf', 'basename', 'dirname', 'realpath', 'readlink',
   'shasum', 'md5', 'md5sum', 'sha256sum', 'git', 'diff', 'cmp', 'test', 'true']);
-// What writes out the words or the heredoc it is given.
-const WRITES_OUT = new Set(['echo', 'printf', 'cat']);
+// What writes out the words or the heredoc it is given, or text its own words make.
+const WRITES_OUT = new Set(['echo', 'printf', 'cat', 'sed', 'awk', 'jq', 'yq']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash']);
 const LOCAL_OR_SHELL = new Set([...LOCAL, ...SHELLS]);
 const SHELL_STRING_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/u;
@@ -88,14 +88,12 @@ const RUNTIME = /^(?:node|tsx|ts-node|jiti|bun|deno|uv|(?:.+-)?python[\d.]*)$/u;
 const INLINE = new Set<string | undefined>(['-c', '-e', '-p', '-pe', '--eval', '--print', '<<']);
 const INLINE_JOINED = /^--(?:eval|print)=/u;
 // What reads a script without running it, or runs it as a test, when it comes before the script, by the program it is given
-// to. After python's -c the script is only an argument.
+// to. After python's -c the script is only an argument. Any other tool uv runs counts as running it.
 const ONLY_CHECKS: [RegExp, Set<string>][] = [[/^(?:ba|z|da)?sh$/u, new Set(['-n'])], [/^(?:deno|bun)$/u, new Set(['test', 'check', 'lint', 'fmt'])],
-  [/python[\d.]*$/u, new Set(['-c'])]];
+  [/python[\d.]*$/u, new Set(['-c'])],
+  [/^uv$/u, new Set(['-c', 'pytest', 'ruff', 'mypy', 'pyright', 'basedpyright', 'ty', 'black', 'yapf', 'isort', 'pylint', 'flake8', 'bandit', 'pre-commit'])]];
 // node's, and those of what runs on it.
 const NODE_CHECKS = new Set(['--test', '--check', '-c']);
-// uv's options that take the next word as their value.
-const UV_VALUE = new Set<string | undefined>(['--with', '--with-requirements', '--with-editable', '--group', '--no-group', '--only-group', '--extra',
-  '--no-extra', '--package', '--project', '--directory', '--env-file', '--index', '--default-index', '--python', '-p']);
 // The modules Python's -m runs that run the script they are given. Every other one only works on it, as pytest does.
 const RUNS_SCRIPT = new Set<string | undefined>(['cProfile', 'profile', 'pdb', 'trace', 'coverage']);
 // The options that load a file or a package before the script.
@@ -418,14 +416,10 @@ function byName(words: Words): Words {
 
 /** Whether the words between a program and a script say it is only checked, or run as a test. */
 function onlyChecked(program: string, before: Words): boolean {
-  const module = before.indexOf('-m');
+  const module = before.lastIndexOf('-m');
   if (module !== -1) return !RUNS_SCRIPT.has(before[module + 1]);
   const checks = ONLY_CHECKS.find(([runs]) => runs.test(program))?.[1] ?? NODE_CHECKS;
-  if (program !== 'uv') return before.some((w) => checks.has(w));
-  // uv runs the script itself, or the tool it is given, which works on the script unless it is a runtime.
-  const at = before.findIndex((w, k) => w !== 'run' && !w.startsWith('-') && !UV_VALUE.has(before[k - 1]));
-  const tool = name(before[at]);
-  return at !== -1 && (RUNTIME.test(tool) ? onlyChecked(tool, before.slice(at + 1)) : !RUNS_SCRIPT.has(tool));
+  return before.some((w, k) => checks.has(w) && !LOADS.has(before[k - 1]));
 }
 
 /** The script files a command runs: those it runs by name, and the one it gives a runtime or a shell, with what that one
