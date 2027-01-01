@@ -12,6 +12,7 @@
 // ./reads.mts), one named through a substitution other than $(dirname "$0"), and one more than MAX_DEPTH shell scripts
 // deep. Any exception exits 0 with no decision.
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { blankQuotes, commandIndex, commands, expanded, fullPath, HEREDOC_WORD, inFolders, type Placed, splitHeredocs,
   restoreHeredocs, SUBSTITUTION, withoutRedirects, writtenFiles, type Words } from './shell-words.ts';
@@ -26,6 +27,8 @@ const STRIPE = new Set(['stripe']);
 const LOCAL = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'wc', 'cat', 'head', 'tail', 'cut', 'sort', 'uniq', 'tr',
   'jq', 'yq', 'sed', 'awk', 'ls', 'stat', 'file', 'du', 'echo', 'printf', 'basename', 'dirname', 'realpath', 'readlink',
   'shasum', 'md5', 'md5sum', 'sha256sum', 'git', 'diff', 'cmp', 'test', 'true']);
+// What writes out the words or the heredoc it is given.
+const WRITES_OUT = new Set(['echo', 'printf', 'cat']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash']);
 const LOCAL_OR_SHELL = new Set([...LOCAL, ...SHELLS]);
 const SHELL_STRING_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/u;
@@ -84,11 +87,15 @@ const RUNTIME = /^(?:node|tsx|ts-node|jiti|bun|deno|uv|(?:.+-)?python[\d.]*)$/u;
 // The options whose next word is code, and << as the word splitter gives a heredoc.
 const INLINE = new Set<string | undefined>(['-c', '-e', '-p', '-pe', '--eval', '--print', '<<']);
 const INLINE_JOINED = /^--(?:eval|print)=/u;
-// What reads a script without running it, or runs it as a test, when it comes before the script: node's --test, --check
-// and -c, a shell's -n, deno's and bun's subcommands, and the Python tools uv run is given. After python's -c the script is
-// only an argument.
-const ONLY_CHECKS = new Set(['--test', '--check', '-c', '-n', 'test', 'check', 'pytest', 'ruff', 'mypy', 'pyright', 'black',
-  'pylint', 'flake8']);
+// What reads a script without running it, or runs it as a test, when it comes before the script, by the program it is given
+// to. After python's -c the script is only an argument.
+const ONLY_CHECKS: [RegExp, Set<string>][] = [[/^(?:ba|z|da)?sh$/u, new Set(['-n'])], [/^(?:deno|bun)$/u, new Set(['test', 'check', 'lint', 'fmt'])],
+  [/python[\d.]*$/u, new Set(['-c'])]];
+// node's, and those of what runs on it.
+const NODE_CHECKS = new Set(['--test', '--check', '-c']);
+// uv's options that take the next word as their value.
+const UV_VALUE = new Set<string | undefined>(['--with', '--with-requirements', '--with-editable', '--group', '--no-group', '--only-group', '--extra',
+  '--no-extra', '--package', '--project', '--directory', '--env-file', '--index', '--default-index', '--python', '-p']);
 // The modules Python's -m runs that run the script they are given. Every other one only works on it, as pytest does.
 const RUNS_SCRIPT = new Set<string | undefined>(['cProfile', 'profile', 'pdb', 'trace', 'coverage']);
 // The options that load a file or a package before the script.
@@ -390,9 +397,12 @@ export function denied(command: string, onProd = false): string | null {
   return null;
 }
 
+/** Where a command names the runtime or shell it runs, or -1. */
+const programAt = (words: Words): number => words.findIndex((w) => RUNTIME.test(name(w)) || SHELLS.has(name(w)));
+
 /** The words a command gives the runtime or shell it runs, none when it runs neither. */
 function programWords(words: Words): Words {
-  const at = words.findIndex((w) => RUNTIME.test(name(w)) || SHELLS.has(name(w)));
+  const at = programAt(words);
   return at === -1 ? [] : words.slice(at + 1);
 }
 
@@ -406,9 +416,17 @@ function byName(words: Words): Words {
   return ran;
 }
 
-/** Whether the words between a runtime and a script say it is only checked, or run as a test. */
-const onlyChecked = (before: Words): boolean => before.some((w, k) =>
-  (w === '-m' ? !RUNS_SCRIPT.has(before[k + 1]) : ONLY_CHECKS.has(w) && !LOADS.has(before[k - 1])));
+/** Whether the words between a program and a script say it is only checked, or run as a test. */
+function onlyChecked(program: string, before: Words): boolean {
+  const module = before.indexOf('-m');
+  if (module !== -1) return !RUNS_SCRIPT.has(before[module + 1]);
+  const checks = ONLY_CHECKS.find(([runs]) => runs.test(program))?.[1] ?? NODE_CHECKS;
+  if (program !== 'uv') return before.some((w) => checks.has(w));
+  // uv runs the script itself, or the tool it is given, which works on the script unless it is a runtime.
+  const at = before.findIndex((w, k) => w !== 'run' && !w.startsWith('-') && !UV_VALUE.has(before[k - 1]));
+  const tool = name(before[at]);
+  return at !== -1 && (RUNTIME.test(tool) ? onlyChecked(tool, before.slice(at + 1)) : !RUNS_SCRIPT.has(tool));
+}
 
 /** The script files a command runs: those it runs by name, and the one it gives a runtime or a shell, with what that one
  * gives a runtime in turn when it is a shell script. */
@@ -416,7 +434,7 @@ function scriptsRun(words: Words): Words {
   const args = programWords(words);
   const named = byName(words).filter((w) => SCRIPT.test(w));
   const first = args.findIndex((w, k) => SCRIPT.test(w) && !w.startsWith('-') && !LOADS.has(args[k - 1]));
-  if (first === -1 || onlyChecked(args.slice(0, first))) return named;
+  if (first === -1 || onlyChecked(name(words[programAt(words)]), args.slice(0, first))) return named;
   const file = String(args[first]);
   const given = args.slice(first + 1);
   return [...named, file, ...(SHELL_SCRIPT.test(file) && programWords(given).length > 0 ? scriptsRun(given) : [])];
@@ -429,10 +447,12 @@ function shellCode(words: Words): string | undefined {
   return flag === -1 ? undefined : words[flag + 1];
 }
 
-/** Whether a file holds what git's last commit holds, which makes it the repository's own code. */
-const committed = (file: string, code: string): boolean =>
-  spawnSync('git', ['-C', path.dirname(file), 'show', `HEAD:./${path.basename(file)}`], { encoding: 'utf8', maxBuffer: MAX_OUTPUT })
+/** Whether a file, or the one a link names, holds what git's last commit holds, which makes it the repository's own code. */
+function committed(link: string, code: string): boolean {
+  const file = fs.existsSync(link) ? fs.realpathSync(link) : link;
+  return spawnSync('git', ['-C', path.dirname(file), 'show', `HEAD:./${path.basename(file)}`], { encoding: 'utf8', maxBuffer: MAX_OUTPUT })
     .stdout === code;
+}
 
 /** Code up to the parenthesis that closes the one it starts inside. */
 function upToClose(code: string): string {
@@ -460,14 +480,19 @@ const writtenOnLine = (run: Placed[]): [file: string, code: string][] => run.fla
   return at === -1 ? [] : writtenFiles(words).map((file): [string, string] => [fullPath(file, folder), String(words[at + 1])]);
 });
 
+/** The name of the program a command starts with, past the words of the compound around it, such as then. */
+const leading = (words: Words): string => name(words.find((w) => !KEYWORDS.has(w)));
+
 /** Whether a line exports a variable that holds a prod address, which every command after it can read. */
 const exportsProd = (line: string, held: string[]): boolean =>
-  commands(line).some(([first, ...rest]) => first === 'export' && rest.some((w) => reaches(w, held) || held.includes(w)));
+  commands(line).some((words) => leading(words) === 'export' && words.some((w) => reaches(w, held) || held.includes(w)));
 
-/** The commands of a line that a pipe feeds text naming a prod or vendor service. */
+/** The commands of a line that a pipe feeds the address of a prod or vendor service, written out before it. What a call
+ * to one answers is no address. */
 function fedProd(line: string, held: string[]): Words[] {
   const [, bodies] = splitHeredocs(line);
-  return jobs(line).flatMap(({ pipes }) => pipes).filter(([before]) => reaches(restoreHeredocs(before, bodies), held))
+  return jobs(line).flatMap(({ pipes }) => pipes)
+    .filter(([before]) => expanded(restoreHeredocs(before, bodies)).some((words) => WRITES_OUT.has(leading(words)) && reaches(words.join(' '), held)))
     .flatMap(([, after]) => expanded(restoreHeredocs(after, bodies)));
 }
 
@@ -492,7 +517,8 @@ function codeSendsAtOnce(line: string, cwd: string, within: Within = { onProd: f
   const given = onProd || exportsProd(line, held);
   const fed = fedProd(line, held);
   const run = inFolders(line, cwd, true);
-  const written = new Map([...within.written, ...writtenOnLine(run)]);
+  // A file the repository's own code writes is its own too, so there is nothing to judge in it.
+  const written = new Map([...within.written, ...writtenOnLine(run).map(([file, code]): [string, string] => [file, own ? '' : code])]);
   return run.some(([words, folder]) => {
     if (local(words)) return false;
     const named = given || namesProd(words.join(' ')) || fed.some((command) => same(command, words));
