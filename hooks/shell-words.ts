@@ -85,6 +85,9 @@ function tokens(line: string): string[] {
     if (quote === "'") {
       if (c === "'") quote = null;
       else word += c;
+    } else if (c === '\\' && line.charAt(i + 1) === '\n') {
+      // bash drops a backslash and the newline after it, but in single quotes.
+      i += 1;
     } else if (quote === '"') {
       if (c === '"') quote = null;
       else if (c === '\\' && ESCAPED_IN_DOUBLE.has(line.charAt(i + 1))) word += line.charAt(++i);
@@ -166,6 +169,21 @@ export const BW_VALUE_OPTIONS = new Set(['--session', '--search', '--url', '--fo
 /** The words with each redirect left out, a redirect written apart from its target taking the target with it. */
 export const withoutRedirects = (words: Words): Words =>
   words.filter((word, k) => !REDIRECT.test(word) && !REDIRECT_ALONE.test(words[k - 1] ?? ''));
+
+/** The words with each redirect in front of the command moved behind it, where bash reads it the same, so a hook finds the
+ * command first. */
+function redirectsLast(words: Words): Words {
+  const opening: Words = [];
+  const redirects: Words = [];
+  let at = 0;
+  for (; at < words.length; at += 1) {
+    const word = String(words[at]);
+    if (REDIRECT.test(word)) redirects.push(...words.slice(at, REDIRECT_ALONE.test(word) ? (at += 1) + 1 : at + 1));
+    else if (opensCommand(word) || ASSIGNMENT.test(word)) opening.push(word);
+    else break;
+  }
+  return [...opening, ...words.slice(at), ...redirects];
+}
 
 /** The positional words of a command, options and the value of each option in valued left out, and every word after --. */
 export function positionals(args: Words, valued = new Set<string>()): Words {
@@ -274,6 +292,11 @@ export function blankQuotes(text: string, blankDouble = false, open: readonly Qu
   return [out, stack];
 }
 
+/** Whether bash joins a line to the next: it ends in an unescaped backslash, outside single quotes and comments. The quotes
+ * the lines before it left open are in open. */
+const continues = (text: string, open: readonly Quote[]): boolean =>
+  /(?<!\\)(?:\\\\)*\\$/u.test(blankQuotes(text, false, open, '_')[0]) && !COMMENT.test(blankQuotes(text, true, open, '_')[0]);
+
 /** The line without its comments and with each heredoc body replaced by a marker word <<HEREDOC<n>, and the bodies by n.
  * Only a << outside quotes opens a heredoc, and a # that starts a word outside quotes ends its line. */
 export function splitHeredocs(line: string): [string, string[]] {
@@ -284,12 +307,16 @@ export function splitHeredocs(line: string): [string, string[]] {
   let stack: Quote[] = [];
   // <<- strips each body line's leading tabs.
   let stripsTabs = false;
-  for (let text of line.split('\n')) {
+  const lines = line.split('\n');
+  for (let n = 0; n < lines.length; n += 1) {
+    let text = String(lines[n]);
     if (end !== null) {
       if (text.trim() === end) end = null;
       else body.push(stripsTabs ? text.replace(/^\t+/u, '') : text);
       continue;
     }
+    // bash joins the lines before it reads a comment or a heredoc on them.
+    while (n + 1 < lines.length && continues(text, stack)) text = text.slice(0, -1) + String(lines[(n += 1)]);
     // Quotes blank to _, not a space, so a # right after a closing quote stays part of its word.
     let [masked] = blankQuotes(text, true, stack, '_');
     const comment = COMMENT.exec(masked);
@@ -395,12 +422,13 @@ function walk(line: string, depth: number, values: Map<string, string>, start: S
       scope = parents.pop() ?? scope;
       continue;
     }
-    const words: Words = [];
+    const read: Words = [];
     for (const word of part.map((w) => w.replaceAll(VARIABLE, (m, name: string) => values.get(name) ?? m))) {
       const marker = HEREDOC_WORD.exec(word);
-      if (marker) words.push('<<', bodies[Number(marker[1])] ?? '');
-      else words.push(word.replaceAll(HEREDOC_MARKER, (_m, n: string) => `<< ${bodies[Number(n)] ?? ''}`));
+      if (marker) read.push('<<', bodies[Number(marker[1])] ?? '');
+      else read.push(word.replaceAll(HEREDOC_MARKER, (_m, n: string) => `<< ${bodies[Number(n)] ?? ''}`));
     }
+    const words = redirectsLast(read);
     const ticked = inBackticks;
     if (part.join(' ').split('`').length % 2 === 0) inBackticks = !inBackticks;
     if (DECLARATIONS.has(words[0])) {

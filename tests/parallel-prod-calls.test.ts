@@ -205,6 +205,81 @@ allows('parallel calls to dev, test and local services, and names that are no ho
   'xargs -P4 -I{} curl https://dev-2.example.com/{} < ids', 'xargs -P4 -I{} curl http://localhost:5678/api/v1/executions/{} < ids',
   'xargs -P4 -I{} mail-read --to team@example.com {} < ids', 'xargs -P4 -I{} grep -l pipestripe {} < files']);
 
+const scripts = path.join(base, 'scripts');
+const repository = path.join(base, 'repository');
+for (const folder of [scripts, repository]) fs.mkdirSync(folder);
+spawnSync('git', ['init', '-q', repository]);
+
+/** Writes a script and gives its path. */
+function script(file: string, code: string, folder = scripts): string {
+  const full = path.join(folder, file);
+  fs.writeFileSync(full, code);
+  return full;
+}
+
+/** How decide says a line runs its calls at once, or null when it lets the line run. */
+function how(command: string, cwd = base): string | null {
+  const reason = decide({ tool_name: 'Bash', tool_input: { command }, cwd })?.hookSpecificOutput.permissionDecisionReason;
+  return reason === undefined ? null : Object.values(HOW).find((way) => reason.includes(way)) ?? 'another way';
+}
+
+const AT_ONCE = `await Promise.all(ids.map((id) => fetch(\`${API}/\${id}\`)));`;
+const IN_TURN = `for (const id of ids) await fetch(\`${API}/\${id}\`);`;
+const reads = script('reads.mts', AT_ONCE);
+const inTurn = script('in-turn.mts', IN_TURN);
+
+/** Each line is refused, or runs, for the code it runs. */
+function code(title: string, expected: string | null, lines: string[]): void {
+  void describe(title, () => {
+    for (const line of lines) {
+      void it(`${expected === null ? 'allows' : 'refuses'} ${JSON.stringify(line.replaceAll(base, ''))}`, () => {
+        assert.equal(how(line), expected);
+      });
+    }
+  });
+}
+
+code('a script that reads prod several at a time', HOW.script, [`node ${reads}`, `cd ${scripts} && node reads.mts`,
+  `D=${scripts}; node $D/reads.mts`, `npx tsx ${reads} --all`, `time-limit.sh 60 node --env-file .env ${reads}`, `K=1 ${reads}`]);
+
+code('code on the line that reads prod several at a time', HOW.script, [`node -e '${AT_ONCE}'`, `node --input-type=module --eval '${AT_ONCE}'`,
+  `node - <<'EOF'\n${AT_ONCE}\nEOF`]);
+
+code('each way code sends calls at once', HOW.script, [
+  `node ${script('settled.mjs', AT_ONCE.replace('all', 'allSettled'))}`,
+  `node ${script('each.cjs', `ids.forEach(async (id) => { await fetch('${API}/' + id); });`)}`,
+  `python3 ${script('gather.py', `await asyncio.gather(*[get("${API}/" + i) for i in ids])`)}`,
+  `browser-python ${script('pool.py', `with ThreadPoolExecutor(8) as pool: pool.map(get, ["${API}/1", "${API}/2"])`)}`]);
+
+code("each way code loads a vendor's SDK", HOW.script, ["import Stripe from 'stripe';", "const Stripe = require('stripe');",
+  "import OpenAI from 'openai';", "import Anthropic from '@anthropic-ai/sdk';", 'import anthropic', "const sdk = await import('openai');"]
+  .map((load, k) => `node ${script(`sdk-${String(k)}.mts`, `${load}\nawait Promise.all(ids.map(read));`)}`));
+
+code('a script given the prod host on the line', HOW.script, [`HOST=${API} node ${script('given.mts', 'await Promise.all(ids.map(read));')}`]);
+
+code('a shell script that reads prod several at a time', HOW.script, [`bash ${script('reads.sh', `xargs -P4 -I{} curl ${API}/{} < ids`)}`]);
+
+code('code that reads prod one at a time, or reads no prod service at once', null, [`node ${inTurn}`, `node -e '${IN_TURN}'`,
+  `node ${script('local.mts', "await Promise.all(files.map(read)); import { bill } from './stripe.ts';")}`,
+  `node ${script('time-limit.mts', `await Promise.race([fetch('${API}/1'), late]);`)}`,
+  `bash ${script('in-turn.sh', `curl ${API}/1; curl ${API}/2`)}`]);
+
+code('a line that only works on such a script, runs it as a test, or names none that is there', null, [`cat ${reads}`, `node --test ${reads}`,
+  `npx eslint ${reads}`, 'node missing.mts', 'node folder.mts', 'echo done']);
+fs.mkdirSync(path.join(base, 'folder.mts'));
+
+void describe('a script in a repository', () => {
+  void it('runs once git tracks it', () => {
+    const file = script('tracked.mts', AT_ONCE, repository);
+    spawnSync('git', ['-C', repository, 'add', 'tracked.mts']);
+    assert.equal(how(`node ${file}`), null);
+  });
+
+  void it('is refused while git does not', () => {
+    assert.equal(how(`node ${script('new.mts', AT_ONCE, repository)}`), HOW.script);
+  });
+});
+
 void describe('the hook as a command', () => {
   void it('prints the deny for a refused call', () => {
     const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command: `xargs -P4 -I{} curl ${API}/{} < ids` }, cwd: base });

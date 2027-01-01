@@ -38,5 +38,20 @@
   {"line":"cat <<EOF\nbody\nEOF\necho 'y<<HEREDOC0'","commands":[["cat","<<","body"],["echo","y<< body"]]},
   {"line":"eval eval eval eval touch a","commands":[["eval","touch","a"]]},
   {"line":"! A=1 then cp x","commands":[["!","A=1","then","cp","x"]]},
-  {"line":"make 2>&1 > out.txt","commands":[["make","2>"],["1",">","out.txt"]]}
+  {"line":"make 2>&1 > out.txt","commands":[["make","2>"],["1",">","out.txt"]]},
+  {"line":"git \\\ncommit -a -m x","commands":[["git","commit","-a","-m","x"]]},
+  {"line":"com\\\nmit -m x","commands":[["commit","-m","x"]]},
+  {"line":"echo \"a\\\nb\"","commands":[["echo","ab"]]},
+  {"line":"echo 'a\\\nb'","commands":[["echo","a\\\nb"]]},
+  {"line":"echo a\\\\\nb","commands":[["echo","a\\"],["b"]]},
+  {"line":"echo \"$\\\n(touch a)\"","commands":[["touch","a"],["echo","$(touch a)"]]},
+  {"line":"cat <<EOF \\\n&& touch a\nbody\nEOF","commands":[["cat","<<","body"],["touch","a"]]},
+  {"line":"cat <<'EOF'\nx \\\nEOF\ntouch a","commands":[["cat","<<","x \\"],["touch","a"]]},
+  {"line":"2>/dev/null git push","commands":[["git","push","2>/dev/null"]]},
+  {"line":">out.txt git push","commands":[["git","push",">out.txt"]]},
+  {"line":"<in.txt git push","commands":[["git","push","<in.txt"]]},
+  {"line":"> out.txt git push","commands":[["git","push",">","out.txt"]]},
+  {"line":"! A=1 2> /dev/null <in.txt git push","commands":[["!","A=1","git","push","2>","/dev/null","<in.txt"]]},
+  {"line":"<<EOF bash\ntouch a\nEOF","commands":[["touch","a"]]},
+  {"line":"> out.txt","commands":[[">","out.txt"]]}
 ]

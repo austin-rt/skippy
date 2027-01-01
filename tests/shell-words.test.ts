@@ -101,6 +101,26 @@ void describe('splitHeredocs', () => {
     assert.deepEqual(splitHeredocs('cat <<<EOF'), ['cat <<<EOF', []]);
   });
 
+  void it('joins a continued line that goes on with a # inside a word', () => {
+    assert.deepEqual(splitHeredocs('echo a\\\n#b \\\nc'), ['echo a#b c', []]);
+  });
+
+  void it('joins no line to a comment that ends in a backslash', () => {
+    assert.deepEqual(splitHeredocs('echo a # b \\\nc'), ['echo a \nc', []]);
+  });
+
+  void it('joins the lines of a double-quoted span that holds a single quote', () => {
+    assert.deepEqual(splitHeredocs('echo "a \\\nb\' \\\nc"'), ['echo "a b\' c"', []]);
+  });
+
+  void it('joins a line inside quotes the line before left open', () => {
+    assert.deepEqual(splitHeredocs('echo "a\nb \\\nc"'), ['echo "a\nb c"', []]);
+  });
+
+  void it('keeps a backslash at the end of the last line', () => {
+    assert.deepEqual(splitHeredocs('echo a\\'), ['echo a\\', []]);
+  });
+
   void it('drops a comment that starts a word', () => {
     assert.deepEqual(splitHeredocs('echo a # b'), ['echo a ', []]);
   });
@@ -133,6 +153,10 @@ void describe('expanded', () => {
 void describe('commands', () => {
   void it('gives each command of a line, with no word for the ( and ) of a subshell', () => {
     assert.deepEqual(commands('a; (b && c) | d'), [['a'], ['b'], ['c'], ['d']]);
+  });
+
+  void it('joins a line continued with a backslash', () => {
+    assert.deepEqual(commands('git \\\n  push'), [['git', 'push']]);
   });
 });
 
