@@ -32,7 +32,8 @@ jobs:
   # The Python hooks and the shell tools read macOS's own commands. A private fork pays for macOS minutes, so it skips them.
   mac:
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-latest
+    # GitHub runs short of arm64 Mac runners, which is what macos-latest asks for.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
